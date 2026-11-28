@@ -127,16 +127,38 @@ for (const signal of ["SIGTERM", "SIGINT"] as const) {
  *  header on why that breaks `homedir()`'s caching invalidation hook). Throws, with HOME and
  *  USERPROFILE restored, when `homedir()` does not follow the stub. */
 export function stubHomedir(dir: string): () => void {
-  const originalHome = process.env.HOME;
-  const originalUserProfile = process.env.USERPROFILE;
+  // HOME/USERPROFILE alone do not sandbox per-user CONFIG dirs: `registryCandidates` (locate.ts)
+  // prefers `env.APPDATA` on Windows and `env.XDG_CONFIG_HOME` on Linux over `home`, so a test that
+  // stubbed only the home dir still resolved the developer's REAL obsidian.json and overwrote it
+  // with a temp-vault fixture (first-run-fallback-wx-race, setup-e2e, setup-first-run-fallback-e2e),
+  // which made Obsidian boot to a default vault. Redirect every config/cache root under `dir` too.
+  const keys = [
+    "HOME",
+    "USERPROFILE",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "XDG_CONFIG_HOME",
+    "XDG_CACHE_HOME",
+    "XDG_DATA_HOME",
+  ] as const;
+  const original = Object.fromEntries(keys.map((k) => [k, process.env[k]])) as Record<
+    (typeof keys)[number],
+    string | undefined
+  >;
   const restore = () => {
-    if (originalHome === undefined) delete process.env.HOME;
-    else process.env.HOME = originalHome;
-    if (originalUserProfile === undefined) delete process.env.USERPROFILE;
-    else process.env.USERPROFILE = originalUserProfile;
+    for (const k of keys) {
+      const v = original[k];
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
   };
   process.env.HOME = dir;
   process.env.USERPROFILE = dir;
+  process.env.APPDATA = join(dir, "AppData", "Roaming");
+  process.env.LOCALAPPDATA = join(dir, "AppData", "Local");
+  process.env.XDG_CONFIG_HOME = join(dir, ".config");
+  process.env.XDG_CACHE_HOME = join(dir, ".cache");
+  process.env.XDG_DATA_HOME = join(dir, ".local", "share");
   // Bun reads HOME once at startup and its `os.homedir()` ignores a runtime change (Node follows
   // it). Under Bun the stub would be silently inert and the test would write the real home, so
   // fail closed instead of carrying on.
