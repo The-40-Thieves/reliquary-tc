@@ -53,7 +53,7 @@ describe.skipIf(!bunAvailable || process.platform === "darwin")(
 // holds the same cache.db open). That is a close-time contention, not a failed write, so the caller
 // (note-quality's finally) must not turn it into exit 1. Any other close failure still propagates.
 describe.skipIf(!bunAvailable)("bun:sqlite adapter close() on SQLITE_BUSY (GH #1259)", () => {
-  const runChild = (mode: "busy" | "other"): { threw: string | null } => {
+  const runChild = (mode: "busy" | "busy-message" | "other"): { threw: string | null } => {
     const dir = makeTempDir("otc-bun-close-busy-");
     tmpDirs.push(dir);
     const r = spawnSync("bun", [BUSY_CHILD, join(dir, "close.db"), mode], { encoding: "utf8" });
@@ -64,6 +64,10 @@ describe.skipIf(!bunAvailable)("bun:sqlite adapter close() on SQLITE_BUSY (GH #1
 
   it("does not throw when close(true) reports SQLITE_BUSY after committed writes", () => {
     expect(runChild("busy")).toEqual({ threw: null });
+  });
+
+  it("does not throw for macOS's code-less database-is-locked close error", () => {
+    expect(runChild("busy-message")).toEqual({ threw: null });
   });
 
   it("still propagates a close failure that is not SQLITE_BUSY", () => {
