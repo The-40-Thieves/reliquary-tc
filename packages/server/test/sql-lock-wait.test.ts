@@ -7,7 +7,7 @@ import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { openNodeSqlite } from "../src/db/node-node-sqlite";
-import { busyReason, inWriteTransaction, type WriteTxnLabel } from "../src/db/txn";
+import { busyReason, inWriteTransaction, isBusyOnClose, type WriteTxnLabel } from "../src/db/txn";
 import type { Database } from "../src/db/types";
 import { indexVault } from "../src/search/indexer";
 import { buildRepresentationManifest } from "../src/search/representation";
@@ -268,5 +268,36 @@ describe("THE-585 #5 — busyReason classifies every adapter's error shape", () 
     for (const v of [null, undefined, "database is locked", 5, 517]) {
       expect(busyReason(v)).toBeNull();
     }
+  });
+});
+
+describe("close-only SQLite contention classification", () => {
+  it.each([
+    { code: "SQLITE_BUSY" },
+    { errno: 5 },
+    { errcode: 5 },
+    { code: "SQLITE_BUSY_SNAPSHOT" },
+  ])("accepts an existing busy discriminator %j", (shape) => {
+    expect(isBusyOnClose(Object.assign(new Error("busy"), shape))).toBe(true);
+  });
+
+  it("accepts the code-less close message without reclassifying transactions", () => {
+    const error = new Error("database is locked");
+    expect(isBusyOnClose(error)).toBe(true);
+    expect(busyReason(error)).toBeNull();
+  });
+
+  it.each([
+    new Error("disk I/O error"),
+    new Error("disk I/O error: database is locked"),
+    Object.assign(new Error("database is locked"), { code: "SQLITE_IOERR" }),
+    Object.assign(new Error("database is locked"), { errno: 10 }),
+    Object.assign(new Error("database is locked"), { errcode: 6 }),
+    { message: "database is locked" },
+    "database is locked",
+    null,
+    undefined,
+  ])("rejects other errors and non-errors %j", (error) => {
+    expect(isBusyOnClose(error)).toBe(false);
   });
 });

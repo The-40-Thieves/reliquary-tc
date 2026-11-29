@@ -267,6 +267,19 @@ export function busyReason(err: unknown): BusyReason | null {
   return numeric === SQLITE_BUSY_SNAPSHOT ? "snapshot" : "busy";
 }
 
+/** Close-only fallback for Apple's code-less SQLite error; transaction classification stays message-blind. */
+export function isBusyOnClose(err: unknown): boolean {
+  if (busyReason(err) !== null) return true;
+  if (!(err instanceof Error)) return false;
+  const e = err as Error & { code?: unknown; errcode?: unknown; errno?: unknown };
+  return (
+    e.code === undefined &&
+    e.errcode === undefined &&
+    e.errno === undefined &&
+    /^database is locked$/i.test(e.message)
+  );
+}
+
 function reportBusy(hooks: WriteTxnHooks | undefined, label: WriteTxnLabel, err: unknown): void {
   const reason = busyReason(err);
   if (reason) notify(hooks?.onBusy, label, reason);
