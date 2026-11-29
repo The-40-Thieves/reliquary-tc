@@ -4,6 +4,8 @@
 // after every flush commits, mirroring indexNote's placement (index-note.ts) as the last write
 // after applyNoteWrites. The stale-path and excluded-note sweeps live in sweep-notes.ts.
 // See docs/design/search-indexing-and-cache.md.
+
+import { resolveConventions } from "../../conventions/resolve";
 import { tableExists } from "../../db/introspect";
 import { inWriteTransaction } from "../../db/txn";
 import { onBurstEnd } from "../../embeddings/host/recycle-policy";
@@ -15,6 +17,7 @@ import { type ExtractedLink, extractLinks, extractNoteLinks } from "../../vault/
 import { type WalkEntry, walkVault, walkVaultSteps, walkVaultStream } from "../../vault/paths";
 import { ACL_PATH_UNRESOLVED } from "../../vault/stored-acl-path";
 import { noteTags } from "../../vault/tags";
+import { chunkContextEnabled, chunkContextFields } from "../chunk";
 import { ensureChunkColbert } from "../chunk_colbert";
 import { ensureChunkFts } from "../chunk_fts";
 import {
@@ -44,6 +47,7 @@ import { resolveRetrievalDefaults } from "../retrieval-defaults";
 import { ensureChunkSparse } from "../sparse";
 import { ensureVecChunks } from "../vec";
 import { promoteReadIdentity, walkIdentityDemotingChanged } from "./acl-path-sync";
+import { dedupKey } from "./dedup-key";
 import {
   EMBED_BATCH,
   EMBED_CONCURRENCY,
@@ -95,7 +99,10 @@ export async function indexVault(args: IndexVaultArgs): Promise<IndexStats> {
   // indexing exactly as before.
   const hasNotes = hasNotesTable(args.db);
   const hasFts = hasNotes && ensureNotesFts(args.db, { now });
-  const hasChunkFts = ensureChunkFts(args.db, { now, enrich: args.chunkContext === true });
+  const hasChunkFts = ensureChunkFts(args.db, {
+    now,
+    enrich: chunkContextEnabled(args.chunkContext),
+  });
   const hasEmbedFull = typeof args.provider.embedFull === "function";
   const hasChunkSparse = hasEmbedFull && ensureChunkSparse(args.db);
   const hasChunkColbert = hasEmbedFull && ensureChunkColbert(args.db);
@@ -133,12 +140,14 @@ export async function indexVault(args: IndexVaultArgs): Promise<IndexStats> {
   if (hasBodySha) {
     const seeded = args.db
       .prepare(
-        "SELECT content_hash AS contentHash, path FROM chunks WHERE vault_id = ? ORDER BY path, chunk_index",
+        "SELECT body_sha AS bodySha, content_hash AS contentHash, path FROM chunks WHERE vault_id = ? ORDER BY path, chunk_index",
       )
-      .all(args.vaultId) as Array<{ contentHash: string; path: string }>;
+      .all(args.vaultId) as Array<{ bodySha: string | null; contentHash: string; path: string }>;
     for (const row of seeded) {
       if (isIndexExcluded(row.path)) continue;
-      if (!dedupRegistry.has(row.contentHash)) dedupRegistry.set(row.contentHash, row.path);
+      if (row.bodySha === null) continue;
+      const key = dedupKey(row.bodySha, row.contentHash);
+      if (!dedupRegistry.has(key)) dedupRegistry.set(key, row.path);
     }
   }
   const yieldToLoop = createSliceYielder(args.signal); // boot reconcile only: lets SIGTERM/tools/call in
@@ -460,7 +469,7 @@ export async function indexVault(args: IndexVaultArgs): Promise<IndexStats> {
       rel,
       raw,
       now(),
-      args.chunkContext === true,
+      args.chunkContext ?? false,
       dedupRegistry,
       hasBodySha, // THE-454: dedup (and thus vector-copy) only when the body_sha column exists
       args.provider.id, // THE-531: re-embed a model-superseded chunk even when content is unchanged
@@ -469,6 +478,17 @@ export async function indexVault(args: IndexVaultArgs): Promise<IndexStats> {
       args.isEgressExcluded, // THE-934: egress.excludePaths; undefined -> nothing excluded
       parsed.body, // THE-1073: reuse the probe-parse above; this note already parsed successfully
       preloadedFenceGenerations, // GH #995 follow-up: bulk fence-state load, no per-note query
+      resolveConventions(
+        {
+          vaultId: args.vaultId,
+          root: args.root,
+          acl: undefined,
+          grantedScopes: ["read:notes"],
+          layerReadable: args.isReadable,
+          searchable: chunkContextFields(args.chunkContext),
+        },
+        rel,
+      ).searchable?.values,
     );
     stats.chunks_unchanged += unchanged;
     stats.secrets_skipped += secretsSkipped;

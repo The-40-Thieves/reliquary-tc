@@ -27,6 +27,7 @@ import { stripPathAcl } from "./registry-fixtures";
 import { makeTempDir, rmTemp } from "./tmp";
 
 export interface TestVaultOptions {
+  searchableFields?: string[];
   files?: Record<string, string>;
   /** Registers further tool families on the vault's registry, after the M1 tools (the M3/M4 writers). */
   registerTools?: (registry: ToolRegistry, vaultRegistry: VaultRegistry) => void;
@@ -170,6 +171,7 @@ export function makeTestVault(opts: TestVaultOptions = {}): TestVault {
     version: "test",
     startedAt: 0,
     embeddings: { provider: "ollama", model: "nomic-embed-text" },
+    searchableFields: opts.searchableFields,
     snapshots: opts.snapshots,
     requireCas: opts.requireCas,
     ...(opts.responseFormat ? { responseFormat: opts.responseFormat } : {}),

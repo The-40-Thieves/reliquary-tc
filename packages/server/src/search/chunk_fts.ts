@@ -11,6 +11,7 @@ import { applySchemaMigration, type SchemaMigrationHooks } from "../db/migrate";
 import { busyReason } from "../db/txn";
 import type { Database } from "../db/types";
 import { enrichChunkText } from "./chunk";
+import { hasContextHeaderColumn } from "./context-header";
 import { ftsBackoffMs } from "./fts-status";
 
 const chunkFtsCache = new WeakMap<Database, boolean>();
@@ -98,19 +99,23 @@ export function ensureChunkFts(
     const nFts = (db.prepare("SELECT COUNT(*) AS n FROM chunk_fts").get() as { n: number }).n;
     if (nChunks !== nFts) {
       db.exec("DELETE FROM chunk_fts");
-      if (opts.enrich === true) {
+      const hasHeader = hasContextHeaderColumn(db);
+      if (opts.enrich === true || hasHeader) {
         // Enriched rebuild. `rowid` is selected explicitly and written as the FTS rowid: it is the
         // ONLY join key a contentless index has, so a rebuild that let SQLite assign rowids would
         // produce an index that matches correctly and then joins to the wrong chunks.
         // THE-408: an enriched index rebuilds ENRICHED — reconstruct the THE-406 embed/BM25 text
         // from path + headings + content in JS (the SQL-only path cannot parse the headings JSON).
         const rows = db
-          .prepare("SELECT rowid, path, headings, content FROM chunks")
+          .prepare(
+            `SELECT rowid, path, headings, content${hasHeader ? ", context_header" : ""} FROM chunks`,
+          )
           .all() as Array<{
           rowid: number;
           path: string;
           headings: string;
           content: string;
+          context_header?: string | null;
         }>;
         const ins = db.prepare("INSERT INTO chunk_fts (rowid, content) VALUES (?, ?)");
         for (const r of rows) {
@@ -120,7 +125,15 @@ export function ensureChunkFts(
           } catch {
             // malformed headings metadata degrades to a title-only prefix, never a failed rebuild
           }
-          ins.run(r.rowid, enrichChunkText(r.path, crumbs, r.content));
+          const text =
+            r.context_header != null
+              ? r.context_header === ""
+                ? r.content
+                : `${r.context_header}\n\n${r.content}`
+              : opts.enrich === true
+                ? enrichChunkText(r.path, crumbs, r.content)
+                : r.content;
+          ins.run(r.rowid, text);
         }
       } else {
         db.exec("INSERT INTO chunk_fts (rowid, content) SELECT rowid, content FROM chunks");

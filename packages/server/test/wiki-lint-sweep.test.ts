@@ -62,6 +62,26 @@ describe("config: maintenance.wikiLint", () => {
 });
 
 describe("registerWikiLintSweep", () => {
+  it("uses globally searchable fields in the scheduled scan", async () => {
+    const { box, scheduler } = capture();
+    const hh = fixture();
+    const reports: LintReport[] = [];
+    const onReport = (r: LintReport) => reports.push(r);
+    const searchableFields = ["summary"];
+    registerWikiLintSweep(scheduler, {
+      searchableFields,
+      onReport,
+      maxNotes: 100,
+      intervalMs: 1000,
+      embeddingModel: "stub:4",
+      exclusionFor: () => NO_EXCLUSION,
+      vaults: [{ root: hh.v.root, id: "test" }],
+      cacheDb: hh.v.db,
+    });
+    await box.task?.run(LIVE);
+    expect(reports[0]?.summary.by_kind.conventions).toBe(2);
+  });
+
   it("registers under `wiki-lint` at the configured interval", () => {
     const { box, scheduler } = capture();
     const hh = fixture();

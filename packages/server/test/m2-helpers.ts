@@ -12,6 +12,7 @@ import type { Database } from "../src/db/types";
 import { type EmbeddingProvider, fakeEmbeddingProvider } from "../src/embeddings";
 import { type CallerContext, ToolRegistry } from "../src/mcp/registry";
 import type { AutoRoute } from "../src/search/auto-route";
+import type { ChunkContext } from "../src/search/chunk";
 import type { IndexStats } from "../src/search/indexer";
 import { buildRepresentationManifest } from "../src/search/representation";
 import { registerM2Tools } from "../src/tools/m2";
@@ -25,7 +26,7 @@ export interface M2VaultOptions {
   provider?: EmbeddingProvider;
   vaultId?: string;
   /** THE-406: index_vault enriches embed/BM25 text with note title + heading breadcrumb. */
-  chunkContext?: boolean;
+  chunkContext?: ChunkContext;
   /** THE-490/THE-591: config.indexing.streamingWalk, threaded to index_vault. */
   streamingWalk?: boolean;
   metadataIndex?: { hasFts: boolean; ready: () => boolean };

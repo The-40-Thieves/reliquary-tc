@@ -30,7 +30,7 @@ export function sweepUnindexedNotes(i: SweepInput): number {
       args.vaultId,
       path,
       i.hasVec,
-      args.chunkContext === true,
+      args.chunkContext ?? false,
       args.sql,
       i.now,
       dismissReason,

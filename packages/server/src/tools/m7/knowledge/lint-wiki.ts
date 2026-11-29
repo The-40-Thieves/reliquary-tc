@@ -147,6 +147,7 @@ export function createLintWikiTool(deps: M7Deps): ToolDefinition {
       }
       const report = await runWikiLint(
         {
+          searchableFields: deps.searchableFields,
           root: v.root,
           db: ctx.db,
           ...(deps.edb ? { edb: deps.edb } : {}),

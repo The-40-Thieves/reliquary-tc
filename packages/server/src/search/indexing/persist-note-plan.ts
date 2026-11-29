@@ -16,6 +16,7 @@ import type { EmbeddingProvider } from "../../embeddings";
 import { ACL_PATH_UNRESOLVED, hasAclPathColumn } from "../../vault/stored-acl-path";
 import { deleteChunkColbert, upsertChunkColbert } from "../chunk_colbert";
 import { deleteChunkFtsRow, upsertChunkFtsRow } from "../chunk_fts";
+import { hasContextHeaderColumn } from "../context-header";
 import { deleteNoteSummary } from "../note-summaries";
 import { deleteChunkSparse, upsertChunkSparse } from "../sparse";
 import { floatBlob, upsertVec } from "../vec";
@@ -112,6 +113,19 @@ export function applyNoteWrites(
   const rowidOf = cachedPrepare(db, "SELECT rowid FROM chunks WHERE id = ?");
   let deleted = 0;
   let dedupUnresolved = 0;
+  const setHeader = hasContextHeaderColumn(db)
+    ? cachedPrepare(db, "UPDATE chunks SET context_header = ? WHERE id = ?")
+    : null;
+  for (const d of plan.toUpdate ?? []) {
+    const params = [d.content, JSON.stringify(d.headings), d.tokenCount, plan.ts];
+    if (hasBodySha) params.push(d.bodySha);
+    cachedPrepare(
+      db,
+      `UPDATE chunks SET content = ?, headings = ?, token_count = ?, updated_at = ?${hasBodySha ? ", body_sha = ?" : ""} WHERE id = ?`,
+    ).run(...params, d.id);
+    setHeader?.run(d.contextHeader ?? null, d.id);
+    if (delContra) delContra.run(d.id, d.id);
+  }
   for (const e of plan.existing) {
     if (plan.desiredIds.has(e.id)) continue;
     // FTS first. Its key is the chunks rowid, which stops resolving once delChunk runs — this
@@ -166,6 +180,7 @@ export function applyNoteWrites(
     // chunk transitioning FROM excluded back to included must have the flag cleared to 0 too, or
     // it would read as permanently excluded even once it starts receiving real vectors again.
     if (setExcluded) setExcluded.run(d.excludedFromEmbed ? 1 : 0, d.id);
+    setHeader?.run(d.contextHeader ?? null, d.id);
     if (d.excludedFromEmbed) {
       // THE-934: never send this to the provider, and strip any embedding a PRIOR pass wrote
       // before this chunk's path was excluded — desiredIds still includes it (it is not pruned),
@@ -255,7 +270,12 @@ export function applyNoteWrites(
   // reconcile kept its summary row for ever. index-vault.ts additionally prunes every excluded
   // note it walks, which covers the case where computeNotePlan returns no plan at all.
   if (plan.excluded) deleteNoteSummary(db, vaultId, plan.path);
-  return { upserted: plan.toEmbed.length, deleted, dedupUnresolved, staleSkipped: false };
+  return {
+    upserted: plan.toEmbed.length + (plan.toUpdate?.length ?? 0),
+    deleted,
+    dedupUnresolved,
+    staleSkipped: false,
+  };
 }
 
 // Notify the index hook of a committed plan's (re)embedded chunks. Call only AFTER the plan's

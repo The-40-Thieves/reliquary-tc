@@ -11,6 +11,7 @@ import type { ProvenanceStamper } from "../../provenance/stamp";
 import type { VaultRegistry } from "../../vault/registry";
 
 export interface M1Deps {
+  searchableFields?: string[];
   vaultRegistry: VaultRegistry;
   version: string;
   startedAt: number;

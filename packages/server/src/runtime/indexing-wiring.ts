@@ -24,6 +24,7 @@ import { createEmbedderWarmup, type EmbedderWarmup } from "../embeddings/warmup"
 import { recordIngestStats } from "../metrics/ingest-stats";
 import type { MetricsRecorder } from "../metrics/registry";
 import type { EgressFilter } from "../plane/egress-filter";
+import type { ChunkContext } from "../search/chunk";
 import { ensureNotesFts } from "../search/fts";
 import { createFtsMonitor, type FtsMonitor } from "../search/fts-recovery";
 import { IndexCoordinator } from "../search/index-coordinator";
@@ -64,7 +65,7 @@ export interface IndexResourcesDeps {
     batchSize: number;
     concurrency: number;
     maxBatchTokens: number;
-    chunkContext: boolean;
+    chunkContext: ChunkContext;
     onProviderChange: "keep" | "switch";
     memoryBudgetMb?: number;
   };
@@ -256,7 +257,7 @@ export interface IndexCoordinatorDeps {
   chunkTokens?: number;
   embedConfig?: IndexVaultArgs["embed"];
   /** config.embeddings.chunkContext */
-  chunkContext: boolean;
+  chunkContext: ChunkContext;
   /** config.indexing, plus memoryBudgetMb (GH #1433 step 3). */
   indexing: {
     writeConcurrency: number;
@@ -366,6 +367,18 @@ export function wireIndexCoordinator(deps: IndexCoordinatorDeps): IndexCoordinat
             chunkTokens: deps.chunkTokens,
             embed: deps.embedConfig,
             writePreparation: deps.indexing.writePreparation,
+            conventions: (() => {
+              const root =
+                deps.rootOf?.(vaultId) ?? deps.vaults.find((v) => v.id === vaultId)?.path;
+              return root
+                ? {
+                    vaultId,
+                    root,
+                    acl: deps.aclByVault.get(vaultId) ?? deps.acl,
+                    grantedScopes: ["read:notes"],
+                  }
+                : undefined;
+            })(),
           },
         );
       },

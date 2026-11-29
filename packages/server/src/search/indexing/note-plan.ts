@@ -6,8 +6,17 @@
 import type { Database } from "../../db/types";
 import { parseNote } from "../../vault/frontmatter";
 import { contentHash } from "../../vault/paths";
-import { chunkNote, enrichChunkText } from "../chunk";
+import {
+  type ChunkContext,
+  chunkContextEnabled,
+  chunkNote,
+  DEFAULT_CHUNK_TOKENS,
+  enrichChunkText,
+} from "../chunk";
+import { hasContextHeaderColumn } from "../context-header";
+import { frontmatterLines } from "../frontmatter-context";
 import { scanSecrets } from "../secrets";
+import { dedupKey } from "./dedup-key";
 import type { ExistingRow, PlannedChunk, PlanResult } from "./types";
 import { readFenceGeneration } from "./write-fence";
 
@@ -72,7 +81,9 @@ function chunkStateSelect(db: Database): string {
   const excludedCol = hasEmbeddingExcludedColumn(db)
     ? ", c.embedding_excluded AS embedding_excluded"
     : "";
-  return `SELECT c.path AS path, c.rowid AS rowid, c.id AS id, c.content_hash AS content_hash, e.model AS active_model${excludedCol} FROM chunks c LEFT JOIN chunk_embeddings e ON e.chunk_id = c.id AND e.is_active = 1`;
+  const bodyCol = hasBodyShaColumn(db) ? ", c.body_sha AS body_sha" : ", c.content AS content";
+  const headerCol = hasContextHeaderColumn(db) ? ", c.context_header AS context_header" : "";
+  return `SELECT c.path AS path, c.rowid AS rowid, c.id AS id, c.content_hash AS content_hash, e.model AS active_model${excludedCol}${bodyCol}${headerCol} FROM chunks c LEFT JOIN chunk_embeddings e ON e.chunk_id = c.id AND e.is_active = 1`;
 }
 
 function addChunkStateRow(byPath: Map<string, ExistingRow[]>, r: ChunkStateRow): void {
@@ -83,6 +94,9 @@ function addChunkStateRow(byPath: Map<string, ExistingRow[]>, r: ChunkStateRow):
     content_hash: r.content_hash,
     active_model: r.active_model,
     embedding_excluded: r.embedding_excluded,
+    ...(r.body_sha !== undefined ? { body_sha: r.body_sha } : {}),
+    ...(r.content !== undefined ? { content: r.content } : {}),
+    ...(r.context_header !== undefined ? { context_header: r.context_header } : {}),
   };
   if (list) list.push(row);
   else byPath.set(r.path, [row]);
@@ -115,13 +129,8 @@ export async function preloadChunkStateCooperative(
 // concurrent-writer guard (index-vault.ts, applied immediately before a batched plan is written)
 // can re-read the SAME rows a plan's `existing` snapshot came from, at apply time, and compare.
 export function readExistingChunkRows(db: Database, vaultId: string, path: string): ExistingRow[] {
-  const excludedCol = hasEmbeddingExcludedColumn(db)
-    ? ", c.embedding_excluded AS embedding_excluded"
-    : "";
   return db
-    .prepare(
-      `SELECT c.rowid AS rowid, c.id AS id, c.content_hash AS content_hash, e.model AS active_model${excludedCol} FROM chunks c LEFT JOIN chunk_embeddings e ON e.chunk_id = c.id AND e.is_active = 1 WHERE c.vault_id = ? AND c.path = ?`,
-    )
+    .prepare(`${chunkStateSelect(db)} WHERE c.vault_id = ? AND c.path = ?`)
     .all(vaultId, path) as ExistingRow[];
 }
 
@@ -143,7 +152,12 @@ export function existingRowsMatch(planned: ExistingRow[], current: ExistingRow[]
   return planned.every((p) => {
     const c = byId.get(p.id);
     return (
-      c !== undefined && c.content_hash === p.content_hash && c.active_model === p.active_model
+      c !== undefined &&
+      c.content_hash === p.content_hash &&
+      c.active_model === p.active_model &&
+      c.body_sha === p.body_sha &&
+      c.content === p.content &&
+      c.context_header === p.context_header
     );
   });
 }
@@ -158,7 +172,7 @@ export function computeNotePlan(
   path: string,
   raw: string,
   ts: number,
-  enrich: boolean,
+  enrich: ChunkContext,
   /** Cross-path embedding dedup (migration 20260719_001): a per-RUN registry of content_hash -> the
    *  first walked path producing that EMBED text. Keying on content_hash (not the raw body_sha) is
    *  what makes dedup safe under contextual enrichment (THE-406): content_hash covers the title +
@@ -193,11 +207,15 @@ export function computeNotePlan(
   isExcluded?: (rel: string) => boolean,
   precomputedBody?: string,
   preloadedFenceGenerations?: Map<string, number>,
+  searchableFields?: string[],
 ): PlanResult {
   // THE-823: `path` is already this function's own parameter — pass it through so a malformed note
   // reached via computeNotePlan (rather than index-vault.ts's earlier parseNote call) still names
   // itself.
-  const body = precomputedBody ?? parseNote(raw, path).body;
+  const parsed = parseNote(raw, path);
+  const body = precomputedBody ?? parsed.body;
+  const fields = searchableFields ?? (typeof enrich === "object" ? enrich.frontmatterFields : []);
+  const header = frontmatterLines(parsed.frontmatter, fields).join("\n");
   // Secret-gate (THE-134 fold): a chunk whose content matches a credential shape is dropped
   // before embedding — never embedded, never stored, pruned if it existed. Class names only
   // are logged; the matched value is never logged or thrown.
@@ -206,24 +224,64 @@ export function computeNotePlan(
   // THE-406: with enrichment on, the content hash is computed over the ENRICHED text, so flipping
   // embeddings.chunkContext re-embeds every chunk on the next pass instead of silently serving
   // vectors built from a different representation.
-  const desired = chunkNote(body, chunkTokens !== undefined ? { maxTokens: chunkTokens } : {})
-    .map((c): PlannedChunk => {
+  const budget = chunkTokens ?? DEFAULT_CHUNK_TOKENS;
+  const desired = chunkNote(body, { maxTokens: budget })
+    .filter((c) => {
+      const scan = scanSecrets(c.content);
+      if (scan.clean) return true;
+      flagged.push(c.content);
+      secretsSkipped += 1;
+      process.stderr.write(
+        `[ingest] secret-gate skipped ${path}#${c.index} (${scan.classes.join(", ")})\n`,
+      );
+      return false;
+    })
+    .flatMap((c): PlannedChunk[] => {
       // body_sha keys on the RAW body (c.content), PRE-enrichment — it must NOT depend on the
       // path-salted embed text, so identical bodies at different paths collide (migration
       // 20260719_001).
       const bodySha = contentHash(c.content);
-      if (!enrich) return { ...c, id: chunkId(vaultId, path, c.index), bodySha };
-      const embedText = enrichChunkText(path, c.headings, c.content);
-      return {
-        ...c,
-        id: chunkId(vaultId, path, c.index),
-        embedText,
-        contentHash: contentHash(embedText),
-        bodySha,
-      };
+      if (!chunkContextEnabled(enrich))
+        return [{ ...c, id: chunkId(vaultId, path, c.index), bodySha, contextHeader: "" }];
+      if (!header) {
+        const embedText = enrichChunkText(path, c.headings, c.content);
+        return [
+          {
+            ...c,
+            id: chunkId(vaultId, path, c.index),
+            embedText,
+            contextHeader: embedText.slice(0, -(c.content.length + 2)),
+            contentHash: contentHash(embedText),
+            bodySha,
+          },
+        ];
+      }
+      const context = enrichChunkText(
+        path,
+        c.headings,
+        "",
+        header,
+        Math.min(600, Math.max(0, Math.floor((budget * 3 - 2) / 2))),
+      ).slice(0, -2);
+      const bodyBudget = Math.max(1, Math.floor((budget * 3 - context.length - 2) / 4));
+      const parts = chunkNote(c.content, { maxTokens: bodyBudget });
+      return parts.map((part, i) => {
+        const index = parts.length === 1 ? c.index : `${c.index}.${i}`;
+        const embedText = `${context}\n\n${part.content}`;
+        return {
+          ...part,
+          headings: c.headings,
+          index,
+          id: chunkId(vaultId, path, index),
+          embedText,
+          contextHeader: context,
+          contentHash: contentHash(embedText),
+          bodySha: contentHash(part.content),
+        };
+      });
     })
     .filter((c) => {
-      const scan = scanSecrets(c.content);
+      const scan = scanSecrets(c.embedText ?? c.content);
       if (scan.clean) return true;
       flagged.push(c.content);
       secretsSkipped += 1;
@@ -254,6 +312,16 @@ export function computeNotePlan(
     return excludedNow !== (ex.embedding_excluded === 1);
   });
   if (excludedNow) for (const d of toEmbed) d.excludedFromEmbed = true;
+  const embeddedIds = new Set(toEmbed.map((d) => d.id));
+  const toUpdate = desired.filter((d) => {
+    if (embeddedIds.has(d.id)) return false;
+    const ex = existingById.get(d.id);
+    return (
+      ex &&
+      ((hasBodyShaColumn(db) ? ex.body_sha !== d.bodySha : ex.content !== d.content) ||
+        (hasContextHeaderColumn(db) && (ex.context_header ?? null) !== (d.contextHeader ?? null)))
+    );
+  });
   const unchanged = desired.length - toEmbed.length;
   const willPrune = existing.some((e) => !desiredIds.has(e.id));
   // Cross-path embedding dedup (migration 20260719_001). Register EVERY desired chunk's raw-body
@@ -270,12 +338,13 @@ export function computeNotePlan(
   if (dedupEnabled) {
     const debug = process.env.RELIQUARY_TC_DEBUG_DEDUP !== undefined;
     for (const d of desired) {
-      if (!dedupRegistry.has(d.contentHash)) dedupRegistry.set(d.contentHash, path);
+      const key = dedupKey(d.bodySha, d.contentHash);
+      if (!dedupRegistry.has(key)) dedupRegistry.set(key, path);
     }
     for (const d of toEmbed) {
       // THE-934: never dedup-copy a vector onto an excluded chunk — that would defeat the exclusion.
       if (d.excludedFromEmbed) continue;
-      const firstPath = dedupRegistry.get(d.contentHash);
+      const firstPath = dedupRegistry.get(dedupKey(d.bodySha, d.contentHash));
       if (firstPath !== undefined && firstPath !== path) {
         d.skipEmbed = true;
         dedupSkipped += 1;
@@ -288,7 +357,7 @@ export function computeNotePlan(
       }
     }
   }
-  if (toEmbed.length === 0 && !willPrune) {
+  if (toEmbed.length === 0 && toUpdate.length === 0 && !willPrune) {
     return { plan: null, unchanged, secretsSkipped, flagged, dedupSkipped, fenceGeneration };
   }
   return {
@@ -297,6 +366,7 @@ export function computeNotePlan(
       existing,
       desiredIds,
       toEmbed,
+      toUpdate,
       excluded: excludedNow,
       vectors: [],
       ts,

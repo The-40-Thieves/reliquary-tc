@@ -103,9 +103,13 @@ describe("THE-501 bulk chunk-state preload", () => {
     // and its deletes key on the chunks rowid, which stops resolving once the chunk is gone, so the
     // preload has to carry it rather than look it up later. THE-934: `embedding_excluded` joins the
     // same way `active_model` does — present on every row (0/1), not merely identifiers/hashes.
+    // body_sha and context_header let a raw-body edit persist without re-embedding; the raw
+    // content is read only on a cache.db that predates body_sha, never for a whole vault here.
     expect(Object.keys(row ?? {}).sort()).toEqual([
       "active_model",
+      "body_sha",
       "content_hash",
+      "context_header",
       "embedding_excluded",
       "id",
       "rowid",

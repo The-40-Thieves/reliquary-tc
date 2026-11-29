@@ -244,6 +244,10 @@ export function wireScheduler(deps: SchedulerWiringDeps): Scheduler {
   // Read-only: it logs a summary per vault and writes nothing.
   if (config.maintenance.enabled && config.maintenance.wikiLint.enabled) {
     registerWikiLintSweep(scheduler, {
+      searchableFields:
+        typeof config.embeddings.chunkContext === "object"
+          ? config.embeddings.chunkContext.frontmatterFields
+          : [],
       cacheDb: deps.db,
       ...(deps.experientialOpen ? { experientialDb: deps.experientialDb } : {}),
       vaults: deps.vaults,

@@ -362,7 +362,7 @@ export interface ReconcileRunnerDeps {
   embeddingProvider: EmbeddingProvider;
   embedConfig: { batchSize: number; concurrency: number; maxBatchTokens: number };
   /** config.embeddings.chunkContext */
-  chunkContext: boolean;
+  chunkContext: ServerConfig["embeddings"]["chunkContext"];
   /** THE-424: config.indexing.chunkTokens. Undefined -> the chunker's 512 default. */
   chunkTokens?: number;
   /** THE-683: the representation identity built ONCE by wireIndexResources and passed through,

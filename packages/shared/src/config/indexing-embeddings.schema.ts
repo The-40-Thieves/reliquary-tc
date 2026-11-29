@@ -188,7 +188,13 @@ export const EmbeddingsConfigSchema = z.object({
    *  full on the first reconcile after upgrading (hash change) — set `chunkContext: false` to
    *  keep the old representation. */
   chunkContext: z
-    .boolean()
+    .union([
+      z.boolean(),
+      z.object({
+        enabled: z.boolean().default(true),
+        frontmatterFields: z.array(z.string()).default([]),
+      }),
+    ])
     .default(true)
     .describe(
       'Embed and BM25-index each chunk as "{title}{ — heading breadcrumb}\\n\\n{content}" rather than bare section text, so title- and heading-only evidence is visible to both retrieval streams. Displayed content stays raw. The chunk hash covers the enriched text, so changing this re-embeds the vault on the next reconcile.',

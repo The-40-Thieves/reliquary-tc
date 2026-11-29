@@ -1191,7 +1191,27 @@
         "chunkContext": {
           "default": true,
           "description": "Embed and BM25-index each chunk as \"{title}{ — heading breadcrumb}\\n\\n{content}\" rather than bare section text, so title- and heading-only evidence is visible to both retrieval streams. Displayed content stays raw. The chunk hash covers the enriched text, so changing this re-embeds the vault on the next reconcile.",
-          "type": "boolean"
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "enabled": {
+                  "default": true,
+                  "type": "boolean"
+                },
+                "frontmatterFields": {
+                  "default": [],
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          ]
         },
         "queryPrefix": {
           "default": "",

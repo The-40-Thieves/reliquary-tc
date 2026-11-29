@@ -24,8 +24,10 @@ type ResolvedVault = ReturnType<M1Deps["vaultRegistry"]["resolve"]>;
 export function conventionsScopeOf(
   v: ResolvedVault,
   ctx: Pick<CallerContext, "acl" | "grantedScopes">,
+  searchable?: string[],
 ): ConventionsScope {
   return {
+    searchable,
     vaultId: v.id,
     root: v.root,
     acl: ctx.acl,
@@ -55,6 +57,7 @@ const Rules = z.object({
 
 /** The merged rules. `source` is present in the detailed form only; concise keeps the values. */
 export const EffectiveConventionsOutput = Rules.extend({
+  searchable: SourcedList.optional(),
   type_key: z.object({ value: z.string(), source: z.string().optional() }).optional(),
   types: z.record(z.string(), Rules),
 });
@@ -88,6 +91,7 @@ function effectiveOf(eff: EffectiveConventions, withSource: boolean) {
       : {}),
   });
   return {
+    ...(eff.searchable ? { searchable: list(eff.searchable) } : {}),
     ...(eff.typeKeySource !== ""
       ? {
           type_key: {
@@ -131,7 +135,7 @@ export function buildConventionsTools(deps: M1Deps): ToolDefinition[] {
         const v = deps.vaultRegistry.resolve(input.vault);
         const rel = input.path === undefined ? "" : normalizeVaultPath(input.path);
         const probe = probeOf(rel);
-        const scope = conventionsScopeOf(v, ctx);
+        const scope = conventionsScopeOf(v, ctx, deps.searchableFields);
         const eff = resolveConventions(scope, probe);
         const concise = resolveResponseFormat(input, deps.responseFormat) === "concise";
         return {

@@ -3,7 +3,19 @@
 // heading), carries the heading breadcrumb on each chunk, and sub-splits any
 // section over the token budget on paragraph boundaries. Pure + deterministic so
 // the same body always yields the same chunk ids/hashes (incremental indexing).
+import type { ServerConfig } from "@the-40-thieves/reliquary-tc-shared";
 import { contentHash } from "../vault/paths";
+import { truncateWords } from "./frontmatter-context";
+
+export type ChunkContext = ServerConfig["embeddings"]["chunkContext"];
+
+export function chunkContextFields(context: ChunkContext | undefined): string[] {
+  return typeof context === "object" ? context.frontmatterFields : [];
+}
+
+export function chunkContextEnabled(context: ChunkContext | undefined): boolean {
+  return typeof context === "object" ? context.enabled : context === true;
+}
 
 export interface Chunk {
   index: string; // positional id: "0", "2", or "2.1" for a sub-chunk
@@ -119,11 +131,27 @@ function makeChunk(index: string, headings: string[], content: string): Chunk {
  *  representation is title- and heading-blind: a note whose evidence lives in its name or its
  *  section headings is invisible to dense AND lexical retrieval. Lives here (not indexer.ts) so
  *  chunk_fts.ts can rebuild enriched text without an import cycle (THE-408). */
-export function enrichChunkText(path: string, headings: string[], content: string): string {
+export function enrichChunkText(
+  path: string,
+  headings: string[],
+  content: string,
+  frontmatterHeader = "",
+  maxHeaderChars = 600,
+): string {
   const base = path.split(/[/\\]/).pop() ?? path;
   const title = base.replace(/\.md$/i, "");
   const crumb = headings.length > 0 ? ` — ${headings.join(" — ")}` : "";
-  return `${title}${crumb}\n\n${content}`;
+  if (!frontmatterHeader) return `${title}${crumb}\n\n${content}`;
+  const context = truncateWords(`${title}${crumb}`, maxHeaderChars);
+  const lines: string[] = [];
+  let remaining = maxHeaderChars - context.length;
+  for (const line of frontmatterHeader.split("\n")) {
+    const bounded = truncateWords(line, remaining - 1);
+    if (!bounded || /:\s*$/.test(bounded)) break;
+    lines.push(bounded);
+    remaining -= bounded.length + 1;
+  }
+  return `${[...lines, context].filter(Boolean).join("\n")}\n\n${content}`;
 }
 
 export function chunkNote(body: string, opts: ChunkOptions = {}): Chunk[] {

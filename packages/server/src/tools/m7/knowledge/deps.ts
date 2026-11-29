@@ -21,6 +21,7 @@ import type { VaultRegistry } from "../../../vault/registry";
 import type { WikiJudgeBackend, WikiJudgeSettings } from "./wiki-judge";
 
 export interface M7Deps {
+  searchableFields?: string[];
   vaultRegistry: VaultRegistry;
   /** GH #1027: `tools.defaults.responseFormat`, the format a call that names neither
    *  `response_format` nor the legacy `verbosity` alias gets. Absent -> "detailed". */

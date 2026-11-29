@@ -6,7 +6,7 @@ import type { WriteTxnHooks } from "../../db/txn";
 import type { Database } from "../../db/types";
 import type { EmbeddingProvider } from "../../embeddings";
 import type { AclPath } from "../../vault/acl-identity";
-import type { chunkNote } from "../chunk";
+import type { ChunkContext, chunkNote } from "../chunk";
 import type { ColbertMatrix } from "../colbert";
 import type { RepresentationManifest } from "../representation";
 import type { SparseVec } from "../sparse";
@@ -77,6 +77,9 @@ export interface ExistingRow {
   rowid: number;
   id: string;
   content_hash: string;
+  body_sha?: string | null;
+  content?: string;
+  context_header?: string | null;
   /** THE-531: the model of this chunk's ACTIVE embedding, or null when it has none. A mismatch with
    *  the current provider forces a re-embed even when content_hash is unchanged. */
   active_model: string | null;
@@ -98,6 +101,7 @@ export interface ExistingRow {
 export type PlannedChunk = ReturnType<typeof chunkNote>[number] & {
   id: string;
   embedText?: string;
+  contextHeader?: string;
   bodySha: string;
   skipEmbed?: boolean;
   /** THE-934: this chunk's NOTE is under an egress.excludePaths glob (set once per note by
@@ -114,6 +118,7 @@ export interface NoteWritePlan {
   existing: ExistingRow[];
   desiredIds: Set<string>;
   toEmbed: PlannedChunk[];
+  toUpdate?: PlannedChunk[];
   /** THE-934 fix round 4 (2): the NOTE's exclusion status. A prune-only plan has an EMPTY toEmbed,
    *  so keying the note_summaries cleanup on `toEmbed[0]` (round 3) silently skipped it. */
   excluded: boolean;
@@ -192,7 +197,7 @@ export interface IndexVaultArgs {
    *  heading-breadcrumb prefix (display content stays raw). Callers MUST thread the same value on
    *  every index path (boot reconcile, index_vault tool, index-on-write): the chunk content hash
    *  covers the enriched text, so mixed values would re-embed the same chunks back and forth. */
-  chunkContext?: boolean;
+  chunkContext?: ChunkContext;
   /** THE-424: indexing.chunkTokens — the chunker's token budget for this pass. Undefined -> the
    *  chunker's DEFAULT_CHUNK_TOKENS (512), i.e. the pre-THE-424 behaviour. Must agree with the
    *  chunkTokens folded into `representationManifest` below: they describe the same pass, and a

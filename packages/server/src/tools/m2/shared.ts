@@ -8,6 +8,7 @@ import type { Database } from "../../db/types";
 import type { EmbeddingProvider } from "../../embeddings";
 import type { RetrievalLogger } from "../../experiential/log";
 import type { AutoRoute } from "../../search/auto-route";
+import type { ChunkContext } from "../../search/chunk";
 import type { IndexStats } from "../../search/indexer";
 import type { RepresentationManifest } from "../../search/representation";
 import type { VaultRegistry } from "../../vault/registry";
@@ -46,7 +47,7 @@ export interface M2Deps {
   /** THE-406: embeddings.chunkContext — index_vault embeds/BM25-indexes chunks with the note-title
    *  + heading-breadcrumb prefix. Must match the boot reconcile's value (cli.ts threads both from
    *  the same config field); a mismatch would re-embed the vault on every alternating pass. */
-  chunkContext?: boolean;
+  chunkContext?: ChunkContext;
   /** THE-683: the representation identity, built ONCE at boot by wireIndexResources and passed
    *  in. Replaces a loose `revision` field whose doc had to warn that it "must match the boot
    *  reconcile's value ... a mismatch makes boot and index_vault each DROP and rebuild the table

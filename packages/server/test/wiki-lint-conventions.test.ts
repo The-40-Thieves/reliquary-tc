@@ -57,6 +57,35 @@ const one = (d: Record<string, any>, kind: string, subject: string): Record<stri
 };
 
 describe("lint_wiki conventions", () => {
+  it("warns about globally searchable fields without a SCHEMA layer", async () => {
+    h = makeWikiHarness({
+      searchableFields: ["summary"],
+      files: { "wiki/A.md": "body" },
+    });
+    const d = await lint(h, { checks: ["conventions"] });
+    expect(one(d, "conventions", "wiki/A.md").evidence.warnings).toEqual([
+      expect.objectContaining({ code: "missing_searchable", property: "summary", level: "warn" }),
+    ]);
+  });
+
+  it("warns about a missing searchable field even when wildcard severity blocks", async () => {
+    const d = await lint(
+      fixture({
+        "wiki/SCHEMA.md": layer(
+          '  searchable: [summary]\n  frontmatter:\n    severity:\n      "*": block',
+        ),
+        "wiki/Plain.md": "body",
+        "wiki/Good.md": "---\nsummary: useful\n---\nbody",
+      }),
+      { checks: ["conventions"] },
+    );
+    const p = one(d, "conventions", "wiki/Plain.md");
+    expect(p.evidence.warnings).toEqual([
+      expect.objectContaining({ code: "missing_searchable", property: "summary", level: "warn" }),
+    ]);
+    expect(ofKind(d, "conventions")).toHaveLength(1);
+  });
+
   it("a note missing a required property gets a conventions proposal with missing_required and no tool_args", async () => {
     const d = await lint(fixture(), { checks: ["conventions"] });
     const p = one(d, "conventions", "wiki/NoType.md");
