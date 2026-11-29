@@ -19,7 +19,7 @@ import {
 import { fakeEmbeddingProvider } from "../src/embeddings";
 import { indexVault } from "../src/search/indexer";
 import { buildRepresentationManifest } from "../src/search/representation";
-import { FAKE_AWS_ACCESS_KEY_ID } from "./helpers/fake-secrets";
+import { FAKE_AWS_ACCESS_KEY_ID, FAKE_AWS_SECRET_ACCESS_KEY } from "./helpers/fake-secrets";
 import { SYMLINKS_SUPPORTED } from "./symlink-capability";
 import { makeTempDir, rmTemp } from "./tmp";
 
@@ -172,7 +172,7 @@ describe("probeIndexCoverage (THE-1073)", () => {
       writeFileSync(join(vaultRoot, "private/secret.md"), "# S\n\nexcluded from egress");
       writeFileSync(
         join(vaultRoot, "only-secret.md"),
-        `${FAKE_AWS_ACCESS_KEY_ID} aws_secret_access_key=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY\n`,
+        `${FAKE_AWS_ACCESS_KEY_ID} aws_secret_access_key=${FAKE_AWS_SECRET_ACCESS_KEY}\n`,
       );
       // Fix round 2 (LOW): three more edge shapes the size-based predicate must still agree with
       // indexVault on — frontmatter-only (non-empty raw, empty BODY), a lone byte-order mark
@@ -186,7 +186,7 @@ describe("probeIndexCoverage (THE-1073)", () => {
       const db = await openDatabase(join(cacheDir, "cache.db"), 5_000);
       provisionCacheDb(db);
       const provider = fakeEmbeddingProvider({ dimensions: 8 });
-      await indexVault({
+      const stats = await indexVault({
         db,
         provider,
         vaultId: "main",
@@ -195,7 +195,17 @@ describe("probeIndexCoverage (THE-1073)", () => {
         representation: buildRepresentationManifest(provider, {}),
         isEgressExcluded: (r: string) => r.startsWith("private/"),
       });
-      db.close?.();
+      try {
+        expect(stats.secrets_skipped).toBe(1);
+        expect(
+          db.prepare("SELECT COUNT(*) AS n FROM chunks WHERE path = 'only-secret.md'").get(),
+        ).toMatchObject({ n: 0 });
+        expect(
+          db.prepare("SELECT COUNT(*) AS n FROM notes WHERE path = 'only-secret.md'").get(),
+        ).toMatchObject({ n: 1 });
+      } finally {
+        db.close?.();
+      }
 
       const states = await probeIndexCoverage(
         cacheDir,

@@ -130,6 +130,7 @@ describe("notes metadata + FTS substrate (THE-291 3A)", () => {
     const db = freshDb();
     const hasFts = ensureNotesFts(db);
     const secret = FAKE_AWS_ACCESS_KEY_ID;
+    expect(secret).toMatch(/^AKIA[0-9A-Z]{16}$/);
     const root = tmpVault({
       "s.md": `# Intro
 
@@ -145,7 +146,8 @@ safe outro paragraph
 `,
     });
     try {
-      await indexVault(args(db, root));
+      const stats = await indexVault(args(db, root));
+      expect(stats.secrets_skipped).toBe(1);
       if (hasFts) {
         const hit = db
           .prepare("SELECT COUNT(*) AS n FROM notes_fts WHERE notes_fts MATCH ?")
