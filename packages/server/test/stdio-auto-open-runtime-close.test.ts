@@ -48,6 +48,10 @@ async function startRuntime(autoOpen: boolean) {
   tmpRoots.push(vaultDir, cacheDir);
   const config = configFromVaultPath(vaultDir);
   config.cacheDir = cacheDir;
+  // These empty-vault lifecycle tests must not download a model after the stdio handshake.
+  config.embeddings.provider = "ollama";
+  config.embeddings.model = "test-model";
+  config.embeddings.dimensions = 8;
   config.sessions = { ...config.sessions, autoOpen, windowSeconds: 1800 };
 
   const stdin = new PassThrough();
@@ -71,16 +75,19 @@ describe("ServerRuntime.close() ends the stdio session sessions.autoOpen opened"
     "closes the implicit row the first tools/call opened, instead of leaving it to the sweep",
     async () => {
       const { runtime, cacheDir, send, request } = await startRuntime(true);
-      await request(1, "initialize", {
-        protocolVersion: "2025-11-25",
-        capabilities: {},
-        clientInfo: { name: "runtime-close-test", version: "1" },
-      });
-      send({ jsonrpc: "2.0", method: "notifications/initialized" });
-      const called = await request(2, "tools/call", { name: "server_health", arguments: {} });
-      expect(called.error).toBeUndefined();
-
-      await runtime.close("test");
+      try {
+        await request(1, "initialize", {
+          protocolVersion: "2025-11-25",
+          capabilities: {},
+          clientInfo: { name: "runtime-close-test", version: "1" },
+        });
+        send({ jsonrpc: "2.0", method: "notifications/initialized" });
+        const called = await request(2, "tools/call", { name: "server_health", arguments: {} });
+        expect(called.error).toBeUndefined();
+        expect(called.result.structuredContent.embedder_warmup.state).toBe("not-applicable");
+      } finally {
+        await runtime.close("test");
+      }
 
       const db = await openDatabase(join(cacheDir, "cache.db"));
       try {
@@ -108,6 +115,13 @@ describe("ServerRuntime.close() ends the stdio session sessions.autoOpen opened"
         expect(list.error).toBeUndefined();
         expect(typeof list.result.ttlMs).toBe("number");
         expect(["public", "private"]).toContain(list.result.cacheScope);
+        const health = await request(3, "tools/call", {
+          name: "server_health",
+          arguments: {},
+          _meta: MODERN_META,
+        });
+        expect(health.error).toBeUndefined();
+        expect(health.result.structuredContent.embedder_warmup.state).toBe("not-applicable");
       } finally {
         await runtime.close("test");
       }
