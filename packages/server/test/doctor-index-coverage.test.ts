@@ -19,6 +19,7 @@ import {
 import { fakeEmbeddingProvider } from "../src/embeddings";
 import { indexVault } from "../src/search/indexer";
 import { buildRepresentationManifest } from "../src/search/representation";
+import { FAKE_AWS_ACCESS_KEY_ID } from "./helpers/fake-secrets";
 import { SYMLINKS_SUPPORTED } from "./symlink-capability";
 import { makeTempDir, rmTemp } from "./tmp";
 
@@ -171,7 +172,7 @@ describe("probeIndexCoverage (THE-1073)", () => {
       writeFileSync(join(vaultRoot, "private/secret.md"), "# S\n\nexcluded from egress");
       writeFileSync(
         join(vaultRoot, "only-secret.md"),
-        "AKIAIOSFODNN7EXAMPLE aws_secret_access_key=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY\n",
+        `${FAKE_AWS_ACCESS_KEY_ID} aws_secret_access_key=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY\n`,
       );
       // Fix round 2 (LOW): three more edge shapes the size-based predicate must still agree with
       // indexVault on — frontmatter-only (non-empty raw, empty BODY), a lone byte-order mark

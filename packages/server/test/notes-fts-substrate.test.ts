@@ -12,6 +12,7 @@ import { ensureNotesFts, hasNotesTable } from "../src/search/fts";
 import { deindexNote, indexNote, indexVault } from "../src/search/indexer";
 import { buildRepresentationManifest } from "../src/search/representation";
 import { openMemoryDb } from "./helpers";
+import { FAKE_AWS_ACCESS_KEY_ID } from "./helpers/fake-secrets";
 import { makeTempDir, rmTemp } from "./tmp";
 
 const notesSql = readFileSync(
@@ -128,7 +129,7 @@ describe("notes metadata + FTS substrate (THE-291 3A)", () => {
   it("secret-flagged chunk contents are excised from the FTS copy", async () => {
     const db = freshDb();
     const hasFts = ensureNotesFts(db);
-    const secret = "AKIAIOSFODNN7EXAMPLE";
+    const secret = FAKE_AWS_ACCESS_KEY_ID;
     const root = tmpVault({
       "s.md": `# Intro
 

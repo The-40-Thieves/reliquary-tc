@@ -18,6 +18,7 @@ import { listCaptures } from "../src/capture/queue";
 import { provisionCacheDb } from "../src/db/provision";
 import type { Database } from "../src/db/types";
 import { openMemoryDb } from "./helpers";
+import { FAKE_AWS_ACCESS_KEY_ID } from "./helpers/fake-secrets";
 import { makeM5Vault } from "./m5-helpers";
 
 function cacheDb(): Database {
@@ -62,7 +63,7 @@ function searchFixture() {
               value: [
                 // Fake, obviously-not-real AWS access key id — must be redacted before it ever
                 // reaches capture_queue's stored content.
-                { rec_txt: "Access key: AKIAABCDEFGHIJKLMNOP", score: 0.95 },
+                { rec_txt: `Access key: ${FAKE_AWS_ACCESS_KEY_ID}`, score: 0.95 },
               ],
               source: "ocr",
             },
@@ -128,7 +129,7 @@ describe("THE-175 Pensieve adapter -> canonical model", () => {
 
     const aws = items.find((i) => i.captured_at === "2026-08-10T09:05:00Z");
     expect(aws?.url).toBe("https://console.aws.amazon.com/iam");
-    expect(aws?.text).toContain("AKIAABCDEFGHIJKLMNOP"); // adapter maps raw text; redaction is ingestAmbient's job
+    expect(aws?.text).toContain(FAKE_AWS_ACCESS_KEY_ID); // adapter maps raw text; redaction is ingestAmbient's job
 
     const calls = (fetchFn as unknown as { calls: string[] }).calls;
     expect(calls).toHaveLength(1);
@@ -213,7 +214,7 @@ describe("THE-175 ingestAmbient -> capture_queue", () => {
 
     // The AWS-key observation's stored content never carries the raw secret.
     const awsRow = rows.find((r) => r.title === "AWS Console — IAM");
-    expect(awsRow?.content).not.toContain("AKIAABCDEFGHIJKLMNOP");
+    expect(awsRow?.content).not.toContain(FAKE_AWS_ACCESS_KEY_ID);
     expect(awsRow?.content).toContain("[REDACTED]");
     expect(awsRow?.tags).toContain("ambient");
     expect(awsRow?.tags).toContain("pensieve");
