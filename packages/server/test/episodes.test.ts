@@ -12,6 +12,7 @@ import type { Database } from "../src/db/types";
 import { createEpisodeCapture, redactSecrets } from "../src/experiential/episodes";
 import { type CallerContext, type DispatchEpisode, ToolRegistry } from "../src/mcp/registry";
 import { openMemoryDb } from "./helpers";
+import { FAKE_AWS_ACCESS_KEY_ID } from "./helpers/fake-secrets";
 
 const read = (name: string) =>
   readFileSync(fileURLToPath(new URL(`../src/migrations/${name}`, import.meta.url)), "utf8");
@@ -190,7 +191,7 @@ describe("agent_episodes capture bus (THE-228)", () => {
     // past the byte cap would never see the pattern match — and a secret straddling the cap
     // could leak a partial, unmatched fragment in cleartext. Prove the opposite end-to-end.
     const db = edb0();
-    const secret = "AKIAABCDEFGHIJKLMNOP"; // AKIA + 16 chars: matches the AWS-key pattern exactly
+    const secret = FAKE_AWS_ACCESS_KEY_ID; // AKIA + 16 chars: matches the AWS-key pattern exactly
     const sink = createEpisodeCapture(db, {
       now: () => NOW,
       captureContent: true,
@@ -239,7 +240,7 @@ describe("agent_episodes capture bus (THE-228)", () => {
         "token=abcdef123456789",
         "Bearer aaaaaaaaaaaaaaaaaaaa",
         "ghp_ABCDEFGHIJKLMNOPQRSTUV",
-        "AKIAABCDEFGHIJKLMNOP",
+        FAKE_AWS_ACCESS_KEY_ID,
         "nothing secret here",
       ].join(" "),
     );

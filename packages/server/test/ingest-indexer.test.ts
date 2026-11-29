@@ -8,6 +8,7 @@ import type { EmbeddingProvider } from "../src/embeddings";
 import { type IndexedChunk, indexNote, indexVault } from "../src/search/indexer";
 import { buildRepresentationManifest } from "../src/search/representation";
 import { openMemoryDb } from "./helpers";
+import { FAKE_AWS_ACCESS_KEY_ID } from "./helpers/fake-secrets";
 import { makeTempDir, rmTemp } from "./tmp";
 
 const INIT_SQL = readFileSync(
@@ -41,7 +42,7 @@ describe("W-INGEST indexer fold", () => {
   it("secret-gate skips a secretful chunk; onIndexed fires with the clean chunks", async () => {
     const db = baseDb();
     const captured: IndexedChunk[] = [];
-    const raw = "# Public\nThis is fine.\n\n# Secret\nkey AKIAIOSFODNN7EXAMPLE here\n";
+    const raw = `# Public\nThis is fine.\n\n# Secret\nkey ${FAKE_AWS_ACCESS_KEY_ID} here\n`;
     const r = await indexNote(
       db,
       fakeProvider,

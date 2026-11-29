@@ -20,6 +20,7 @@ import {
 } from "../src/tools/m7/knowledge/retrieval-runtime";
 import { VaultRegistry } from "../src/vault/registry";
 import { openMemoryDb, stampAclPath } from "./helpers";
+import { FAKE_AWS_ACCESS_KEY_ID } from "./helpers/fake-secrets";
 import { makeTempDir, rmTemp } from "./tmp";
 
 const NOW = 1_700_000_000_000;
@@ -203,7 +204,7 @@ describe("reflect citation_style", () => {
   });
 
   it("the persisted wikilink note still goes through memoryDefense", async () => {
-    const { registry, ctx } = harness("key AKIAABCDEFGHIJKLMNOP see [1]", {
+    const { registry, ctx } = harness(`key ${FAKE_AWS_ACCESS_KEY_ID} see [1]`, {
       scopes: ["read:notes", "write:notes"],
       memoryDefense: () => ({ mode: "block", pii: false }),
     });
