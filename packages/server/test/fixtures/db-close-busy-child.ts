@@ -11,12 +11,13 @@ import { openDatabase } from "../../src/db/open";
 // @ts-ignore
 const { Database } = await import("bun:sqlite");
 
-const [path, mode] = process.argv.slice(2) as [string, "busy" | "other"];
+const [path, mode] = process.argv.slice(2) as [string, "busy" | "busy-message" | "other"];
 const proto = Database.prototype as unknown as { close: (throwOnError?: boolean) => void };
 const realClose = proto.close;
 proto.close = function (this: unknown, throwOnError?: boolean): void {
   realClose.call(this, false);
   if (!throwOnError) return;
+  if (mode === "busy-message") throw new Error("database is locked");
   throw mode === "busy"
     ? Object.assign(new Error("database is locked"), { code: "SQLITE_BUSY", errno: 5 })
     : Object.assign(new Error("disk I/O error"), { code: "SQLITE_IOERR", errno: 10 });

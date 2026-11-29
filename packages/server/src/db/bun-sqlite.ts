@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { applyConnectionPragmasOrClose } from "./apply-pragmas";
 import { openReadonlyWithFallback, readonlyConnectionPragmas } from "./pragmas";
 import { EMBEDDED_SQLITE_BASE64 } from "./sqlite-embedded";
-import { busyReason } from "./txn";
+import { isBusyOnClose } from "./txn";
 import type { Database as Db, OpenOptions, RunResult, Statement } from "./types";
 
 // THE-663 follow-up: bun:sqlite uses APPLE'S SYSTEM SQLite on macOS, and Apple builds it without
@@ -181,7 +181,7 @@ export async function openBunSqlite(
       try {
         db.close(true);
       } catch (err) {
-        if (busyReason(err) === null) throw err;
+        if (!isBusyOnClose(err)) throw err;
         db.close(false);
       }
     },
