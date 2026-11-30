@@ -117,6 +117,12 @@ export function applyNoteWrites(
     ? cachedPrepare(db, "UPDATE chunks SET context_header = ? WHERE id = ?")
     : null;
   for (const d of plan.toUpdate ?? []) {
+    if (delContra) {
+      cachedPrepare(
+        db,
+        "DELETE FROM contradictions WHERE (source_chunk_id = ? OR conflict_chunk_id = ?) AND EXISTS (SELECT 1 FROM chunks WHERE id = ? AND content <> ?)",
+      ).run(d.id, d.id, d.id, d.content);
+    }
     const params = [d.content, JSON.stringify(d.headings), d.tokenCount, plan.ts];
     if (hasBodySha) params.push(d.bodySha);
     cachedPrepare(
@@ -124,7 +130,6 @@ export function applyNoteWrites(
       `UPDATE chunks SET content = ?, headings = ?, token_count = ?, updated_at = ?${hasBodySha ? ", body_sha = ?" : ""} WHERE id = ?`,
     ).run(...params, d.id);
     setHeader?.run(d.contextHeader ?? null, d.id);
-    if (delContra) delContra.run(d.id, d.id);
   }
   for (const e of plan.existing) {
     if (plan.desiredIds.has(e.id)) continue;

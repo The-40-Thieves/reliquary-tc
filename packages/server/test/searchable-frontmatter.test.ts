@@ -122,4 +122,40 @@ describe("searchable frontmatter production indexing", () => {
       v.cleanup();
     }
   });
+  it("keeps contradiction flags when only the stored header is backfilled", async () => {
+    const v = makeM2Vault();
+    try {
+      await indexNote(v.db, v.provider, v.id, "A.md", "body", false, () => 1, undefined, true);
+      const { id } = v.db.prepare("SELECT id FROM chunks").get() as { id: string };
+      v.db.exec(
+        "CREATE TABLE IF NOT EXISTS contradictions (id TEXT PRIMARY KEY, vault_id TEXT, source_chunk_id TEXT NOT NULL, source_path TEXT NOT NULL, conflict_chunk_id TEXT NOT NULL, conflict_path TEXT NOT NULL, source_content_sha TEXT NOT NULL, conflict_content_sha TEXT NOT NULL, judge_verdict TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open', detected_at INTEGER NOT NULL)",
+      );
+      v.db
+        .prepare(
+          "INSERT INTO contradictions (id, vault_id, source_chunk_id, source_path, conflict_chunk_id, conflict_path, source_content_sha, conflict_content_sha, judge_verdict, status, detected_at) VALUES ('x1', ?, ?, 'A.md', 'other', 'B.md', 's1', 's2', 'contradiction', 'open', 0)",
+        )
+        .run(v.id, id);
+      // A cache.db that predates the column holds NULL until the first reconcile writes it.
+      v.db.exec("UPDATE chunks SET context_header = NULL");
+      await indexNote(v.db, v.provider, v.id, "A.md", "body", false, () => 2, undefined, true);
+      expect(v.db.prepare("SELECT context_header FROM chunks").get()).toEqual({
+        context_header: "A",
+      });
+      expect(v.db.prepare("SELECT id FROM contradictions").all()).toEqual([{ id: "x1" }]);
+      await indexNote(
+        v.db,
+        v.provider,
+        v.id,
+        "A.md",
+        "changed body",
+        false,
+        () => 3,
+        undefined,
+        true,
+      );
+      expect(v.db.prepare("SELECT id FROM contradictions").all()).toEqual([]);
+    } finally {
+      v.cleanup();
+    }
+  });
 });

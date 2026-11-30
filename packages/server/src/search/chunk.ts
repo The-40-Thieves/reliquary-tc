@@ -10,7 +10,7 @@ import { truncateWords } from "./frontmatter-context";
 export type ChunkContext = ServerConfig["embeddings"]["chunkContext"];
 
 export function chunkContextFields(context: ChunkContext | undefined): string[] {
-  return typeof context === "object" ? context.frontmatterFields : [];
+  return typeof context === "object" && context.enabled ? context.frontmatterFields : [];
 }
 
 export function chunkContextEnabled(context: ChunkContext | undefined): boolean {

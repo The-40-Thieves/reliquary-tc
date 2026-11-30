@@ -25,7 +25,7 @@ function scalar(value: unknown): string {
     if (end === start + 2 || text.charAt(end + 1) !== "]") continue;
     const target = text.slice(start + 2, end);
     const [path = "", alias] = target.split("|");
-    const label = alias ?? path.split(/[/\\]/).pop()?.replace(/\.md$/i, "") ?? "";
+    const label = alias || path.split(/[/\\]/).pop()?.replace(/\.md$/i, "") || "";
     parts.push(text.slice(consumed, start), label);
     consumed = end + 2;
     cursor = consumed;

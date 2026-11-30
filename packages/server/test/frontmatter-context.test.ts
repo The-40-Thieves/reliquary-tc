@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
-import { enrichChunkText } from "../src/search/chunk";
+import { chunkContextFields, enrichChunkText } from "../src/search/chunk";
 import { frontmatterLines } from "../src/search/frontmatter-context";
 import { stallTimeout } from "./stall-timeouts";
 
@@ -39,5 +39,15 @@ console.log(JSON.stringify({ lines, elapsed: performance.now() - start }));`,
         ["summary"],
       ),
     ).toEqual(["summary: [[broken] text [Target alias [[]] [[last"]);
+  });
+  it("falls back to the link target when the alias is empty", () => {
+    expect(frontmatterLines({ owner: "[[people/Alice|]]" }, ["owner"])).toEqual(["owner: Alice"]);
+  });
+
+  it("reports no searchable fields while chunk context is disabled", () => {
+    expect(chunkContextFields({ enabled: false, frontmatterFields: ["summary"] })).toEqual([]);
+    expect(chunkContextFields({ enabled: true, frontmatterFields: ["summary"] })).toEqual([
+      "summary",
+    ]);
   });
 });
