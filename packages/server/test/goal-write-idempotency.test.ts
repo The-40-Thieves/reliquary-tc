@@ -6,6 +6,7 @@ import { provisionCacheDb } from "../src/db/provision";
 import { ToolRegistry } from "../src/mcp/registry";
 import { registerM8Tools } from "../src/tools/m8";
 import { openMemoryDb } from "./helpers";
+import { attributeFixtureRetrievals } from "./helpers/retrieval-row";
 
 function fixture() {
   const edb = openMemoryDb();
@@ -96,6 +97,7 @@ const cases = [
           "INSERT INTO chunk_retrievals (id, chunk_id, retrieved_at, caller) VALUES ('r', 'chunk', 1, 'test')",
         )
         .run();
+      attributeFixtureRetrievals(edb);
       const args = { chunk_id: "chunk", feedback: 1, idempotency_key: "feedback" };
       const first = await registry.dispatch("record_retrieval_feedback", args, ctx);
       expect(first.ok, JSON.stringify(first)).toBe(true);
@@ -126,6 +128,7 @@ const cases = [
           "INSERT INTO chunk_retrievals (id, chunk_id, retrieved_at, caller) VALUES ('r', 'chunk', 1, 'test')",
         )
         .run();
+      attributeFixtureRetrievals(edb);
       const args = { chunk_id: "chunk", feedback: 1, idempotency_key: "refused-feedback" };
       const scoped = { ...ctx, grantedScopes: new Set(["write:workspace"]) };
       const refused = await registry.dispatch("record_retrieval_feedback", args, scoped);

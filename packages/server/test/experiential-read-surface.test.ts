@@ -106,6 +106,34 @@ interface StatsOut {
   total: number;
 }
 
+describe("vault-scoped work-memory", () => {
+  it("returns each selected vault's own activity through ordinary read surfaces", async () => {
+    const edb = edb0();
+    seed(edb, { id: "a1", ts: NOW - 1 });
+    seed(edb, { id: "a2" });
+    seed(edb, { id: "b1" });
+    edb.prepare("UPDATE agent_episodes SET vault_id = 'notes' WHERE id = 'b1'").run();
+    const { registry, ctx } = harness(edb);
+    for (const [vaultId, expected] of [
+      ["main", ["a2", "a1"]],
+      ["notes", ["b1"]],
+    ] as const) {
+      const context = ctx({ vaultId });
+      const search = un<{ results: Array<{ id: string }> }>(
+        await registry.dispatch("work_search", {}, context),
+      );
+      const episodes = un<{ episodes: Array<{ id: string }> }>(
+        await registry.dispatch("work_episodes", {}, context),
+      );
+      const stats = un<StatsOut>(await registry.dispatch("episode_stats", {}, context));
+      expect(search.results.map((r) => r.id)).toEqual(expected);
+      expect(episodes.episodes.map((r) => r.id)).toEqual(expected);
+      expect(stats.total).toBe(expected.length);
+    }
+    edb.close?.();
+  });
+});
+
 describe("work_episode_chain (THE-655)", () => {
   it("walks the amendment chain newest-first in one call", async () => {
     const edb = edb0();

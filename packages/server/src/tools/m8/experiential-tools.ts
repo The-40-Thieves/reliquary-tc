@@ -92,8 +92,8 @@ export function buildExperientialTools(deps: M8Deps): ToolDefinition[] {
       tags: ["experiential"],
       handler: (input, ctx) => {
         if (!deps.edb) return UNAVAILABLE;
-        const clauses = ["1=1"];
-        const params: unknown[] = [];
+        const clauses = ["vault_id = ?"];
+        const params: unknown[] = [ctx.vaultId];
         if (!input.include_blocked) clauses.push("blocked = 0");
         // THE-726: the debt view. Deliberately expressed as CLAUSES on this tool's own query rather
         // than as a separate read, so it inherits the P1.7 caller partition below — a standalone
@@ -138,7 +138,7 @@ export function buildExperientialTools(deps: M8Deps): ToolDefinition[] {
              ORDER BY ts DESC LIMIT ?`,
           )
           .all(...params, input.k) as EpisodeRow[];
-        const visiblePrev = visiblePrevIds(deps.edb, rows);
+        const visiblePrev = visiblePrevIds(deps.edb, rows, ctx.vaultId);
         const concise = resolveResponseFormat(input, deps.responseFormat) === "concise";
         return {
           available: true as const,
@@ -179,7 +179,12 @@ export function buildExperientialTools(deps: M8Deps): ToolDefinition[] {
         if (input.any_caller && !canCrossPrincipal(ctx))
           throw err.forbidden(`any_caller requires the ${CROSS_PRINCIPAL_SCOPE} scope`);
 
-        const clauses = ["id = ?", "blocked = 0", "(valid_until IS NULL OR valid_until > ?)"];
+        const clauses = [
+          "id = ?",
+          "vault_id = ?",
+          "blocked = 0",
+          "(valid_until IS NULL OR valid_until > ?)",
+        ];
         if (!input.any_caller) clauses.push("caller IS ?");
         const stmt = deps.edb.prepare(
           `SELECT id, ts, vault_id, session_id, caller, channel, episode_type, tool, status,
@@ -188,7 +193,7 @@ export function buildExperientialTools(deps: M8Deps): ToolDefinition[] {
            FROM agent_episodes WHERE ${clauses.join(" AND ")}`,
         );
         const fetch = (id: string): EpisodeRow | undefined => {
-          const params: unknown[] = [id, now()];
+          const params: unknown[] = [id, ctx.vaultId, now()];
           if (!input.any_caller) params.push(ctx.caller ?? null);
           return stmt.get(...params) as EpisodeRow | undefined;
         };
@@ -205,8 +210,9 @@ export function buildExperientialTools(deps: M8Deps): ToolDefinition[] {
           chain.push(row);
           cursor = row.prev_id;
         }
-        const truncated = chain.length === input.k && chain[chain.length - 1]?.prev_id !== null;
-        const visiblePrev = visiblePrevIds(deps.edb, chain);
+        const visiblePrev = visiblePrevIds(deps.edb, chain, ctx.vaultId);
+        const truncated =
+          chain.length === input.k && cursor !== null && fetch(cursor) !== undefined;
         const concise = resolveResponseFormat(input, deps.responseFormat) === "concise";
         return {
           available: true as const,
@@ -246,12 +252,12 @@ export function buildExperientialTools(deps: M8Deps): ToolDefinition[] {
       }),
       requiredScopes: ["read:workspace"],
       tags: ["experiential"],
-      handler: (input, _ctx) => {
+      handler: (input, ctx) => {
         if (!deps.edb) return UNAVAILABLE;
         // Tombstoned and expired rows are excluded for the same reason they are excluded from
         // work_search: a count that includes them discloses their existence.
-        const clauses = ["blocked = 0", "(valid_until IS NULL OR valid_until > ?)"];
-        const params: unknown[] = [now()];
+        const clauses = ["vault_id = ?", "blocked = 0", "(valid_until IS NULL OR valid_until > ?)"];
+        const params: unknown[] = [ctx.vaultId, now()];
         if (input.since !== undefined) {
           clauses.push("ts >= ?");
           params.push(input.since);
@@ -316,13 +322,15 @@ export function buildExperientialTools(deps: M8Deps): ToolDefinition[] {
           // no-op (forgotten:false) — no cross-principal existence oracle.
           const res = canCrossPrincipal(ctx)
             ? deps.edb
-                .prepare("UPDATE agent_episodes SET blocked = 1 WHERE id = ? AND blocked = 0")
-                .run(input.episode_id)
+                .prepare(
+                  "UPDATE agent_episodes SET blocked = 1 WHERE id = ? AND vault_id = ? AND blocked = 0",
+                )
+                .run(input.episode_id, ctx.vaultId)
             : deps.edb
                 .prepare(
-                  "UPDATE agent_episodes SET blocked = 1 WHERE id = ? AND blocked = 0 AND caller IS ?",
+                  "UPDATE agent_episodes SET blocked = 1 WHERE id = ? AND vault_id = ? AND blocked = 0 AND caller IS ?",
                 )
-                .run(input.episode_id, ctx.caller ?? null);
+                .run(input.episode_id, ctx.vaultId, ctx.caller ?? null);
           changes = res.changes;
           // Only append when a real transition happened. work_forget is documented idempotent — a
           // repeat call, a foreign id, or an unknown id already yields changes === 0 via the

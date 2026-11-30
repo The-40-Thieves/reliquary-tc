@@ -69,8 +69,12 @@ export function buildWorkSearchTool(deps: M8Deps): ToolDefinition[] {
         // every channel below (plain listing, lexical, and the semantic candidate pool) so the
         // partition/eligibility/trust/tombstone/validity boundary is identical across all of them
         // by construction, never a per-channel copy that could drift.
-        const baseClauses = ["blocked = 0", "(valid_until IS NULL OR valid_until > ?)"];
-        const baseParams: unknown[] = [now()];
+        const baseClauses = [
+          "vault_id = ?",
+          "blocked = 0",
+          "(valid_until IS NULL OR valid_until > ?)",
+        ];
+        const baseParams: unknown[] = [ctx.vaultId, now()];
         if (input.include_pending) {
           baseClauses.push("eligibility IN ('eligible', 'pending')");
         } else {
@@ -162,7 +166,7 @@ export function buildWorkSearchTool(deps: M8Deps): ToolDefinition[] {
           rows = fusedIds.map((id) => byId.get(id)).filter((r): r is EpisodeRow => r !== undefined);
         }
 
-        const visiblePrev = visiblePrevIds(edb, rows);
+        const visiblePrev = visiblePrevIds(edb, rows, ctx.vaultId);
         return {
           available: true as const,
           floor: {

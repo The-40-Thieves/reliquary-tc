@@ -229,8 +229,9 @@ export function buildVerdictTools(deps: M8Deps): ToolDefinition[] {
         // none, same as every other activeSessionFor call site.
         const active = activeSessionFor(ctx.db, ctx.caller, {
           windowSeconds: deps.sessions?.windowSeconds,
+          vaultId: ctx.vaultId,
         });
-        if (!active) {
+        if (!active || active.vaultId !== ctx.vaultId) {
           // THROWS rather than returning the degraded `available: false` envelope. Those are
           // different conditions and conflating them costs the caller the one thing it needs: the
           // envelope means "this server cannot do this at all" (the experiential store is closed),
@@ -256,6 +257,7 @@ export function buildVerdictTools(deps: M8Deps): ToolDefinition[] {
 
         const out = stampOpenWindow(deps.edb, {
           sessionId: active.sessionId,
+          vaultId: ctx.vaultId,
           result: input.result,
           now,
           asOf,

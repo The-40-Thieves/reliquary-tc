@@ -430,13 +430,14 @@ export function createVaultContextTool(deps: M7Deps, retrieval: RetrievalRuntime
                WHERE blocked = 0 AND eligibility = 'eligible'
                  AND (valid_until IS NULL OR valid_until > ?)
                  AND (trust IS NULL OR trust >= 0.3)
-                 AND caller IS ?
+                 AND caller IS ? AND vault_id = ?
                  ${effectiveSinceMs !== undefined ? "AND ts > ?" : ""}
                ORDER BY ts DESC LIMIT 5`,
             )
             .all(
               Date.now(),
               ctx.caller ?? null,
+              v.id,
               ...(effectiveSinceMs !== undefined ? [effectiveSinceMs] : []),
             ) as Array<{
             id: string;

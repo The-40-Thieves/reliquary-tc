@@ -18,6 +18,7 @@ import { createRetrievalLogger } from "../src/experiential/log";
 import { type CallerContext, ToolRegistry } from "../src/mcp/registry";
 import { registerM8Tools } from "../src/tools/m8";
 import { openMemoryDb } from "./helpers";
+import { attributeFixtureRetrievals } from "./helpers/retrieval-row";
 
 interface ForgetLogRow {
   seq: number;
@@ -109,6 +110,7 @@ function un<T>(r: unknown): T {
 // `opts.activationFor` — every pre-existing call site keeps getting the provider-less harness it
 // always got, and only the hybrid-search tests below opt in.
 function harness(edb?: Database, opts: { embeddingProvider?: EmbeddingProvider } = {}) {
+  if (edb) attributeFixtureRetrievals(edb);
   const registry = new ToolRegistry({ rootResolver: () => undefined });
   registerM8Tools(registry, {
     ...(edb ? { edb } : {}),
@@ -320,11 +322,13 @@ describe("M8 experiential tools (THE-229)", () => {
     log({
       queryText: "q1",
       surfaceType: "search_semantic",
+      policy: { vaultId: "main", policyId: "dense-only" },
       hits: [{ chunkId: "c1", rank: 1, score: 0.9 }],
     });
     log({
       queryText: "q2",
       surfaceType: "search_semantic",
+      policy: { vaultId: "main", policyId: "dense-only" },
       hits: [{ chunkId: "c1", rank: 1, score: 0.8 }],
     });
     const { registry, ctx } = harness(db);
