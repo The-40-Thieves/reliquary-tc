@@ -147,7 +147,7 @@ export function enrichChunkText(
   let remaining = maxHeaderChars - context.length;
   for (const line of frontmatterHeader.split("\n")) {
     const bounded = truncateWords(line, remaining - 1);
-    if (!bounded || /:\s*$/.test(bounded)) break;
+    if (!bounded || /:\s*$/.test(bounded)) continue;
     lines.push(bounded);
     remaining -= bounded.length + 1;
   }

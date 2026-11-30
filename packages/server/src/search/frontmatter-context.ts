@@ -12,13 +12,26 @@ export function truncateWords(text: string, limit: number): string {
 function scalar(value: unknown): string {
   if (typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean")
     return "";
-  return String(value)
-    .replace(/\[\[([^\]]+)\]\]/g, (_, target: string) => {
-      const [path, alias] = target.split("|");
-      return alias ?? (path ?? "").split(/[/\\]/).pop()?.replace(/\.md$/i, "") ?? "";
-    })
-    .replace(/\s+/g, " ")
-    .trim();
+  const text = String(value);
+  const parts: string[] = [];
+  let consumed = 0;
+  let cursor = 0;
+  while (cursor < text.length) {
+    const start = text.indexOf("[[", cursor);
+    if (start < 0) break;
+    const end = text.indexOf("]", start + 2);
+    if (end < 0) break;
+    cursor = end + 1;
+    if (end === start + 2 || text.charAt(end + 1) !== "]") continue;
+    const target = text.slice(start + 2, end);
+    const [path = "", alias] = target.split("|");
+    const label = alias ?? path.split(/[/\\]/).pop()?.replace(/\.md$/i, "") ?? "";
+    parts.push(text.slice(consumed, start), label);
+    consumed = end + 2;
+    cursor = consumed;
+  }
+  parts.push(text.slice(consumed));
+  return parts.join("").replace(/\s+/g, " ").trim();
 }
 
 export function frontmatterLines(fm: Frontmatter | null, fields: string[]): string[] {
