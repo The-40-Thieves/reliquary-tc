@@ -38,7 +38,7 @@ console.log(JSON.stringify({ lines, elapsed: performance.now() - start }));`,
         { summary: "[[broken] text [[folder/[Target.md]] [[a|alias|extra]] [[]] [[last" },
         ["summary"],
       ),
-    ).toEqual(["summary: [[broken] text [Target alias [[]] [[last"]);
+    ).toEqual(["summary: [[broken] text [Target alias|extra [[]] [[last"]);
   });
   it("falls back to the link target when the alias is empty", () => {
     expect(frontmatterLines({ owner: "[[people/Alice|]]" }, ["owner"])).toEqual(["owner: Alice"]);

@@ -24,7 +24,9 @@ function scalar(value: unknown): string {
     cursor = end + 1;
     if (end === start + 2 || text.charAt(end + 1) !== "]") continue;
     const target = text.slice(start + 2, end);
-    const [path = "", alias] = target.split("|");
+    const pipe = target.indexOf("|");
+    const path = pipe < 0 ? target : target.slice(0, pipe);
+    const alias = pipe < 0 ? "" : target.slice(pipe + 1);
     const label = alias || path.split(/[/\\]/).pop()?.replace(/\.md$/i, "") || "";
     parts.push(text.slice(consumed, start), label);
     consumed = end + 2;
