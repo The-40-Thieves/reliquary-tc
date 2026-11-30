@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import { enrichChunkText } from "../src/search/chunk";
 import { frontmatterLines } from "../src/search/frontmatter-context";
+import { stallTimeout } from "./stall-timeouts";
 
 describe("frontmatter context rendering", () => {
   it("keeps later fields when an earlier value cannot fit the remaining header budget", () => {
@@ -22,7 +23,7 @@ const start = performance.now();
 const lines = frontmatterLines({ summary: "[".repeat(100_000) }, ["summary"]);
 console.log(JSON.stringify({ lines, elapsed: performance.now() - start }));`,
       ],
-      { encoding: "utf8", timeout: 2_000 },
+      { encoding: "utf8", timeout: stallTimeout(2_000) },
     );
     expect(result.error).toBeUndefined();
     expect(result.status).toBe(0);
