@@ -6,10 +6,11 @@ import { statSync } from "node:fs";
 import { resolve } from "node:path";
 import { type FolderAcl, foldPath } from "../acl";
 import { MAX_SCAN_WARNINGS } from "../util/scan-caps";
+import type { AclPath } from "../vault/acl-identity";
 import { enforcePathAcl } from "../vault/acl-path";
 import { classificationFold } from "../vault/case-sensitivity";
 import { readNoteBounded } from "../vault/notes-io";
-import { normalizeVaultPath, resolveVaultPath } from "../vault/paths";
+import { normalizeVaultPath, resolveVaultPathChecked } from "../vault/paths";
 import { readFailureReason } from "../vault/read-failure";
 import { LEGACY_HINT, parseConventionsLayer } from "./parse";
 import type {
@@ -24,6 +25,9 @@ import type {
 import { type RawFolders, SCHEMA_LIMITS, WIKI_SCHEMA_FILE, type WikiFolders } from "./wiki-layout";
 
 export interface ConventionsScope {
+  searchable?: string[];
+  /** Index-pass read filter, judged on the layer's canonical identity. */
+  layerReadable?: (aclRel: AclPath) => boolean;
   /** Keys the layer cache: two vaults never share a parsed layer. */
   vaultId: string;
   root: string;
@@ -100,7 +104,8 @@ export function readConventionsLayer(
     return null;
   }
   try {
-    const abs = resolveVaultPath(scope.root, path);
+    const { abs, aclRel } = resolveVaultPathChecked(scope.root, path);
+    if (scope.layerReadable && !scope.layerReadable(aclRel)) return null;
     const st = statSync(abs, { bigint: true, throwIfNoEntry: false });
     if (!st?.isFile()) return null;
     const sig = `${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`;
@@ -143,6 +148,14 @@ export function readConventionsLayer(
 function emptyEffective(scope: ConventionsScope): EffectiveConventions {
   const nullMap = <T>(): Record<string, T> => Object.create(null) as Record<string, T>;
   return {
+    ...(scope.searchable?.length
+      ? {
+          searchable: {
+            values: scope.searchable,
+            source: "embeddings.chunkContext.frontmatterFields",
+          },
+        }
+      : {}),
     typeKey: "type",
     typeKeySource: "",
     values: nullMap(),
@@ -187,6 +200,7 @@ function setSeverity(
 
 function mergeLayer(eff: EffectiveConventions, layer: ConventionsLayer): void {
   const source = layer.path;
+  if (layer.searchable !== undefined) eff.searchable = { values: layer.searchable, source };
   if (layer.typeKey !== undefined) {
     eff.typeKey = layer.typeKey;
     eff.typeKeySource = source;

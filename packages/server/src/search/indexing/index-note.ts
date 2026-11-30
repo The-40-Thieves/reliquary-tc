@@ -8,11 +8,13 @@
 // counterpart and imports deindexNote from here for its stale-path sweep; that sibling direction is
 // fine (only importing indexer.ts itself, the facade, would be a cycle).
 import { err, type IndexingConfig } from "@the-40-thieves/reliquary-tc-shared";
+import { type ConventionsScope, resolveConventions } from "../../conventions/resolve";
 import { tableExists } from "../../db/introspect";
 import { inWriteTransaction, type WriteTxnHooks } from "../../db/txn";
 import { cachedPrepare, type Database } from "../../db/types";
 import type { EmbeddingProvider } from "../../embeddings";
 import { ACL_PATH_UNRESOLVED } from "../../vault/stored-acl-path";
+import { type ChunkContext, chunkContextEnabled } from "../chunk";
 import { deleteChunkColbert, ensureChunkColbert } from "../chunk_colbert";
 import { deleteChunkFtsRow, ensureChunkFts } from "../chunk_fts";
 import {
@@ -37,6 +39,8 @@ import { bumpFenceUnconditional, commitFence } from "./write-fence";
 
 type IndexNoteOptions = Pick<IndexVaultArgs, "chunkTokens" | "embed"> & {
   writePreparation?: IndexingConfig["writePreparation"];
+  conventions?: ConventionsScope;
+  searchableFields?: string[];
 };
 
 // Single-note plan + embed (indexNote / index-on-write path). indexVault batches embeds instead.
@@ -47,7 +51,7 @@ async function planNoteWrites(
   path: string,
   raw: string,
   ts: number,
-  enrich: boolean,
+  enrich: ChunkContext,
   /** THE-934 fix round 1 (Blocking-1): egress.excludePaths, as a per-path predicate. Undefined ->
    *  nothing excluded. Without this, the single-note index-on-write path (write_note/append_note/
    *  patch_note, the vault watcher, and a move/rename INTO an excluded folder) sent excluded note
@@ -71,6 +75,9 @@ async function planNoteWrites(
     undefined,
     options.chunkTokens,
     isExcluded,
+    undefined,
+    undefined,
+    options.searchableFields,
   );
   if (res.plan) {
     const { failed } = await embedPlans(
@@ -105,7 +112,7 @@ export async function indexNote(
   now: () => number,
   onIndexed?: IndexHook,
   /** THE-406: embeddings.chunkContext — enrich the embedded/BM25 text with title + breadcrumb. */
-  enrich = false,
+  enrich: ChunkContext = false,
   /** THE-585 (#5): write-lock observability hooks. This is the index-ON-WRITE path, so its samples
    *  are the ones that show a live tool call blocking behind a running reindex — the contention
    *  THE-467/468 is actually about. */
@@ -130,6 +137,17 @@ export async function indexNote(
    *  naturally re-settle the path to its actual current content. */
   staleSkipped: boolean;
 }> {
+  if (options.conventions)
+    options = {
+      ...options,
+      searchableFields: resolveConventions(
+        {
+          ...options.conventions,
+          searchable: typeof enrich === "object" ? enrich.frontmatterFields : [],
+        },
+        path,
+      ).searchable?.values,
+    };
   // Select once before provider work; failure never invokes the other preparation path.
   const prepared =
     options.writePreparation === "modular"
@@ -144,6 +162,7 @@ export async function indexNote(
           chunkTokens: options.chunkTokens,
           embed: options.embed,
           isEgressExcluded: isExcluded,
+          searchableFields: options.searchableFields,
         })
       : await planNoteWrites(db, provider, vaultId, path, raw, now(), enrich, isExcluded, options);
   const { plan, unchanged, secretsSkipped, flagged, fenceGeneration } = prepared;
@@ -151,7 +170,7 @@ export async function indexNote(
   // through deindexNote; an empty note has nothing to index).
   const hasNotes = hasNotesTable(db);
   const hasFts = hasNotes && ensureNotesFts(db, { now });
-  const hasChunkFts = ensureChunkFts(db, { now, enrich });
+  const hasChunkFts = ensureChunkFts(db, { now, enrich: chunkContextEnabled(enrich) });
   const hasEmbedFull = typeof provider.embedFull === "function";
   const hasChunkSparse = hasEmbedFull && ensureChunkSparse(db);
   const hasChunkColbert = hasEmbedFull && ensureChunkColbert(db);
@@ -269,7 +288,7 @@ export function deindexNote(
   hasVec: boolean,
   /** THE-408: embeddings.chunkContext — a divergence-rebuild fired from this path must match the
    *  index's enrichment. */
-  enrich = false,
+  enrich: ChunkContext = false,
   /** THE-585 (#5): write-lock observability hooks; see indexNote. */
   sql?: WriteTxnHooks,
   /** GH #995 follow-up: stamps the tombstone bump below (write-fence.ts's bumpFenceUnconditional).
@@ -283,7 +302,7 @@ export function deindexNote(
 ): void {
   const hasNotes = hasNotesTable(db);
   const hasFts = hasNotes && ensureNotesFts(db);
-  const hasChunkFts = ensureChunkFts(db, { enrich });
+  const hasChunkFts = ensureChunkFts(db, { enrich: chunkContextEnabled(enrich) });
   const hasChunkSparse = tableExists(db, "chunk_sparse");
   const hasChunkColbert = tableExists(db, "chunk_colbert");
   inWriteTransaction(

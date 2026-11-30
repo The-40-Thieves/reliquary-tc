@@ -96,6 +96,7 @@ function pageType(raw: unknown): { type?: string; several: boolean } {
  *  that sets only severity is not a rule: it changes how a violation is levelled, never whether one exists. */
 export function judges(eff: EffectiveConventions, path: string): boolean {
   const hasRules =
+    (eff.searchable?.values.length ?? 0) > 0 ||
     eff.required !== undefined ||
     Object.keys(eff.values).length > 0 ||
     Object.values(eff.types).some(
@@ -121,6 +122,19 @@ export function checkNote(
     out.push({ path, level: severityOf(eff, typeRules, w.property ?? ""), ...w });
   };
   const typeLabel = type !== undefined ? { type } : {};
+  if (eff.searchable) {
+    for (const field of eff.searchable.values) {
+      if (!fmHas(fm, field))
+        out.push({
+          path,
+          level: "warn",
+          code: "missing_searchable",
+          property: field,
+          message: `\`${field}\` is searchable but missing`,
+          source: eff.searchable.source,
+        });
+    }
+  }
 
   if (several)
     warn({

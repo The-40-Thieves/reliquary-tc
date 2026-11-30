@@ -100,6 +100,7 @@ export interface LintInput {
 }
 
 export interface LintEnv {
+  searchableFields?: string[];
   root: string;
   /** Cache db: chunks, vectors, contradictions. */
   db: Database;
@@ -528,6 +529,7 @@ export async function runWikiLint(
       conventionsScanSteps(
         {
           vaultId: input.vaultId,
+          searchable: env.searchableFields,
           root: env.root,
           acl: env.acl,
           grantedScopes: env.grantedScopes,

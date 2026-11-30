@@ -6,6 +6,7 @@
 // in a plan; it never calls fetchDedupSource directly.
 import { cachedPrepare, type Database } from "../../db/types";
 import { blobToFloats, upsertVec } from "../vec";
+import { dedupKey } from "./dedup-key";
 import type { DedupCache, DedupSource } from "./types";
 
 // THE-454: copy an identical EMBED TEXT's already-stored vectors onto a cross-path-dedup (skipEmbed)
@@ -78,10 +79,11 @@ export function copyDedupVectors(
   // THE-488: memoize the owner's vectors by content_hash for this flush. The source is the same owner
   // chunk for every duplicate of a content_hash, so the JOINs run once per distinct content_hash, not
   // once per deduped chunk (a hot repeated JOIN inside the write txn on template-heavy vaults).
-  let src = cache.get(args.contentHash);
+  const key = dedupKey(args.bodySha, args.contentHash);
+  let src = cache.get(key);
   if (src === undefined) {
     src = fetchDedupSource(db, args, args.hasChunkSparse, args.hasChunkColbert);
-    cache.set(args.contentHash, src);
+    cache.set(key, src);
   }
   // THE-588: no stored embedding to copy — chunk degrades to FTS-only (unchanged behaviour). The
   // caller counts this as an UNRESOLVED dedup skip, distinct from the reused-work counter.

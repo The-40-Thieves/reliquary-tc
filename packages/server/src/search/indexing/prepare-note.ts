@@ -1,4 +1,5 @@
 import { err } from "@the-40-thieves/reliquary-tc-shared";
+import type { ChunkContext } from "../chunk";
 import { EMBED_BATCH, EMBED_CONCURRENCY, embedPlans } from "./embed-batches";
 import { computeNotePlan } from "./note-plan";
 import type { IndexVaultArgs, PlanResult } from "./types";
@@ -10,7 +11,8 @@ export type PrepareNoteArgs = Pick<
   path: string;
   raw: string;
   ts: number;
-  enrich: boolean;
+  enrich: ChunkContext;
+  searchableFields?: string[];
 };
 
 /** Prepare a whole note before the caller opens its write transaction. Owns no mutable state. */
@@ -28,6 +30,9 @@ export async function prepareNote(args: PrepareNoteArgs): Promise<PlanResult> {
     undefined,
     args.chunkTokens,
     args.isEgressExcluded,
+    undefined,
+    undefined,
+    args.searchableFields,
   );
   if (result.plan) {
     const { failed } = await embedPlans(

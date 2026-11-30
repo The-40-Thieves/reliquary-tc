@@ -27,6 +27,38 @@ async function getConventions(
 }
 
 describe("get_conventions", () => {
+  it("reports the global searchable fields when no folder overrides them", async () => {
+    const v = makeTestVault({ searchableFields: ["summary"], files: { "A.md": "body" } });
+    try {
+      expect((await getConventions(v, { path: "A.md" })).effective).toMatchObject({
+        searchable: { values: ["summary"], source: "embeddings.chunkContext.frontmatterFields" },
+      });
+    } finally {
+      v.cleanup();
+    }
+  });
+
+  it("returns the nearest searchable list and preserves an explicit empty override", async () => {
+    const v = makeTestVault({
+      files: {
+        "SCHEMA.md": layer("  searchable: [summary, tags]"),
+        "a/SCHEMA.md": layer("  searchable: [description]"),
+        "a/b/SCHEMA.md": layer("  searchable: []"),
+        "a/b/c.md": "body",
+      },
+    });
+    try {
+      expect((await getConventions(v, { path: "a/x.md" })).effective).toMatchObject({
+        searchable: { values: ["description"], source: "a/SCHEMA.md" },
+      });
+      expect((await getConventions(v, { path: "a/b/c.md" })).effective).toMatchObject({
+        searchable: { values: [], source: "a/b/SCHEMA.md" },
+      });
+    } finally {
+      v.cleanup();
+    }
+  });
+
   it("merges root and nested layers, with a source per effective entry; concise drops layers and source", async () => {
     const v = makeTestVault({ files: FILES });
     try {

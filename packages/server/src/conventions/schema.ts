@@ -27,6 +27,7 @@ export interface ConventionsTypeLayer {
 
 /** One parsed SCHEMA.md layer. Keys are null-prototype maps: a property may be named `__proto__`. */
 export interface ConventionsLayer {
+  searchable?: string[];
   /** Vault-relative path of the SCHEMA.md this layer was read from. */
   path: string;
   version: number;
@@ -76,6 +77,7 @@ export interface ConventionsFileWarning {
 
 /** The merged rules that apply to one note, nearest layer winning per leaf key. */
 export interface EffectiveConventions {
+  searchable?: SourcedValues;
   typeKey: string;
   typeKeySource: string;
   required?: SourcedValues;
@@ -96,6 +98,7 @@ export interface EffectiveConventions {
 }
 
 export const CONVENTION_CODES = [
+  "missing_searchable",
   "missing_required",
   "value_not_allowed",
   "type_not_scalar",

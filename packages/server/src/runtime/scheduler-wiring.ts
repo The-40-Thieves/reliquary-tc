@@ -19,6 +19,7 @@ import type { ProvenanceRecorder } from "../provenance/recorder";
 import type { JobQueue } from "../scheduler/job-queue";
 import type { makeJobRunner } from "../scheduler/job-runner";
 import { Scheduler } from "../scheduler/scheduler";
+import { chunkContextFields } from "../search/chunk";
 import { NO_EXCLUSION, type VaultExclusion } from "../search/index-exclusion";
 import type { TelemetryWiring } from "../telemetry/wiring";
 import { DEFAULT_TRACE_FOLDER } from "../tools/m5";
@@ -244,6 +245,7 @@ export function wireScheduler(deps: SchedulerWiringDeps): Scheduler {
   // Read-only: it logs a summary per vault and writes nothing.
   if (config.maintenance.enabled && config.maintenance.wikiLint.enabled) {
     registerWikiLintSweep(scheduler, {
+      searchableFields: chunkContextFields(config.embeddings.chunkContext),
       cacheDb: deps.db,
       ...(deps.experientialOpen ? { experientialDb: deps.experientialDb } : {}),
       vaults: deps.vaults,

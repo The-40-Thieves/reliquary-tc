@@ -16,6 +16,7 @@ import type { OtelHandle } from "../otel/tracing";
 import type { EgressFilter } from "../plane/egress-filter";
 import type { RateLimitFailurePolicy } from "../ratelimit/backend";
 import type { ThrottleBackendConfig } from "../ratelimit/create";
+import type { ChunkContext } from "../search/chunk";
 import type { VecRebuildEvent } from "../search/vec";
 import type { ThrottleTiers } from "../throttle";
 import type { OwnedLayer } from "../util/boot-helpers";
@@ -72,7 +73,7 @@ export interface RuntimeCoreDeps {
     batchSize: number;
     concurrency: number;
     maxBatchTokens: number;
-    chunkContext: boolean;
+    chunkContext: ChunkContext;
     onProviderChange: "keep" | "switch";
   };
   onVecRebuild: (event: VecRebuildEvent) => void;

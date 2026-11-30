@@ -13,7 +13,7 @@ import {
 } from "./schema";
 import { SCHEMA_LIMITS } from "./wiki-layout";
 
-const KNOWN_TOP = new Set(["version", "inherit", "frontmatter"]);
+const KNOWN_TOP = new Set(["version", "inherit", "frontmatter", "searchable"]);
 const KNOWN_FRONTMATTER = new Set(["type_key", "required", "values", "severity", "types"]);
 const KNOWN_TYPE = new Set(["required", "values", "severity"]);
 /** Top-level keys of the legacy wiki schema (commit_wiki_page only). */
@@ -235,6 +235,13 @@ function parseLayer(text: string, path: string): ParsedConventionsLayer {
     types: nullMap(),
   };
   const frontmatter = block.frontmatter;
+  const searchable = textList(
+    block.searchable,
+    "`conventions.searchable`",
+    warnings,
+    SCHEMA_LIMITS.fieldsPerType,
+  );
+  if (searchable !== undefined) layer.searchable = searchable;
   if (frontmatter !== undefined && frontmatter !== null && !isRecord(frontmatter)) {
     warnings.push("`conventions.frontmatter` must be a map; ignored");
   } else if (isRecord(frontmatter)) {

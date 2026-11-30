@@ -22,6 +22,7 @@ import { judgeNearDuplicates, type PairJudgeReport } from "../tools/m7/knowledge
 import { stderrOnError } from "../util/errors";
 
 export interface WikiLintSweepDeps {
+  searchableFields?: string[];
   cacheDb: Database;
   /** The experiential store, when open; without it the quality and coverage-gap checks are skipped. */
   experientialDb?: Database | undefined;
@@ -124,6 +125,7 @@ export function registerWikiLintSweep(scheduler: Scheduler, deps: WikiLintSweepD
           report = await runWikiLint(
             {
               root: v.root,
+              searchableFields: deps.searchableFields,
               db: deps.cacheDb,
               edb: deps.experientialDb,
               acl: undefined,

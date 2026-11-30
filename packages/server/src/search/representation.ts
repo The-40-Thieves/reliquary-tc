@@ -6,7 +6,7 @@
 
 import { createHash } from "node:crypto";
 import { canonicalJson } from "../hash";
-import { DEFAULT_CHUNK_TOKENS } from "./chunk";
+import { type ChunkContext, chunkContextEnabled, DEFAULT_CHUNK_TOKENS } from "./chunk";
 
 /** The vec0 table's distance_metric. Bump/change this when the DDL's distance_metric changes
  *  (e.g. cosine -> l2) — stored distances are meaningless across a metric change. */
@@ -203,7 +203,7 @@ export interface ManifestProviderLike {
 /** The config fields the manifest reads. A narrow slice of EmbeddingsConfigLike plus `chunkContext`,
  *  which lives outside it (the chunker consumes that key too, not only the fingerprint). */
 export interface ManifestConfigLike {
-  chunkContext?: boolean;
+  chunkContext?: ChunkContext;
   revision?: string;
   pooling?: string;
   truncate?: boolean;
@@ -246,7 +246,7 @@ export function buildRepresentationManifest(
     dimensions: provider.dimensions,
     distanceMetric: VEC_DISTANCE_METRIC,
     // Folded only when enrichment is ON, so toggling chunkContext itself moves the fingerprint.
-    enrichmentVersion: cfg.chunkContext === true ? ENRICHMENT_VERSION : 0,
+    enrichmentVersion: chunkContextEnabled(cfg.chunkContext) ? ENRICHMENT_VERSION : 0,
     chunkerVersion: CHUNKER_VERSION,
     schemaGen: VEC_SCHEMA_GEN,
     // An explicit cfg.revision always wins (the operator's manual override, same contract as every

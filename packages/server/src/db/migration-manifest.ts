@@ -127,6 +127,7 @@ export const CACHE_MIGRATION_FILES = [
   // GH #995 follow-up: 20261028_001 adds reconcile_state, the single-row copy of the leader's
   // reconcile outcome that a follower's server_health / get_index_status report (runtime/reconcile-state.ts).
   "20261028_001_reconcile_state.sql",
+  "20261129_001_chunks_context_header.sql",
 ] as const;
 
 /**

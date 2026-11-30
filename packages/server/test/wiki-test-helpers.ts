@@ -68,6 +68,7 @@ export function makeWikiHarness(
   } = opts;
   const v = makeTestVault(vaultOpts);
   registerM7Tools(v.registry, {
+    searchableFields: vaultOpts.searchableFields,
     vaultRegistry: v.vaultRegistry,
     embeddingProvider: {
       id: MODEL,

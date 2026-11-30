@@ -34,6 +34,7 @@ import {
   autoSelectLocalRerankerConfigAllows,
   onnxNativePrebuildStatus,
 } from "../providers/reranker-preflight";
+import { chunkContextFields } from "../search/chunk";
 import type { StageMetric } from "../search/graph_search_stages/instrumentation";
 import { vaultExclusionFor } from "../search/index-exclusion";
 import type { IndexHook, IndexStats, IndexVaultArgs } from "../search/indexer";
@@ -427,12 +428,12 @@ export interface M1WiringDeps {
 export function wireM1Tools(deps: M1WiringDeps): void {
   const { config } = deps;
   registerM1Tools(deps.registry, {
+    searchableFields: chunkContextFields(config.embeddings.chunkContext),
     vaultRegistry: deps.vaultRegistry,
     version: deps.version,
     startedAt: deps.startedAt,
     embeddings: { provider: config.embeddings.provider, model: config.embeddings.model },
     configPath: deps.configPath,
-    // THE-374: config-gated snapshot-on-write policy (default off).
     snapshots: { enabled: config.snapshots.enabled, retention: config.snapshots.retention },
     // THE-603: legibility signal when the above no-ops for a destructive write.
     onSnapshotSkipped: deps.onSnapshotSkipped,
@@ -447,8 +448,6 @@ export function wireM1Tools(deps: M1WiringDeps): void {
     // indexNote/deindexNote).
     reindex: deps.reindex,
     deindex: deps.deindex,
-    // THE-643 item 1: write_note/append_note/patch_note's quality_warning point read, same gate
-    // as M7/M8's edb use below (wireDomainTools).
     ...(deps.experientialOpen ? { edb: deps.experientialDb } : {}),
     // GH #994 follow-up: write_note/append_note/patch_note's memoryDefense guard.
     ...(deps.memoryDefense ? { memoryDefense: deps.memoryDefense } : {}),
@@ -673,6 +672,7 @@ export function wireDomainTools(deps: DomainToolsDeps): void {
   // M7 knowledge domain (THE-233 integration): GraphRAG search (W-RETRIEVAL) + decision red-team
   // (W-WORKERS challenge), wired to the gateway seams (graceful when absent).
   registerM7Tools(registry, {
+    searchableFields: chunkContextFields(config.embeddings.chunkContext),
     vaultRegistry: deps.vaultRegistry,
     responseFormat,
     embeddingProvider: deps.embeddingProvider,
