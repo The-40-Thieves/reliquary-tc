@@ -53,6 +53,7 @@ No human confirmation is required to call this tool.
 | `effective.required` | `object` |  | — |
 | `effective.values` | `Record<string, object>` | yes | — |
 | `effective.severity` | `Record<string, object>` |  | — |
+| `effective.searchable` | `object` |  | — |
 | `effective.type_key` | `object` |  | — |
 | `effective.types` | `Record<string, object>` | yes | — |
 | `hint` | `string` |  | — |

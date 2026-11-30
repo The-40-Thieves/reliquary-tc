@@ -103,7 +103,7 @@ gate in CI.
 | THE-309 | `knowledge_challenge` gives the judge tags + open contradictions (THE-309). | CHANGELOG.md (1.3.5) | 1 |
 | THE-310 | Multi-vault GraphRAG edge isolation (THE-310). | CHANGELOG.md (1.3.5) | 6 |
 | THE-316 | _internal planning reference — see repo history_ | — | 3 |
-| THE-374 | _internal planning reference — see repo history_ | — | 7 |
+| THE-374 | _internal planning reference — see repo history_ | — | 6 |
 | THE-375 | _internal planning reference — see repo history_ | — | 1 |
 | THE-376 | _internal planning reference — see repo history_ | — | 3 |
 | THE-378 | Obsidian Git + Remotely Save bridges (THE-378, THE-381). | CHANGELOG.md (1.8.0) | 3 |
@@ -395,6 +395,6 @@ gate in CI.
 | THE-1131 | New `toolFacade.profile` (`"full"` \| `"core"`, default `"full"`) — an OPT-IN, smaller curated tool surface; the default does not change (THE-1131, PR #984). | CHANGELOG.md (1.31.4) | 9 |
 | THE-1133 | `@modelcontextprotocol/server` 2.0.0→2.1.0, dev `@modelcontextprotocol/sdk` 1.29.0→1.30.1 (THE-1133, PR 1). | CHANGELOG.md (1.31.4) | 1 |
 
-376 distinct ticket(s) across 919 source file(s) under
+376 distinct ticket(s) across 923 source file(s) under
 `packages/*/src`; 222 resolved to a public summary, 154
 fall back to the internal-reference placeholder above.
