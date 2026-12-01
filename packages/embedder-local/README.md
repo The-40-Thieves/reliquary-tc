@@ -33,11 +33,12 @@ install `@huggingface/transformers`. Instead it exact-pins six optional runtime 
 - `@the-40-thieves/reliquary-tc-embedder-local-win32-arm64`
 
 Each runtime package declares npm `os`/`cpu` filters (and `libc: ["glibc"]` on Linux), so npm
-installs only the host runtime. The generated base also publishes `runtime-pins.json` with the exact
-file sizes and SHA-256 hashes. Installing with `--omit=optional` or `--no-optional` deliberately
-omits the runtime and makes the local embedder unavailable; use Ollama or a hosted provider in that
-case. The committed `package.json` remains the source-build manifest and is not the published
-manifest.
+installs only the host runtime. The generated base publishes `runtime-pins.json` with the exact
+file sizes and SHA-256 hashes, and verifies the runtime files before importing the bundle.
+Integrity failures require reinstalling the pinned package. Installing with `--omit=optional` or
+`--no-optional` deliberately omits the runtime and makes the local embedder unavailable; use Ollama
+or a hosted provider in that case. The committed `package.json` remains the source-build manifest
+and is not the published manifest.
 
 `packages/server` does not declare this package at all; it reaches it via a
 three-route resolution ladder of runtime `import()` calls (see "Resolution ladder" below and
