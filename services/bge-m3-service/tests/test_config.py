@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import importlib
 
+import pytest
+
 
 def _reload_config():
     import reliquary_tc_bge.config as cfg
@@ -27,6 +29,8 @@ def test_defaults(monkeypatch):
     assert s.reranker_model_id == "BAAI/bge-reranker-v2-m3"
     assert s.reranker_max_length == 512
     assert s.max_rerank_documents == 512
+    assert s.max_request_body_bytes == 16 * 1024 * 1024
+    assert s.max_rerank_chars == 2_000_000
 
 
 def test_env_overrides(monkeypatch):
@@ -36,6 +40,8 @@ def test_env_overrides(monkeypatch):
     monkeypatch.setenv("BGE_FP16", "0")
     monkeypatch.setenv("BGE_RERANKER_REVISION", "abc123")
     monkeypatch.setenv("BGE_MAX_RERANK_DOCUMENTS", "16")
+    monkeypatch.setenv("BGE_MAX_REQUEST_BODY_BYTES", "2048")
+    monkeypatch.setenv("BGE_MAX_RERANK_CHARS", "512")
     cfg = _reload_config()
     s = cfg.load_settings()
     assert s.model_id == "BAAI/other"
@@ -44,3 +50,12 @@ def test_env_overrides(monkeypatch):
     assert s.use_fp16 is False
     assert s.reranker_revision == "abc123"
     assert s.max_rerank_documents == 16
+    assert s.max_request_body_bytes == 2048
+    assert s.max_rerank_chars == 512
+
+
+@pytest.mark.parametrize("key", ["BGE_MAX_REQUEST_BODY_BYTES", "BGE_MAX_RERANK_CHARS"])
+def test_budget_must_be_positive(monkeypatch, key):
+    monkeypatch.setenv(key, "0")
+    with pytest.raises(ValueError, match="must be positive"):
+        _reload_config().load_settings()

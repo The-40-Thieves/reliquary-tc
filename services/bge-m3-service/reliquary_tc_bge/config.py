@@ -23,11 +23,20 @@ class Settings:
     reranker_revision: str
     reranker_max_length: int
     max_rerank_documents: int
+    max_request_body_bytes: int = 16 * 1024 * 1024
+    max_rerank_chars: int = 2_000_000
 
 
 def _env_int(name: str, default: int) -> int:
     raw = os.environ.get(name)
     return int(raw) if raw else default
+
+
+def _positive_env_int(name: str, default: int) -> int:
+    value = _env_int(name, default)
+    if value <= 0:
+        raise ValueError(f"{name} must be positive")
+    return value
 
 
 def load_settings() -> Settings:
@@ -48,4 +57,6 @@ def load_settings() -> Settings:
         reranker_revision=os.environ.get("BGE_RERANKER_REVISION", "main"),
         reranker_max_length=_env_int("BGE_RERANKER_MAX_LENGTH", 512),
         max_rerank_documents=_env_int("BGE_MAX_RERANK_DOCUMENTS", 512),
+        max_request_body_bytes=_positive_env_int("BGE_MAX_REQUEST_BODY_BYTES", 16 * 1024 * 1024),
+        max_rerank_chars=_positive_env_int("BGE_MAX_RERANK_CHARS", 2_000_000),
     )
