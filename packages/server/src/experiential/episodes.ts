@@ -98,8 +98,8 @@ export type EpisodeSink = (e: DispatchEpisode) => void;
  * misclassifies a spec-conforming tool and keeps doing it silently.
  *
  * `channel` is STILL a literal, and deliberately so — see the migration header for why it stays
- * reserved rather than being given values it does not yet have. Maintains a process-local per-caller chain (prev_id) so
- * consolidation can walk a caller's episodes in order without sorting the whole table.
+ * reserved rather than being given values it does not yet have. Maintains a process-local chain
+ * (prev_id) per vault and caller so consolidation can walk episodes without sorting the whole table.
  */
 export function createEpisodeCapture(edb: Database, opts: EpisodeCaptureOptions = {}): EpisodeSink {
   const insert = edb.prepare(
@@ -123,7 +123,7 @@ export function createEpisodeCapture(edb: Database, opts: EpisodeCaptureOptions 
   // breaks a same-millisecond tie in actual insertion order, mirroring activation.ts's use of
   // rowid as a tiebreaker over the same wall clock.
   const selectLastByCaller = edb.prepare(
-    "SELECT id FROM agent_episodes WHERE caller IS ? ORDER BY ts DESC, rowid DESC LIMIT 1",
+    "SELECT id FROM agent_episodes WHERE caller IS ? AND vault_id = ? ORDER BY ts DESC, rowid DESC LIMIT 1",
   );
 
   return (e) => {
@@ -148,11 +148,11 @@ export function createEpisodeCapture(edb: Database, opts: EpisodeCaptureOptions 
         poison.signals.length > 0 ? JSON.stringify(poison.signals.map((s) => `poison:${s}`)) : null;
       const trust = episodeTrust("dispatch", poison.risk);
       const eligibility = poison.risk === "high" ? "ineligible" : "pending";
-      const callerKey = e.caller ?? "";
+      const callerKey = JSON.stringify([e.vaultId, e.caller]);
       // THE-654: a cache miss falls through to the DB instead of concluding "no previous episode".
       let prev = prevByCaller.get(callerKey) ?? null;
       if (prev === null) {
-        const row = selectLastByCaller.get(e.caller) as { id: string } | undefined;
+        const row = selectLastByCaller.get(e.caller, e.vaultId) as { id: string } | undefined;
         prev = row?.id ?? null;
       }
       insert.run(
