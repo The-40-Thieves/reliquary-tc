@@ -45,11 +45,9 @@ function limit(value: string | undefined): number | null | undefined {
 
 function procBytes(status: string, key: "VmSwap" | "VmHWM"): number | undefined {
   const line = status.split("\n").find((s) => s.startsWith(`${key}:`));
+  const value = line?.slice(key.length + 1).trim();
   const kb = natural(
-    line
-      ?.slice(key.length + 1)
-      .trim()
-      .replace(/\s+kB$/, ""),
+    value?.endsWith(" kB") || value?.endsWith("\tkB") ? value.slice(0, -2) : value,
   );
   return kb === undefined ? undefined : kb * 1024;
 }
@@ -61,10 +59,13 @@ function unescapeMountPath(path: string): string {
 }
 
 function cgroupDirectory(read: ReadText): string | undefined {
+  // Unified cgroup membership has hierarchy ID 0 and an empty controller field.
   const group = read("/proc/self/cgroup")
     ?.split("\n")
-    .find((s) => s.startsWith("0::"))
-    ?.slice(3);
+    .map((line) => line.split(":"))
+    .find(([hierarchy, controllers]) => hierarchy === "0" && controllers === "")
+    ?.slice(2)
+    .join(":");
   if (!group?.startsWith("/") || group.split("/").includes("..")) return undefined;
   for (const line of read("/proc/self/mountinfo")?.split("\n") ?? []) {
     const [before, after] = line.split(" - ");
