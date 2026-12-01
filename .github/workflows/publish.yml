@@ -402,6 +402,8 @@ jobs:
           NPM_CONFIG_PROVENANCE: "true"
         working-directory: packages/native
         run: ./node_modules/.bin/napi pre-publish -t npm --no-gh-release
+      - name: verify published native platform provenance
+        run: node scripts/check-native-provenance.mjs
       # publish straight to the release dist-tag, in dependency order, with the
       # user-facing `reliquary-tc` LAST. This replaces the earlier publish-to-`pending`-then-promote
       # design, which cannot work under trusted publishing: OIDC authorises `npm publish` only, so
