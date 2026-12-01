@@ -35,6 +35,8 @@ export type IdempotencyState = "in_flight" | "effect_committed" | "completed" | 
 
 export interface CallerContext {
   caller: string | null;
+  /** Task ownership key derived from the verified OAuth client and effective grant. */
+  taskCaller?: string;
   authenticated: boolean;
   grantedScopes: Set<string>;
   vaultId: string;
