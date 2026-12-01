@@ -2,10 +2,7 @@ import { createHash } from "node:crypto";
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 
-/** Check the complete runtime payload against the trusted base package's pins. Package
- *  installs also carry two non-executable metadata files; extracted runtimes carry only pins. */
-export function verifyRuntimeDirectory(dir, files, identity) {
-  if (!lstatSync(dir).isDirectory()) throw new Error("runtime must be a regular directory");
+function expectedRuntimeFiles(files, identity) {
   if (!Array.isArray(files) || files.length === 0) throw new Error("runtime pins are missing");
   const expected = new Set(identity ? ["package.json", "LICENSE"] : []);
   for (const file of files) {
@@ -25,6 +22,14 @@ export function verifyRuntimeDirectory(dir, files, identity) {
     }
     expected.add(file.name);
   }
+  return expected;
+}
+
+/** Check the complete runtime payload against the trusted base package's pins. Package
+ *  installs also carry two non-executable metadata files; extracted runtimes carry only pins. */
+export function verifyRuntimeDirectory(dir, files, identity) {
+  if (!lstatSync(dir).isDirectory()) throw new Error("runtime must be a regular directory");
+  const expected = expectedRuntimeFiles(files, identity);
   const actual = new Set(readdirSync(dir));
   for (const name of expected) {
     if (!actual.has(name)) throw new Error(`missing runtime file ${name}`);
