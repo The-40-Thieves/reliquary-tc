@@ -26,6 +26,7 @@
 //      session (production's LiteLLM-fronted majority, docs/MCP-COMPATIBILITY.md) simply never has
 //      an open stream, so publish silently reaches nobody for it — documented, not hidden.
 import { randomUUID } from "node:crypto";
+import { inTransaction } from "../db/txn";
 import type { Database } from "../db/types";
 import type { EmbeddingProvider } from "../embeddings";
 import {
@@ -282,6 +283,7 @@ function insertAdvisoryRow(
   edb: Database,
   opts: {
     chunkId: string;
+    vaultId: string;
     sessionId: string;
     caller: string | null;
     at: number;
@@ -290,23 +292,32 @@ function insertAdvisoryRow(
     rerankScore: number;
   },
 ): void {
-  edb
-    .prepare(
-      `INSERT INTO chunk_retrievals
-         (id, chunk_id, retrieved_at, session_id, caller, surface_type, query_text, rank_in_results, rerank_score)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    )
-    .run(
-      randomUUID(),
-      opts.chunkId,
-      opts.at,
-      opts.sessionId,
-      opts.caller,
-      ADVISORY_SURFACE_TYPE,
-      opts.queryText,
-      opts.rank,
-      opts.rerankScore,
-    );
+  const eventGroup = randomUUID();
+  inTransaction(edb, () => {
+    edb
+      .prepare(
+        "INSERT INTO retrieval_policy (event_group, ts, vault_id, surface_type) VALUES (?, ?, ?, ?)",
+      )
+      .run(eventGroup, opts.at, opts.vaultId, ADVISORY_SURFACE_TYPE);
+    edb
+      .prepare(
+        `INSERT INTO chunk_retrievals
+         (id, chunk_id, retrieved_at, session_id, caller, surface_type, query_text, rank_in_results, rerank_score, event_group)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        randomUUID(),
+        opts.chunkId,
+        opts.at,
+        opts.sessionId,
+        opts.caller,
+        ADVISORY_SURFACE_TYPE,
+        opts.queryText,
+        opts.rank,
+        opts.rerankScore,
+        eventGroup,
+      );
+  });
 }
 
 function toPushItems(selected: readonly ScoredAdvisory[]): AdvisoryPushItem[] {
@@ -405,6 +416,7 @@ export function registerAdvisorySweep(scheduler: Scheduler, deps: AdvisorySweepD
           selected.forEach((advisory, i) => {
             insertAdvisoryRow(deps.experientialDb, {
               chunkId: advisory.candidate.ref,
+              vaultId,
               sessionId: session.id,
               caller: session.principal,
               at,
