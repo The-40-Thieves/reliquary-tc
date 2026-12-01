@@ -7,15 +7,11 @@
 // installed maps to plugin_missing. The bearer token comes from vault config/env
 // only and is never logged or placed in an error/audit payload.
 
-import {
-  type ErrorCode,
-  err,
-  extractCauseCode,
-  ReliquaryTcError,
-} from "@the-40-thieves/reliquary-tc-shared";
+import { err, extractCauseCode } from "@the-40-thieves/reliquary-tc-shared";
 import { PlainHttpRefusedError } from "../gateway/plain-http";
 import { providerFetch } from "../gateway/provider-fetch";
 import { readBodyText } from "../gateway/read-body";
+import { companionError } from "./diagnostics";
 
 /** Injectable transport: the global `fetch` in production, a fake in tests. */
 export type BridgeFetch = typeof fetch;
@@ -48,40 +44,13 @@ export interface BridgeRequest {
 
 interface BridgeEnvelopeErr {
   ok: false;
-  code?: string;
-  message?: string;
-  details?: Record<string, unknown>;
+  code?: unknown;
 }
 interface BridgeEnvelopeOk {
   ok: true;
   result?: unknown;
 }
 type BridgeEnvelope = BridgeEnvelopeOk | BridgeEnvelopeErr;
-
-// Bridge error codes we pass through verbatim onto our own taxonomy; anything
-// else from a misbehaving bridge collapses to plugin_unreachable (retryable).
-const PASSTHROUGH_CODES: ReadonlySet<string> = new Set<ErrorCode>([
-  "plugin_missing",
-  "plugin_unreachable",
-  "invalid_input",
-  "dql_error",
-  "jsonlogic_error",
-  "operation_timeout",
-  "note_not_found",
-  "note_exists",
-  "acl_denied",
-]);
-
-function mapBridgeError(env: BridgeEnvelopeErr, plugin?: string): ReliquaryTcError {
-  const message = env.message ?? "bridge returned an error";
-  const details: Record<string, unknown> = {
-    ...(plugin ? { plugin } : {}),
-    ...(env.details ?? {}),
-  };
-  if (env.code && PASSTHROUGH_CODES.has(env.code))
-    return new ReliquaryTcError(env.code as ErrorCode, message, details);
-  return err.pluginUnreachable(message, { ...details, bridge_code: env.code });
-}
 
 export interface NativeResponse<T> {
   /** HTTP status of the native (unprefixed) Local REST API response. */
@@ -162,7 +131,7 @@ export function createBridgeClient(opts: BridgeClientOptions): BridgeClient {
         env = undefined;
       }
 
-      if (env && env.ok === false) throw mapBridgeError(env, r.plugin);
+      if (env && env.ok === false) throw companionError(env.code, res.status, r.plugin);
       if (res.ok && env && env.ok === true) return (env.result ?? null) as T;
       // A non-2xx with no usable envelope: surface the HTTP status so the probe
       // can tell "companion not installed" (404) from a transient failure.
