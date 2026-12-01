@@ -24,13 +24,21 @@ export async function readBodyText(
   res: Response,
   maxBytes: number = MAX_PROVIDER_BODY_BYTES,
 ): Promise<string> {
+  return new TextDecoder().decode(await readBodyBytes(res, maxBytes));
+}
+
+/** Same bounded read, retaining the actual byte count for aggregate budgets. */
+export async function readBodyBytes(
+  res: Response,
+  maxBytes: number = MAX_PROVIDER_BODY_BYTES,
+): Promise<Uint8Array> {
   const declared = Number(res.headers.get("content-length"));
   if (Number.isFinite(declared) && declared > maxBytes) {
     void res.body?.cancel().catch(() => undefined);
     throw new ProviderBodyTooLargeError(maxBytes);
   }
   const reader = res.body?.getReader();
-  if (reader === undefined) return "";
+  if (reader === undefined) return new Uint8Array();
   const chunks: Uint8Array[] = [];
   let total = 0;
   try {
@@ -45,5 +53,5 @@ export async function readBodyText(
     void reader.cancel().catch(() => undefined);
     throw e;
   }
-  return new TextDecoder().decode(Buffer.concat(chunks));
+  return Buffer.concat(chunks);
 }

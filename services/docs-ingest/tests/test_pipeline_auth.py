@@ -6,10 +6,10 @@ from __future__ import annotations
 import json
 import sys
 import types
-import urllib.error
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 
 from reliquary_tc_docs_ingest import config, pipeline
@@ -84,7 +84,7 @@ def test_crawl4ai_redirect_is_not_followed_so_the_token_stays_with_the_origin(
         },
     )
 
-    with pytest.raises(urllib.error.HTTPError):
+    with pytest.raises(httpx.HTTPStatusError):
         pipeline._parse_crawl4ai(SOURCE)
 
     assert other.seen == []

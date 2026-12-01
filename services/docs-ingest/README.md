@@ -14,10 +14,11 @@ source (URL or file)
   -> reliquary-tc indexes it -> knowledge_search / knowledge_get_critical
 ```
 
-Live Docling / LangExtract backends load lazily (crawl4ai is a self-hosted HTTP service,
-no client library) (install the `parse` / `extract`
+Live Docling / LangExtract backends load lazily (install the `parse` / `extract`
 extras); the router + writer core need none of them. `dry_run=True` exercises the
 route -> write loop with no backends, which is enough to prove the write -> index -> serve loop.
+The self-hosted Crawl4AI render request uses HTTP with a 180-second overall deadline,
+no redirects, and a 16 MiB uncompressed response limit. Larger renders fail before extraction.
 
 ## Corpus vault wiring
 
