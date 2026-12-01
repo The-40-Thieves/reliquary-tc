@@ -105,6 +105,29 @@ describe("child-process EmbedderHost", () => {
     await host.close();
   });
 
+  it("logs the retired child and its replacement with the recycle reason", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const host = hostWith({});
+    try {
+      await host.embed(["a"]);
+      const before = await host.stats();
+      await host.recycle("reconcile");
+      expect(log).toHaveBeenCalledWith(
+        expect.stringContaining(
+          `stopped reason=reconcile child=${before.pid} last_rss_bytes=${before.rssBytes} rss_after_bytes=0`,
+        ),
+      );
+      await host.embed(["b"]);
+      const after = await host.stats();
+      expect(log).toHaveBeenCalledWith(
+        expect.stringContaining(`spawned reason=reconcile child=${after.pid}`),
+      );
+    } finally {
+      await host.close();
+      log.mockRestore();
+    }
+  });
+
   it("a child's RSS is known once it is ready, with no embed burst after the one that started it", async () => {
     const host = hostWith({});
     await host.embed(["a"]);

@@ -26,6 +26,7 @@ import { publicUrlViewOf } from "../../doctor/public-url-http";
 import { nodeSameVaultRootIo } from "../../doctor/same-vault-root";
 import { hiddenNamesInAllowlist } from "../../doctor/tool-facade";
 import { createEmbeddingProvider } from "../../embeddings";
+import { applyKeptEmbedderHost, embedderHostView } from "../../embeddings/host/diagnostics";
 import { resolveApiKey } from "../../embeddings/provider";
 import { type EpisodeBacklog, readEpisodeBacklog } from "../../experiential/reflect";
 import { resolveGatewayUrl } from "../../gateway/client";
@@ -253,10 +254,14 @@ export async function run_doctor(cmd: Cmd<"doctor">): Promise<void> {
       vaultIds: config.vaults.map((v) => v.id),
     },
   );
-  if (embeddingsStickyResolution?.source === "kept-from-index") {
+  if (
+    embeddingsStickyResolution?.keptFromStoredModel !== undefined &&
+    !embeddingsStickyResolution.unmappableFallback
+  ) {
     config.embeddings.provider = embeddingsStickyResolution.provider;
     config.embeddings.model = embeddingsStickyResolution.model;
     config.embeddings.dimensions = embeddingsStickyResolution.dimensions;
+    applyKeptEmbedderHost(config.embeddings);
     if (embeddingsStickyResolution.revision !== undefined) {
       config.embeddings.revision = embeddingsStickyResolution.revision;
     }
@@ -701,6 +706,7 @@ export async function run_doctor(cmd: Cmd<"doctor">): Promise<void> {
         ...embeddingsDoctorProbes,
         probeRequested: cmd.probe === true,
       },
+      embedderHost: embedderHostView(config.embeddings),
     },
     profile,
     bridgeReports,

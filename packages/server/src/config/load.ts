@@ -12,6 +12,7 @@ import {
   applyEmbedBatchingDefaults,
   markEmbedBatchingBaseline,
 } from "../embeddings/embed-batching-defaults";
+import { markEmbedderHostSource } from "../embeddings/host/diagnostics";
 import { markEmbeddingsProviderExplicit } from "../embeddings/provider-explicit";
 import { configureProviderPlainHttp } from "../gateway/provider-fetch";
 import { defaultHomeDir } from "../home-dir";
@@ -350,6 +351,10 @@ export function finalizeConfig(
     );
   }
   markEmbeddingsProviderExplicit(config.embeddings, embeddingsProviderWasExplicit);
+  markEmbedderHostSource(
+    config.embeddings,
+    (raw.embeddings as { host?: unknown } | undefined)?.host === undefined ? "default" : "config",
+  );
   // THE-1122 review: `provider: "ollama"` with no explicit `model` restores the HISTORICAL pairing
   // (schema-level defaults are provider-agnostic now — see isEmbeddingsModelExplicit's own doc
   // comment for why). Every other provider is unaffected, and an explicit `model` is never
