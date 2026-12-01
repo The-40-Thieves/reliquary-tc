@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   cpSync,
   existsSync,
@@ -16,10 +17,13 @@ import { pathToFileURL } from "node:url";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const ENTRY = join(ROOT, "scripts", "lib", "embedder-package-entry.mjs");
+const VERIFIER = join(ROOT, "scripts", "lib", "embedder-runtime-integrity.mjs");
 const SOURCE = join(ROOT, "packages", "embedder-local", "src", "index.ts");
 const BASE_NAME = "@the-40-thieves/reliquary-tc-embedder-local";
 const HOST_KEY = `${process.platform}-${process.arch}`;
 const RUNTIME_NAME = `${BASE_NAME}-${HOST_KEY}`;
+const VERSION = "1.2.3";
+const FILES = { "binding.fixture": "binding bytes", "library.fixture": "library bytes" };
 const tempDirs = [];
 
 if (!existsSync(ENTRY)) await import(pathToFileURL(ENTRY).href);
@@ -55,6 +59,23 @@ function stage({ runtime = true } = {}) {
   const base = join(scope, "reliquary-tc-embedder-local");
   mkdirSync(base, { recursive: true });
   cpSync(ENTRY, join(base, "index.mjs"));
+  cpSync(VERIFIER, join(base, "embedder-runtime-integrity.mjs"));
+  writeFileSync(
+    join(base, "runtime-pins.json"),
+    JSON.stringify({
+      version: VERSION,
+      packages: {
+        [HOST_KEY]: {
+          name: RUNTIME_NAME,
+          files: Object.entries(FILES).map(([name, bytes]) => ({
+            name,
+            size: Buffer.byteLength(bytes),
+            sha256: createHash("sha256").update(bytes).digest("hex"),
+          })),
+        },
+      },
+    }),
+  );
   const names = runtimeExportNames();
   writeFileSync(
     join(base, "embedder.mjs"),
@@ -66,10 +87,19 @@ function stage({ runtime = true } = {}) {
   );
   const runtimeDir = join(scope, `reliquary-tc-embedder-local-${HOST_KEY}`);
   if (runtime) {
-    mkdirSync(runtimeDir, { recursive: true });
-    writeFileSync(join(runtimeDir, "package.json"), JSON.stringify({ name: RUNTIME_NAME }));
+    writePayload(runtimeDir);
+    writeFileSync(
+      join(runtimeDir, "package.json"),
+      JSON.stringify({ name: RUNTIME_NAME, version: VERSION }),
+    );
+    writeFileSync(join(runtimeDir, "LICENSE"), "fixture license");
   }
   return { root, runtimeDir, names };
+}
+
+function writePayload(dir) {
+  mkdirSync(dir, { recursive: true });
+  for (const [name, bytes] of Object.entries(FILES)) writeFileSync(join(dir, name), bytes);
 }
 
 function run(root, source) {
@@ -103,15 +133,27 @@ test("a missing host runtime rejects with a stable code and names the package", 
   assert.match(failure.message, /no runtime is published|musl/i);
 });
 
-test("a preset runtime directory skips package resolution", () => {
+test("a verified preset runtime directory skips package resolution", () => {
   const { root, names } = stage({ runtime: false });
   const preset = join(root, "preset-runtime");
+  writePayload(preset);
   const result = run(
     root,
     `globalThis[Symbol.for("reliquary-tc.ort-dir")] = ${JSON.stringify(preset)}; const mod = await import(${JSON.stringify(BASE_NAME)}); console.log(JSON.stringify({dir: globalThis[Symbol.for("reliquary-tc.ort-dir")], exports: Object.keys(mod).sort()}));`,
   );
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(JSON.parse(result.stdout), { dir: preset, exports: names });
+});
+
+test("an inconsistent runtime package fails with the integrity error before bundle import", () => {
+  const { root, runtimeDir } = stage();
+  writeFileSync(join(runtimeDir, "library.fixture"), "incomplete fixture");
+  const result = run(
+    root,
+    `try { await import(${JSON.stringify(BASE_NAME)}); } catch (error) { console.log(error.code); }`,
+  );
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.trim(), "OBTC_EMBEDDER_RUNTIME_INTEGRITY");
 });
 
 test("the package entry exports exactly the source module's runtime value surface", () => {
