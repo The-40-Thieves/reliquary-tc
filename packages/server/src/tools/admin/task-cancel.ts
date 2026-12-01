@@ -38,7 +38,7 @@ export function createTaskCancelTool(opts: {
       }
       const job = cancelOwnedTask(opts.queue, input.task_id, {
         vaultId: ctx.vaultId,
-        caller: ctx.caller,
+        caller: ctx.taskCaller ?? ctx.caller,
       });
       // The same answer for "missing", "not yours" and "internal job": see get_task_status.
       if (job === null) throw err.notFound("unknown task");
