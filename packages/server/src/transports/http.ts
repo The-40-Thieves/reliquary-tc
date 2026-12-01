@@ -246,14 +246,10 @@ function contextFromAuthInfo(
       // the edge's method list could not run one.
       authenticated: authInfo.extra?.anonymous !== true,
       ...(extra?.verified === true ? { authVerified: true } : {}),
-      // VisibilityCaller.grantedScopes is typed Iterable<string> (visibility.ts's own
-      // grantsAll/grantsScope contract); CallerContext wants the concrete Set. Cheap: it's a
-      // freshly-built Set already, this just re-asserts the concrete type.
+      ...(extra?.authClient !== undefined ? { authClient: extra.authClient } : {}),
+      // CallerContext uses a concrete Set, rather than visibility's iterable.
       grantedScopes: new Set(visibility.grantedScopes),
-      // THE-647 item 2: `authInfo.scopes` above ALREADY carries the persona's resolved scopes —
-      // resolveAuth replaced them, never unioned — so this context needs no persona-specific
-      // scope handling. `persona`/`toolVisibility` ride along for tracing and the visibility
-      // composition (mcp/visibility.ts); both undefined for every non-persona caller.
+      // Effective persona scopes are already resolved; carry the persona and visibility mask.
       ...(extra?.persona !== undefined ? { persona: extra.persona } : {}),
       ...(visibility.toolVisibility !== undefined
         ? { toolVisibility: visibility.toolVisibility }
@@ -579,6 +575,7 @@ export function createHttpApp(opts: HttpAppOptions): HttpApp {
         persona: authz.persona,
         toolVisibility: authz.toolVisibility,
         verified: authz.verified,
+        authClient: authz.authClient,
         surface: surfaceName,
         ...(authz.anonymous ? { anonymous: true } : {}),
       },

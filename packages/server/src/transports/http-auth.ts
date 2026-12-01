@@ -23,6 +23,7 @@ type AuthOutcome =
       ok: true;
       caller: string | null;
       taskCaller?: string;
+      authClient?: string;
       scopes: Set<string>;
       vault?: string;
       /** THE-647 item 2: set only when the token's `persona` claim resolved. `scopes`/`vault`
@@ -62,6 +63,7 @@ function resolveVerifiedAuth(
       scopes: id.scopes,
       vault: id.vault,
       verified: true,
+      authClient: id.clientId,
       ...(id.keyPurpose === "as" ? { taskCaller: oauthTaskCaller(id) } : {}),
     };
   }
@@ -90,6 +92,7 @@ function resolveVerifiedAuth(
     persona: resolved.resolution.persona,
     toolVisibility: resolved.resolution.toolVisibility,
     verified: true,
+    authClient: id.clientId,
   };
 }
 

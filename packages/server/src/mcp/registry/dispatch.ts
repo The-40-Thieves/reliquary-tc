@@ -34,7 +34,8 @@ import {
   markEffectCommitted,
   readIdempotency,
 } from "./idempotency";
-import { idempotentErrorReplay } from "./idempotent-replay";
+import { idempotencyAuthorization } from "./idempotency-authorization";
+import { idempotentErrorReplay, idempotentSuccessReplay } from "./idempotent-replay";
 import { requireIdentifiedCaller } from "./identified-caller";
 import { parseInput, vaultFailureHint } from "./input-binding";
 import {
@@ -284,6 +285,7 @@ export async function runDispatch(
         deps.idempotencyTtlMs,
         deps.idempotencyReclaimMs,
         deps.maxResponseBytes,
+        idempotencyAuthorization(ctx, deps.rootResolver(ctx.vaultId)),
         def.acceptsIdempotencyKey
           ? legacyIdempotencyHashes(name, recordedInput ?? {}, idemKey)
           : [],
@@ -303,6 +305,8 @@ export async function runDispatch(
             key: idemKey,
           });
         case "replay":
+          spans?.stage("acl_eval");
+          enforceCentralPathAcl(def, inputData, ctx, deps.rootResolver);
           if (claim.outcome === "indeterminate") return indeterminateReplay(idemKey);
           if (claim.outcome === "overflow") {
             // Terminal-overflow replay: the original call committed its side effect but its
@@ -321,32 +325,14 @@ export async function runDispatch(
               { overflow_bytes: overSize - deps.maxResponseBytes },
             );
           }
-          // outcome === "ok": a normal completed call within budget — replay its cached result.
-          memoizeSerialized(claim.data, claim.json);
-          {
-            const resultSize = claim.resultSize;
-            const duration = Math.max(0, now() - start);
-            audit("ok", duration, resultSize);
-            deps.observability.meter((m) =>
-              m.observeToolCall(
-                ctx.vaultId,
-                name,
-                "ok",
-                duration / 1000,
-                resultSize,
-                telemetryDetail(ctx),
-              ),
-            );
-            deps.observability.meter((m) => m.incIdempotencyHit(ctx.vaultId, name));
-            return {
-              ok: true,
-              data: claim.data,
-              // THE-741: the cached result is being served — the handler did NOT run. Without this
-              // marker a served-from-cache call is indistinguishable from a real execution to
-              // every caller that only reads ok/data/error, including `rerun`.
-              meta: { duration_ms: duration, result_size: resultSize, idempotent_replay: true },
-            };
-          }
+          return idempotentSuccessReplay(
+            deps.observability,
+            ctx,
+            name,
+            audit,
+            claim,
+            Math.max(0, now() - start),
+          );
       }
     }
 

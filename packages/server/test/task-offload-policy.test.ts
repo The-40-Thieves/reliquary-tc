@@ -561,6 +561,7 @@ describe("every CallerContext key is accounted for by the offload path", () => {
       idempotencyKeyHeader: "key",
       persona: "researcher",
       authVerified: true,
+      authClient: "client-1",
       claimedProvenance: { model: "m" },
       toolVisibility: { ...PERSONA_MASK, hidden: ["x"], allowed: ["a", "b"] },
       clientInfo: { name: "c", version: "1" },

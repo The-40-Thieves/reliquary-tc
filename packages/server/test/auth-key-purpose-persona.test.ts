@@ -92,6 +92,7 @@ async function boot(personas: Record<string, unknown>) {
       vaultId: ctx.vaultId,
       scopes: [...ctx.grantedScopes].sort(),
       persona: ctx.persona ?? null,
+      authClient: ctx.authClient ?? null,
     }),
   } as never);
   registry.register({
@@ -203,6 +204,7 @@ describe("persona over HTTP: `as` tokens narrow, hand-minted tokens replace", ()
         expect(body.scopes).toEqual(["read:notes"]);
         expect(body.persona).toBe("author");
         expect(body.vaultId).toBe("main");
+        expect(body.authClient).toBe("client-1");
         expect(body.caller).toBe("user-1");
         expect(body.taskCaller).toMatch(/^internal:oauth-task:[a-f0-9]{64}$/);
       } finally {
