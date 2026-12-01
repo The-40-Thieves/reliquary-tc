@@ -14,6 +14,7 @@ import { fingerprintTargets } from "../../elicit-drift";
 import { argsHash } from "../../hash";
 import type { CallerContext, ToolDefinition } from "../../mcp/registry";
 import { explainVisibility } from "../../mcp/visibility";
+import { registeredVaultGauge } from "../../metrics/registered-vault-gauge";
 import { deriveRrfK, resolveRetrievalDefaults } from "../../search/retrieval-defaults";
 import { readVaultIndexStats } from "../../search/vault-index-stats";
 import { ResponseFormatInput, resolveResponseFormat } from "../../util/response-format";
@@ -597,12 +598,7 @@ export function buildAdminTools(deps: M6Deps): ToolDefinition[] {
         }
 
         metrics.push(
-          {
-            name: "reliquary_tc_vaults_registered",
-            type: "gauge",
-            value: deps.vaultRegistry.list().length,
-            labels: {},
-          },
+          ...registeredVaultGauge(ctx.vaultBound, () => deps.vaultRegistry.list().length),
           {
             name: "reliquary_tc_tools_registered",
             type: "gauge",
