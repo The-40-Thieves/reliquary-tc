@@ -114,6 +114,21 @@ describe("agent_episodes capture bus (THE-228)", () => {
     expect(b[0]?.prev_id).toBeNull(); // other caller's chain is independent
   });
 
+  it("maintains a separate chain for each vault, including after a restart", () => {
+    const db = edb0();
+    let t = NOW;
+    const sink = createEpisodeCapture(db, { now: () => t++ });
+    sink(ev({ vaultId: "main" }));
+    sink(ev({ vaultId: "notes" }));
+    sink(ev({ vaultId: "main" }));
+    const restarted = createEpisodeCapture(db, { now: () => t++ });
+    restarted(ev({ vaultId: "notes" }));
+    const rows = allRows(db);
+    expect(rows).toHaveLength(4);
+    expect(rows.map((r) => r.prev_id)).toEqual([null, null, rows[0]?.id, rows[1]?.id]);
+    db.close?.();
+  });
+
   it("THE-654: the chain survives a restart — a fresh sink still finds the caller's last episode", () => {
     const db = edb0();
     let t = NOW;

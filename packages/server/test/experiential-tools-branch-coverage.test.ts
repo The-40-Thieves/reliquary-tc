@@ -14,6 +14,7 @@ import type { Database } from "../src/db/types";
 import { type CallerContext, ToolRegistry } from "../src/mcp/registry";
 import { registerM8Tools } from "../src/tools/m8";
 import { openMemoryDb } from "./helpers";
+import { attributeFixtureRetrievals } from "./helpers/retrieval-row";
 
 const read = (name: string) =>
   readFileSync(fileURLToPath(new URL(`../src/migrations/${name}`, import.meta.url)), "utf8");
@@ -91,6 +92,7 @@ function harness(
     cacheDb?: Database;
   } = {},
 ) {
+  if (edb) attributeFixtureRetrievals(edb);
   const registry = new ToolRegistry({ rootResolver: () => undefined });
   const withNow = opts.withNow ?? true;
   registerM8Tools(registry, {

@@ -70,12 +70,14 @@ export function buildExperientialTools(deps: M8Deps): ToolDefinition[] {
 
     defineTool({
       name: "work_episodes",
+      vaultArg: "vault",
       principalOwned: true,
       domain: "knowledge",
       description:
         "List/inspect the raw experiential episode log (management surface, the first-party list/inspect verb). Shows pending and ineligible state for review; tombstoned rows stay hidden unless include_blocked. Partitioned to the calling principal unless any_caller, which requires the admin:workspace scope (P1.7). Set unstamped_debt to see judgeable work that still carries no verdict — yours, or every principal's when combined with any_caller — pair it with `until` to mean 'older than' — then clear it with work_result. Protocol traffic and the verdict verbs themselves never appear there; they are not work anyone can judge. response_format=concise returns each episode without vault, caller, channel, episode_type, duration_ms, result_size and null or empty fields; trust, eligibility, session_id and a true blocked flag are kept.",
       inputSchema: z
         .object({
+          vault: VaultId.optional(),
           session_id: z.string().optional(),
           tool: z.string().optional(),
           status: z.enum(["ok", "error", "skipped"]).optional(),
@@ -92,8 +94,9 @@ export function buildExperientialTools(deps: M8Deps): ToolDefinition[] {
       tags: ["experiential"],
       handler: (input, ctx) => {
         if (!deps.edb) return UNAVAILABLE;
-        const clauses = ["1=1"];
-        const params: unknown[] = [];
+        if (input.vault !== undefined) deps.vaultRegistry?.resolve(input.vault);
+        const clauses = ["vault_id = ?"];
+        const params: unknown[] = [ctx.vaultId];
         if (!input.include_blocked) clauses.push("blocked = 0");
         // THE-726: the debt view. Deliberately expressed as CLAUSES on this tool's own query rather
         // than as a separate read, so it inherits the P1.7 caller partition below — a standalone
@@ -138,7 +141,7 @@ export function buildExperientialTools(deps: M8Deps): ToolDefinition[] {
              ORDER BY ts DESC LIMIT ?`,
           )
           .all(...params, input.k) as EpisodeRow[];
-        const visiblePrev = visiblePrevIds(deps.edb, rows);
+        const visiblePrev = visiblePrevIds(deps.edb, rows, ctx.vaultId);
         const concise = resolveResponseFormat(input, deps.responseFormat) === "concise";
         return {
           available: true as const,
@@ -152,12 +155,14 @@ export function buildExperientialTools(deps: M8Deps): ToolDefinition[] {
 
     defineTool({
       name: "work_episode_chain",
+      vaultArg: "vault",
       principalOwned: true,
       domain: "knowledge",
       description:
         "Walk an episode's amendment chain in one call. `prev_id` links each episode to the caller's previous one, and following it hop by hop cost one round trip per link. Returns the chain newest-first starting at `id`. The work-memory reader contract applies at every hop, not just the first: tombstoned rows never surface, expired rows are excluded, and the walk stays inside the calling principal unless any_caller (admin:workspace, P1.7). The walk STOPS at the first hop that fails those filters rather than skipping over it — a gap in a returned chain would itself disclose that a hidden episode exists. response_format=concise returns each episode as work_episodes does; truncated is always kept.",
       inputSchema: z
         .object({
+          vault: VaultId.optional(),
           id: z.string().min(1),
           k: z.number().int().positive().max(200).default(50),
           any_caller: z.boolean().default(false),
@@ -174,12 +179,18 @@ export function buildExperientialTools(deps: M8Deps): ToolDefinition[] {
       tags: ["experiential"],
       handler: (input, ctx) => {
         if (!deps.edb) return UNAVAILABLE;
+        if (input.vault !== undefined) deps.vaultRegistry?.resolve(input.vault);
         // P1.7: identical boundary to work_search/work_episodes — crossing the partition is an
         // authorization decision, not a filter, so it is refused rather than silently self-scoped.
         if (input.any_caller && !canCrossPrincipal(ctx))
           throw err.forbidden(`any_caller requires the ${CROSS_PRINCIPAL_SCOPE} scope`);
 
-        const clauses = ["id = ?", "blocked = 0", "(valid_until IS NULL OR valid_until > ?)"];
+        const clauses = [
+          "id = ?",
+          "vault_id = ?",
+          "blocked = 0",
+          "(valid_until IS NULL OR valid_until > ?)",
+        ];
         if (!input.any_caller) clauses.push("caller IS ?");
         const stmt = deps.edb.prepare(
           `SELECT id, ts, vault_id, session_id, caller, channel, episode_type, tool, status,
@@ -187,8 +198,8 @@ export function buildExperientialTools(deps: M8Deps): ToolDefinition[] {
                   blocked, prev_id, task_result, verdict_at
            FROM agent_episodes WHERE ${clauses.join(" AND ")}`,
         );
-        const fetch = (id: string): EpisodeRow | undefined => {
-          const params: unknown[] = [id, now()];
+        const fetchEpisode = (id: string): EpisodeRow | undefined => {
+          const params: unknown[] = [id, ctx.vaultId, now()];
           if (!input.any_caller) params.push(ctx.caller ?? null);
           return stmt.get(...params) as EpisodeRow | undefined;
         };
@@ -200,13 +211,14 @@ export function buildExperientialTools(deps: M8Deps): ToolDefinition[] {
         let cursor: string | null = input.id;
         while (cursor !== null && chain.length < input.k && !seen.has(cursor)) {
           seen.add(cursor);
-          const row = fetch(cursor);
+          const row = fetchEpisode(cursor);
           if (!row) break; // missing, tombstoned, expired, or another principal's — stop here
           chain.push(row);
           cursor = row.prev_id;
         }
-        const truncated = chain.length === input.k && chain[chain.length - 1]?.prev_id !== null;
-        const visiblePrev = visiblePrevIds(deps.edb, chain);
+        const visiblePrev = visiblePrevIds(deps.edb, chain, ctx.vaultId);
+        const truncated =
+          chain.length === input.k && cursor !== null && fetchEpisode(cursor) !== undefined;
         const concise = resolveResponseFormat(input, deps.responseFormat) === "concise";
         return {
           available: true as const,
@@ -221,11 +233,13 @@ export function buildExperientialTools(deps: M8Deps): ToolDefinition[] {
 
     defineTool({
       name: "episode_stats",
+      vaultArg: "vault",
       domain: "knowledge",
       description:
         "Aggregate activity counts over the experiential episode log WITHOUT returning any episode content. work_search/work_episodes are all-or-nothing: seeing activity patterns otherwise requires admin:workspace, which also grants full row content. This returns counts only, so an operator can answer 'what is this agent doing' without reading what it did. Grouping by caller is not offered — the group_by enum excludes it deliberately. Buckets smaller than min_bucket are withheld and summed into `suppressed`, because a count of 1 in a narrow bucket is equivalent to reading the row.",
       inputSchema: z
         .object({
+          vault: VaultId.optional(),
           group_by: z.enum(["tool", "status", "eligibility"]).default("tool"),
           ...TimeFilters,
           /** k-anonymity floor. Raising it is allowed; lowering it below 2 is not, because a
@@ -246,12 +260,13 @@ export function buildExperientialTools(deps: M8Deps): ToolDefinition[] {
       }),
       requiredScopes: ["read:workspace"],
       tags: ["experiential"],
-      handler: (input, _ctx) => {
+      handler: (input, ctx) => {
         if (!deps.edb) return UNAVAILABLE;
+        if (input.vault !== undefined) deps.vaultRegistry?.resolve(input.vault);
         // Tombstoned and expired rows are excluded for the same reason they are excluded from
         // work_search: a count that includes them discloses their existence.
-        const clauses = ["blocked = 0", "(valid_until IS NULL OR valid_until > ?)"];
-        const params: unknown[] = [now()];
+        const clauses = ["vault_id = ?", "blocked = 0", "(valid_until IS NULL OR valid_until > ?)"];
+        const params: unknown[] = [ctx.vaultId, now()];
         if (input.since !== undefined) {
           clauses.push("ts >= ?");
           params.push(input.since);
@@ -289,6 +304,7 @@ export function buildExperientialTools(deps: M8Deps): ToolDefinition[] {
 
     defineTool({
       name: "work_forget",
+      vaultArg: "vault",
       acceptsIdempotencyKey: true,
       principalOwned: true,
       domain: "knowledge",
@@ -296,6 +312,7 @@ export function buildExperientialTools(deps: M8Deps): ToolDefinition[] {
         "Tombstone an experiential episode — the first-party forget verb for the work-memory tier. A forgotten episode never surfaces in work_search again; each successful forget appends a hash-chained forget_log row for forensics. Idempotent: a repeat call, foreign, or unknown episode id is a silent no-op (forgotten:false) that appends NO additional log row. P1.7: only your OWN episodes unless you hold admin:workspace — a foreign or unknown id is a silent no-op, not an error.",
       inputSchema: z
         .object({
+          vault: VaultId.optional(),
           episode_id: z.string().min(1),
           idempotency_key: z.string().min(1).max(128).optional(),
         })
@@ -305,6 +322,7 @@ export function buildExperientialTools(deps: M8Deps): ToolDefinition[] {
       tags: ["experiential"],
       handler: (input, ctx) => {
         if (!deps.edb) return UNAVAILABLE;
+        if (input.vault !== undefined) deps.vaultRegistry?.resolve(input.vault);
         // THE-600: the tombstone and the THE-239 hash-chained forget_log append must be atomic —
         // mirrors forgetEpisode()'s C1 guarantee (experiential/forget.ts) that a crash between the
         // two never leaves a tombstone with no audit row.
@@ -316,13 +334,15 @@ export function buildExperientialTools(deps: M8Deps): ToolDefinition[] {
           // no-op (forgotten:false) — no cross-principal existence oracle.
           const res = canCrossPrincipal(ctx)
             ? deps.edb
-                .prepare("UPDATE agent_episodes SET blocked = 1 WHERE id = ? AND blocked = 0")
-                .run(input.episode_id)
+                .prepare(
+                  "UPDATE agent_episodes SET blocked = 1 WHERE id = ? AND vault_id = ? AND blocked = 0",
+                )
+                .run(input.episode_id, ctx.vaultId)
             : deps.edb
                 .prepare(
-                  "UPDATE agent_episodes SET blocked = 1 WHERE id = ? AND blocked = 0 AND caller IS ?",
+                  "UPDATE agent_episodes SET blocked = 1 WHERE id = ? AND vault_id = ? AND blocked = 0 AND caller IS ?",
                 )
-                .run(input.episode_id, ctx.caller ?? null);
+                .run(input.episode_id, ctx.vaultId, ctx.caller ?? null);
           changes = res.changes;
           // Only append when a real transition happened. work_forget is documented idempotent — a
           // repeat call, a foreign id, or an unknown id already yields changes === 0 via the

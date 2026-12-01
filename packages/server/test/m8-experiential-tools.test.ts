@@ -18,6 +18,7 @@ import { createRetrievalLogger } from "../src/experiential/log";
 import { type CallerContext, ToolRegistry } from "../src/mcp/registry";
 import { registerM8Tools } from "../src/tools/m8";
 import { openMemoryDb } from "./helpers";
+import { attributeFixtureRetrievals } from "./helpers/retrieval-row";
 
 interface ForgetLogRow {
   seq: number;
@@ -109,6 +110,7 @@ function un<T>(r: unknown): T {
 // `opts.activationFor` — every pre-existing call site keeps getting the provider-less harness it
 // always got, and only the hybrid-search tests below opt in.
 function harness(edb?: Database, opts: { embeddingProvider?: EmbeddingProvider } = {}) {
+  if (edb) attributeFixtureRetrievals(edb);
   const registry = new ToolRegistry({ rootResolver: () => undefined });
   registerM8Tools(registry, {
     ...(edb ? { edb } : {}),
@@ -320,11 +322,13 @@ describe("M8 experiential tools (THE-229)", () => {
     log({
       queryText: "q1",
       surfaceType: "search_semantic",
+      policy: { vaultId: "main", policyId: "dense-only" },
       hits: [{ chunkId: "c1", rank: 1, score: 0.9 }],
     });
     log({
       queryText: "q2",
       surfaceType: "search_semantic",
+      policy: { vaultId: "main", policyId: "dense-only" },
       hits: [{ chunkId: "c1", rank: 1, score: 0.8 }],
     });
     const { registry, ctx } = harness(db);
@@ -343,6 +347,24 @@ describe("M8 experiential tools (THE-229)", () => {
       .all() as Array<{ query_text: string; feedback: number | null }>;
     expect(rows[0]).toMatchObject({ query_text: "q1", feedback: null });
     expect(rows[1]).toMatchObject({ query_text: "q2", feedback: 1 });
+  });
+
+  it("preserves historical retrievals whose vault is unknown", async () => {
+    const db = edb0();
+    const { registry, ctx } = harness(db);
+    createRetrievalLogger(db, { now: () => NOW })({
+      queryText: "historical note",
+      surfaceType: "search_semantic",
+      caller: "tester",
+      hits: [{ chunkId: "legacy", rank: 1 }],
+    });
+    const result = await registry.dispatch(
+      "record_retrieval_feedback",
+      { chunk_id: "legacy", feedback: 1, vault: "main" },
+      ctx({ grantedScopes: new Set(["write:workspace", "admin:workspace"]) }),
+    );
+    expect(result.ok && result.data).toMatchObject({ updated: 0, reason: "no_owned_retrievals" });
+    expect(db.prepare("SELECT feedback FROM chunk_retrievals").all()).toEqual([{ feedback: null }]);
   });
 
   it("P1.7: any_caller without admin:workspace is forbidden (partition is an authz boundary)", async () => {
