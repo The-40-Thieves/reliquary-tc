@@ -62,6 +62,49 @@ function alive(pid: number): boolean {
 }
 
 describe("child-process EmbedderHost", () => {
+  it("retires an idle child when enabled and reloads on demand", async () => {
+    const host = createChildProcessHost({
+      argv: [process.execPath, FIXTURE],
+      init: INIT,
+      idleRecycleSeconds: 1,
+    });
+    try {
+      await host.embed(["a"]);
+      const pid = host.snapshot().pid;
+      expect(pid).toBeDefined();
+      expect(host.snapshot().nextIdleRecycleAt).toBe((host.snapshot().lastEmbedAt ?? 0) + 1000);
+      await until(async () => host.snapshot().pid === undefined);
+      expect(host.snapshot().recycles).toBe(1);
+      expect(host.snapshot().restarts).toBe(0);
+      expect(await host.embed(["bb"])).toEqual([[2, 1, 0]]);
+      expect(host.snapshot().pid).not.toBe(pid);
+      expect(host.snapshot().nextIdleRecycleAt).toBe((host.snapshot().lastRecycleAt ?? 0) + 30_000);
+    } finally {
+      await host.close();
+    }
+  }, 10_000);
+
+  it("leaves a busy child alone after the idle deadline, then retires it", async () => {
+    const host = createChildProcessHost({
+      argv: [process.execPath, FIXTURE],
+      init: INIT,
+      env: { FAKE_EMBED_DELAY_MS: "1300" },
+      idleRecycleSeconds: 1,
+    });
+    try {
+      const first = host.embed(["a"]);
+      const second = host.embed(["bb"]);
+      expect(host.snapshot().nextIdleRecycleAt).toBeUndefined();
+      expect(await first).toEqual([[1, 1, 0]]);
+      expect(host.snapshot().recycles).toBe(0);
+      expect(await second).toEqual([[2, 1, 0]]);
+      await until(async () => host.snapshot().pid === undefined);
+      expect(host.snapshot().recycles).toBe(1);
+    } finally {
+      await host.close();
+    }
+  }, 10_000);
+
   it("spawns nothing at construction, and 3 embeds run in one child", async () => {
     const host = hostWith({});
     expect((await host.stats()).pid).toBeUndefined();

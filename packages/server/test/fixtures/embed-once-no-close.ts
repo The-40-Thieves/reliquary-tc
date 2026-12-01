@@ -7,6 +7,7 @@ import { markCliEntry } from "../../src/embeddings/host/spawn-argv";
 markCliEntry();
 const host = createChildProcessHost({
   argv: [process.execPath, process.argv[2] as string],
+  idleRecycleSeconds: 300,
   init: { model: "fake", quantized: true, modelsRoot: "/unused", cacheDir: "/unused" },
 });
 console.log(JSON.stringify(await host.embed(["abc"])));

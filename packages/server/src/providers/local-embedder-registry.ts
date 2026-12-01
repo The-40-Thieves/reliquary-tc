@@ -435,6 +435,7 @@ export function buildLocalEmbeddingProvider(
       ? createChildProcessHost({
           argv: selfSpawnArgv(),
           timeoutMs: c.timeoutMs,
+          idleRecycleSeconds: c.idleRecycleSeconds,
           init: {
             model: c.model,
             quantized,

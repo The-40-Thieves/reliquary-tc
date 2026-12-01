@@ -59,7 +59,12 @@ const init = {
 const owner = {};
 const host =
   MODE === "child-process"
-    ? createChildProcessHost({ argv: selfSpawnArgv(), init, timeoutMs: 600_000 })
+    ? createChildProcessHost({
+        argv: selfSpawnArgv(),
+        init,
+        timeoutMs: 600_000,
+        idleRecycleSeconds: Number(process.env.MEASURE_IDLE_RECYCLE_SECONDS ?? 0),
+      })
     : createInProcessHost(() => loadLocalEmbedderProvider(init));
 registerHost(owner, host);
 
@@ -86,6 +91,8 @@ async function snap(phase: string, extra: Record<string, unknown> = {}): Promise
     child_pid: s.pid ?? null,
     restarts: s.restarts,
     recycles: s.recycles,
+    idle_ms: s.idleMs ?? null,
+    next_idle_recycle_at: s.nextIdleRecycleAt ?? null,
     ...extra,
   });
 }
@@ -169,6 +176,14 @@ for (let b = 0; b < 20; b++) {
 
 await sleep(10_000);
 await snap("10s-after-last", { budget_mb: budgetMb });
+if (process.env.MEASURE_IDLE_TAIL === "1") {
+  let previous = 10;
+  for (const seconds of [60, 300, 600]) {
+    await sleep((seconds - previous) * 1000);
+    await snap(`${seconds}s-after-last`, { budget_mb: budgetMb });
+    previous = seconds;
+  }
+}
 
 const finalStats = host.snapshot();
 const result = {

@@ -307,6 +307,15 @@ export const EmbeddingsConfigSchema = z.object({
         "retried once on a fresh child; 3 deaths within 60 s refuse embeds for 60 s. Any other provider " +
         'with "child-process" is refused when the embeddings provider is resolved.',
     ),
+  idleRecycleSeconds: z
+    .number()
+    .int()
+    .nonnegative()
+    .max(2_147_483)
+    .default(0)
+    .describe(
+      "Local child-process host only. Zero disables idle recycling (default). A positive interval retires the child after that many seconds without an embed arrival, once its queue is empty and the 30-second recycle debounce permits it. The next embed reloads lazily.",
+    ),
   onProviderChange: z
     .enum(["keep", "switch"])
     .default("keep")

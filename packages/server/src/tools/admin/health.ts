@@ -314,6 +314,9 @@ const HealthMemoryOutput = z.object({
       restarts: z.number(),
       rss_mb: z.number().nullable(),
       child_rss_known: z.boolean().optional(),
+      idle_ms: z.number().optional(),
+      last_embed_at: z.string().optional(),
+      next_idle_recycle_at: z.string().optional(),
     })
     .optional(),
 });
@@ -436,6 +439,9 @@ export interface HealthMemory {
     restarts: number;
     rss_mb: number | null;
     child_rss_known?: boolean;
+    idle_ms?: number;
+    last_embed_at?: string;
+    next_idle_recycle_at?: string;
   };
 }
 
@@ -458,6 +464,13 @@ function processMemory(budgetMb: number | undefined, child?: EmbedderHostStats):
             restarts: child.restarts,
             rss_mb: child.rssBytes === undefined ? null : Math.ceil(child.rssBytes / MIB),
             ...(child.pid !== undefined ? { child_rss_known: child.rssBytes !== undefined } : {}),
+            ...(child.idleMs !== undefined ? { idle_ms: child.idleMs } : {}),
+            ...(child.lastEmbedAt !== undefined
+              ? { last_embed_at: new Date(child.lastEmbedAt).toISOString() }
+              : {}),
+            ...(child.nextIdleRecycleAt !== undefined
+              ? { next_idle_recycle_at: new Date(child.nextIdleRecycleAt).toISOString() }
+              : {}),
           },
         }
       : {}),

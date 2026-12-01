@@ -50,6 +50,17 @@ describe("server_health embedder_host (GH #1433 step 3)", () => {
     expect(m.embedder_host).toEqual({ state: "ready", restarts: 2, rss_mb: 150 });
   });
 
+  it("reports idle timing when the host supplies it", () => {
+    const m = memoryWith({
+      child: { ...childStats(150 * MIB), idleMs: 2000, lastEmbedAt: 0, nextIdleRecycleAt: 300_000 },
+    });
+    expect(m.embedder_host).toMatchObject({
+      idle_ms: 2000,
+      last_embed_at: "1970-01-01T00:00:00.000Z",
+      next_idle_recycle_at: "1970-01-01T00:05:00.000Z",
+    });
+  });
+
   it("reports rss_mb as null for a child whose RSS is not yet known", () => {
     const m = memoryWith({ child: { state: "loading", restarts: 0, recycles: 0 } });
     expect(m.embedder_host).toEqual({ state: "loading", restarts: 0, rss_mb: null });

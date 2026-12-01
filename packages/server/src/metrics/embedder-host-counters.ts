@@ -7,13 +7,13 @@ import { embedderRecycleTotals } from "../embeddings/host/recycle-policy";
 export function registerEmbedderHostRestarts(registers: Registry[]): Counter<"reason"> {
   return new Counter({
     name: "reliquary_tc_embedder_host_recycles_total",
-    help: "Embedder child processes the burst-end recycle policy drained, by reason (reconcile = a finished index pass that embedded chunks, budget = parent + child RSS over embeddings.memoryBudgetMb at a write-queue drain while the parent alone is under it). Cumulative. A crash-restart is not counted here.",
+    help: "Embedder child processes the recycle policy drained, by reason (reconcile = finished index pass, budget = RSS budget at write-queue drain, idle = configured idle interval). Cumulative. A crash-restart is not counted here.",
     labelNames: ["reason"],
     registers,
     collect() {
       this.reset();
       const totals = embedderRecycleTotals();
-      for (const reason of ["reconcile", "budget"] as const) {
+      for (const reason of ["reconcile", "budget", "idle"] as const) {
         if (totals[reason] > 0) this.inc({ reason }, totals[reason]);
       }
     },
