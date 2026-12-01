@@ -49,8 +49,9 @@ loopback by default; the bearer token is defence-in-depth, not the only control.
 ## Safety properties (by design)
 
 - **Bearer auth on 127.0.0.1** - loopback bind + required token; no unauthenticated inference.
-- **Revision pinning** - `BGE_MODEL_REVISION` and `BGE_RERANKER_REVISION` should be immutable commit
-  shas in production. Both the encoder and the reranker resolve their pin to a local snapshot via
+- **Revision pinning** - both default revisions are immutable model commits; remote models require
+  full 40-hex commit IDs unless `BGE_ALLOW_MUTABLE_REVISIONS=1` is explicitly set for development.
+  Both the encoder and the reranker resolve their pin to a local snapshot via
   `huggingface_hub.snapshot_download` *before* the model loads, allow-listing only the file types a
   loader reads (skipping the unused ONNX export) so an offline start never demands an asset the old
   code never fetched, and load that snapshot rather than the bare hub id - so the pin constrains
@@ -84,7 +85,9 @@ adapter speaks this, and `composeModelClient` routes `ModelClient.rerank` to it.
 | Var | Default | Meaning |
 | --- | --- | --- |
 | `BGE_MODEL_ID` | `BAAI/bge-m3` | Model to serve. |
-| `BGE_MODEL_REVISION` | `main` | Pin to a commit sha in production; resolved to a local snapshot before the model loads. |
+| `BGE_MODEL_REVISION` | `5617a9f61b028005a4858fdac845db406aefb181` | Full commit for the default encoder. |
+| `BGE_RERANKER_REVISION` | `953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e` | Full commit for the default reranker. |
+| `BGE_ALLOW_MUTABLE_REVISIONS` | `0` | Set to `1` only for development to permit a mutable Hub ref. |
 | `BGE_HOST` | `127.0.0.1` | Bind address (keep loopback). |
 | `BGE_PORT` | `8002` | Port. |
 | `BGE_AUTH_TOKEN` | *(empty)* | Bearer token; required for `/v1/encode`. Unset means `/v1/encode` is 503. |
@@ -106,6 +109,11 @@ adapter speaks this, and `composeModelClient` routes `ModelClient.rerank` to it.
 CPU works for correctness and the eval; a CUDA GPU (fp16) is the throughput path. This is a separate
 project from the Bun workspace - the server runs without it, and `embedFull()` is simply absent when
 the service is not configured.
+
+For model updates, verify the intended commit on the official Hub and explicitly set the appropriate
+revision variable. A changed remote model ID requires its own revision; local model directories do
+not require a Hub revision and default to the label `local`. Pinning a commit does not establish the
+trustworthiness of the model contents. Reindex if an intentional encoder update changes vectors.
 
 ## Verifying the ML path (CI mocks it)
 

@@ -7,8 +7,12 @@ from __future__ import annotations
 import sys
 import types
 
+import pytest
+
 
 def _install_fake_hub(monkeypatch, *, snapshot_download):
+    # These legacy fixtures explicitly exercise development-mode ref resolution.
+    monkeypatch.setenv("BGE_ALLOW_MUTABLE_REVISIONS", "1")
     fake_hub = types.ModuleType("huggingface_hub")
     fake_hub.snapshot_download = snapshot_download
     monkeypatch.setitem(sys.modules, "huggingface_hub", fake_hub)
@@ -55,12 +59,14 @@ def test_pinned_snapshot_passes_repo_id_and_revision_through(monkeypatch):
         return "/fake/hub/models--BAAI--bge-m3/snapshots/deadbeef0000"
 
     _install_fake_hub(monkeypatch, snapshot_download=snapshot_download)
+    monkeypatch.delenv("BGE_ALLOW_MUTABLE_REVISIONS")
     hub = _hub_module()
 
-    hub.pinned_snapshot("BAAI/bge-m3", "abc123")
+    pin = "a" * 40
+    hub.pinned_snapshot("BAAI/bge-m3", pin)
 
     assert calls[0]["repo_id"] == "BAAI/bge-m3"
-    assert calls[0]["revision"] == "abc123"
+    assert calls[0]["revision"] == pin
 
 
 def test_pinned_snapshot_uses_an_allow_list_plus_the_onnx_exclude(monkeypatch):
@@ -122,6 +128,7 @@ def test_pinned_snapshot_passes_a_local_directory_straight_through(monkeypatch, 
 
     local_dir = tmp_path / "my-local-bge-m3"
     local_dir.mkdir()
+    monkeypatch.delenv("BGE_ALLOW_MUTABLE_REVISIONS")
 
     # THE REGRESSION GUARD: before this fix, a local-directory model_id (which both
     # BGEM3FlagModel and CrossEncoder have always accepted directly) was handed to
@@ -131,3 +138,13 @@ def test_pinned_snapshot_passes_a_local_directory_straight_through(monkeypatch, 
     assert path == str(local_dir)
     assert revision == "unused"
     assert calls == []
+
+
+def test_remote_revision_policy_is_enforced_before_hub_resolution(monkeypatch):
+    def snapshot_download(**kwargs):
+        raise AssertionError("invalid revision must not reach the hub")
+
+    _install_fake_hub(monkeypatch, snapshot_download=snapshot_download)
+    monkeypatch.delenv("BGE_ALLOW_MUTABLE_REVISIONS")
+    with pytest.raises(ValueError, match="full 40-hex"):
+        _hub_module().pinned_snapshot("BAAI/bge-m3", "main")
