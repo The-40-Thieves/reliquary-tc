@@ -43,7 +43,7 @@ export function ollamaProvider(o: AdapterOpts): EmbeddingProvider {
         // on a first run — the real failure is that nothing is listening, or the model is unpulled.
         // The model name is interpolated rather than hardcoded: naming a specific default model
         // here would re-privilege one checkpoint the same way the branch privileged one vendor.
-        credentialLessHint: `is Ollama running at ${base}? Start it, then pull the embedding model (\`ollama pull ${o.model}\`).`,
+        credentialLessHint: `is Ollama running at its configured endpoint? Start it, then pull the embedding model (\`ollama pull ${o.model}\`).`,
       });
       return assertVectors(r.embeddings ?? [], o.dimensions, texts.length, {
         truncate: o.truncate,
