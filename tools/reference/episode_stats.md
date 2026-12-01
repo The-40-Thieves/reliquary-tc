@@ -34,6 +34,7 @@ No human confirmation is required to call this tool.
 
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|
+| `vault` | `string` |  | — | length 1–64; pattern `^[a-z0-9_-]+$` |
 | `group_by` | `enum` |  | `"tool"` | One of: `"tool"`, `"status"`, `"eligibility"` |
 | `since` | `integer` |  | — | range ≥ 1 |
 | `until` | `integer` |  | — | range ≥ 1 |

@@ -34,6 +34,7 @@ No human confirmation is required to call this tool.
 
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|
+| `vault` | `string` |  | — | length 1–64; pattern `^[a-z0-9_-]+$` |
 | `idempotency_key` | `string` |  | — | length 1–128 |
 | `chunk_id` | `string` |  | — | Single form: the chunk to stamp. Send chunk_id + feedback together, or verdicts, never both. length ≥ 1 |
 | `feedback` | `integer` |  | — | Single form: -1, 0 or +1 for chunk_id. Send it with chunk_id. range -1–1 |

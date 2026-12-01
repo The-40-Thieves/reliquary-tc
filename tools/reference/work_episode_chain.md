@@ -34,6 +34,7 @@ No human confirmation is required to call this tool.
 
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|
+| `vault` | `string` |  | — | length 1–64; pattern `^[a-z0-9_-]+$` |
 | `id` | `string` | yes | — | length ≥ 1 |
 | `k` | `integer` |  | `50` | range 1–200 |
 | `any_caller` | `boolean` |  | `false` | — |

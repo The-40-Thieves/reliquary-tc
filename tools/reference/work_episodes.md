@@ -34,6 +34,7 @@ No human confirmation is required to call this tool.
 
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|
+| `vault` | `string` |  | — | length 1–64; pattern `^[a-z0-9_-]+$` |
 | `session_id` | `string` |  | — | — |
 | `tool` | `string` |  | — | — |
 | `status` | `enum` |  | — | One of: `"ok"`, `"error"`, `"skipped"` |
