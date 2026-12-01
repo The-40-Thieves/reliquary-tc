@@ -60,6 +60,8 @@ interface Running {
   /** The parent asked this child to stop (drain, or close), so its exit is not a death. */
   stopping: boolean;
   dead: boolean;
+  spawnReason: "initial" | "crash" | "close" | EmbedderRecycleReason;
+  stopReason?: "close" | EmbedderRecycleReason;
   /** The grace timer: kills a child that was asked to stop and has not exited. */
   killTimer?: ReturnType<typeof setTimeout>;
   /** The deadline for the ready message, or for the request in flight. */
@@ -96,6 +98,7 @@ export function createChildProcessHost(opts: ChildProcessHostOptions): EmbedderH
   let initError: string | undefined;
   // The child's last reported RSS (from a stats reply), so snapshot() can report it without IPC.
   let lastRssBytes: number | undefined;
+  let nextSpawnReason: Running["spawnReason"] = "initial";
 
   const circuitError = () =>
     err.embeddingProviderError("embedder host circuit is open after repeated child deaths", {
@@ -228,7 +231,17 @@ export function createChildProcessHost(opts: ChildProcessHostOptions): EmbedderH
       stdio: ["pipe", "pipe", "inherit"],
       env: { ...process.env, ...opts.env, RELIQUARY_TC_EMBEDDER_HOST: "1" },
     });
-    const running: Running = { proc, pid: proc.pid, ready: false, stopping: false, dead: false };
+    const running: Running = {
+      proc,
+      pid: proc.pid,
+      ready: false,
+      stopping: false,
+      dead: false,
+      spawnReason: nextSpawnReason,
+    };
+    console.error(
+      `embedder host: spawned reason=${running.spawnReason} child=${running.pid ?? "unknown"} rss_bytes=unknown`,
+    );
     child = running;
     state = "loading";
     initError = undefined;
@@ -286,6 +299,9 @@ export function createChildProcessHost(opts: ChildProcessHostOptions): EmbedderH
         if (message.t === "stats" && message.id === running.rssRequest) {
           running.rssRequest = undefined;
           lastRssBytes = message.rssBytes;
+          console.error(
+            `embedder host: ready reason=${running.spawnReason} child=${running.pid ?? "unknown"} rss_bytes=${Number.isFinite(message.rssBytes) ? message.rssBytes : "unknown"}`,
+          );
           return;
         }
         if (inFlight?.request.id !== message.id) return;
@@ -310,6 +326,12 @@ export function createChildProcessHost(opts: ChildProcessHostOptions): EmbedderH
     if (running.killTimer) clearTimeout(running.killTimer);
     clearDeadline(running);
     if (child === running) {
+      const reason = running.stopping ? (running.stopReason ?? "close") : "crash";
+      nextSpawnReason = reason;
+      console.error(
+        `embedder host: stopped reason=${reason} child=${running.pid ?? "unknown"} ` +
+          `last_rss_bytes=${Number.isFinite(lastRssBytes) ? lastRssBytes : "unknown"} rss_after_bytes=0`,
+      );
       child = undefined;
       // The exited child's RSS is not the parent's to count against the memory budget.
       lastRssBytes = undefined;
@@ -399,8 +421,9 @@ export function createChildProcessHost(opts: ChildProcessHostOptions): EmbedderH
           reject,
         });
       }),
-    recycle: async (_reason: EmbedderRecycleReason) => {
+    recycle: async (reason: EmbedderRecycleReason) => {
       recycles += 1;
+      if (child && !draining) child.stopReason = reason;
       await drain();
     },
     stats: async (): Promise<EmbedderHostStats> => {
@@ -425,6 +448,7 @@ export function createChildProcessHost(opts: ChildProcessHostOptions): EmbedderH
     snapshot: () => snapshot(),
     close: async () => {
       closed = true;
+      if (child && !draining) child.stopReason = "close";
       rejectQueued(closedError());
       // The grace timer starts now, even with a request in flight: a child that cannot finish within it
       // is killed, and that request rejects rather than keeping the process alive.

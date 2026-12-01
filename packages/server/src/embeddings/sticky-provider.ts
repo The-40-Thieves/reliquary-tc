@@ -9,6 +9,7 @@ import { err } from "@the-40-thieves/reliquary-tc-shared";
 import { tableExists } from "../db/introspect";
 import type { Database } from "../db/types";
 import { applyEmbedBatchingDefaults } from "./embed-batching-defaults";
+import { applyKeptEmbedderHost } from "./host/diagnostics";
 import { isEmbeddingsProviderExplicitOnConfig } from "./provider-explicit";
 
 /** Schema defaults reliquary-tc shipped BEFORE PR #980 (1.31.3 and earlier). Used as the FALLBACK
@@ -390,11 +391,10 @@ export function applyStickyEmbeddings<T extends StickyEmbeddingsConfigLike>(
     config.embeddings.model = resolution.model;
     config.embeddings.dimensions = resolution.dimensions;
     if (resolution.revision !== undefined) config.embeddings.revision = resolution.revision;
-    if (config.embeddings.host === "child-process" && resolution.provider !== "local") {
+    if (applyKeptEmbedderHost(config.embeddings)) {
       console.error(
         `embeddings.host "child-process" applies only to the local provider; this vault's index is kept on "${resolution.provider}", so embeddings run in-process`,
       );
-      config.embeddings.host = "in-process";
     }
   }
   applyEmbedBatchingDefaults(config.embeddings);
