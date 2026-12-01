@@ -349,6 +349,24 @@ describe("M8 experiential tools (THE-229)", () => {
     expect(rows[1]).toMatchObject({ query_text: "q2", feedback: 1 });
   });
 
+  it("preserves historical retrievals whose vault is unknown", async () => {
+    const db = edb0();
+    const { registry, ctx } = harness(db);
+    createRetrievalLogger(db, { now: () => NOW })({
+      queryText: "historical note",
+      surfaceType: "search_semantic",
+      caller: "tester",
+      hits: [{ chunkId: "legacy", rank: 1 }],
+    });
+    const result = await registry.dispatch(
+      "record_retrieval_feedback",
+      { chunk_id: "legacy", feedback: 1, vault: "main" },
+      ctx({ grantedScopes: new Set(["write:workspace", "admin:workspace"]) }),
+    );
+    expect(result.ok && result.data).toMatchObject({ updated: 0, reason: "no_owned_retrievals" });
+    expect(db.prepare("SELECT feedback FROM chunk_retrievals").all()).toEqual([{ feedback: null }]);
+  });
+
   it("P1.7: any_caller without admin:workspace is forbidden (partition is an authz boundary)", async () => {
     const db = edb0();
     seed(db, { id: "mine", eligibility: "eligible" });

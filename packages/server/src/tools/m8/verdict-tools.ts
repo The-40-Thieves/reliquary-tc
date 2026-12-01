@@ -12,7 +12,7 @@
 // They judge DIFFERENT things and the descriptions say so, because conflating them is what
 // THE-718 had to undo: `record_retrieval_feedback` judges a RETRIEVAL ("was this the right chunk
 // for that query"), `work_result` judges the TASK ("did the work go well").
-import { err } from "@the-40-thieves/reliquary-tc-shared";
+import { err, VaultId } from "@the-40-thieves/reliquary-tc-shared";
 import { z } from "zod";
 import { inTransaction } from "../../db/txn";
 import { stampOpenWindow } from "../../experiential/verdict";
@@ -66,6 +66,7 @@ export function buildVerdictTools(deps: M8Deps): ToolDefinition[] {
   return [
     defineTool({
       name: "record_retrieval_feedback",
+      vaultArg: "vault",
       acceptsIdempotencyKey: true,
       principalOwned: true,
       domain: "knowledge",
@@ -87,6 +88,7 @@ export function buildVerdictTools(deps: M8Deps): ToolDefinition[] {
       // optional at the schema level and refineVerdictForm makes exactly one of them required.
       inputSchema: z
         .object({
+          vault: VaultId.optional(),
           idempotency_key: z.string().min(1).max(128).optional(),
           chunk_id: z
             .string()
@@ -147,6 +149,7 @@ export function buildVerdictTools(deps: M8Deps): ToolDefinition[] {
       tags: ["experiential"],
       handler: (input, ctx) => {
         if (!deps.edb) return UNAVAILABLE;
+        if (input.vault !== undefined) deps.vaultRegistry?.resolve(input.vault);
         const edb = deps.edb;
         const scope = { session_id: input.session_id, last_n: input.last_n };
         const { verdicts } = input;

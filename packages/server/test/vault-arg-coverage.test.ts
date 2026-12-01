@@ -71,13 +71,9 @@ describe("THE-513 Part 2: vaultArg declaration coverage", () => {
     ).toEqual([]);
   });
 
-  it("re-derives the known mutating+vault-shaped surface (51 of 54 mutating tools, THE-513 Part 2)", () => {
-    // Three mutating tools have NO vault field at all — they operate on the experiential SQLite
-    // store, not a caller-named vault — named explicitly here rather than just asserting a count,
-    // same reasoning as REGISTERED_TOOL_COUNT.
-    //
-    // THE-726: work_result is the third, and it takes no vault for a stronger reason than the
-    // other two. Its target is the caller's own open session, resolved from the server-observed
+  it("identifies mutating tools without a vault selector", () => {
+    // work_result retains its server-observed session target. Its target is the caller's own open
+    // session, resolved from the server-observed
     // principal via activeSessionFor — never from caller input. Accepting a `vault` would invite
     // exactly the caller-named-target shape THE-838 had to close on end_session, so its absence is
     // a security property rather than an omission.
@@ -85,6 +81,6 @@ describe("THE-513 Part 2: vaultArg declaration coverage", () => {
       .filter((d) => vaultShapedField(d.inputSchema) === undefined)
       .map((d) => d.name)
       .sort();
-    expect(withoutVaultField).toEqual(["record_retrieval_feedback", "work_forget", "work_result"]);
+    expect(withoutVaultField).toEqual(["work_result"]);
   });
 });

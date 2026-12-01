@@ -3,7 +3,7 @@
 // imports the shared row/projection shape from episode-projection.ts (a THIRD module) rather than
 // from experiential-tools.ts, so the two tool files never import each other — see
 // episode-projection.ts's header for why that avoids a circular import.
-import { err } from "@the-40-thieves/reliquary-tc-shared";
+import { err, VaultId } from "@the-40-thieves/reliquary-tc-shared";
 import { z } from "zod";
 import { fuseEpisodeRanks, semanticRankEpisodes } from "../../experiential/episode-search";
 import type { ToolDefinition } from "../../mcp/registry";
@@ -31,12 +31,14 @@ export function buildWorkSearchTool(deps: M8Deps): ToolDefinition[] {
   return [
     defineTool({
       name: "work_search",
+      vaultArg: "vault",
       principalOwned: true,
       domain: "knowledge",
       description:
         "Search the experiential work-memory (agent_episodes) — what the agent actually did. MEMORY semantics with the work-memory reader contract enforced: only evaluator-approved (eligible) episodes by default, tombstoned/expired rows never surface, results are partitioned to the calling principal, and a trust floor (default 0.3) excludes high-risk content. include_pending opts into not-yet-evaluated episodes (still trust-floored); any_caller crosses the agent partition and requires the admin:workspace scope (P1.7: the partition is an authorization boundary, not a free filter). `semantic` (opt-in) fuses a cosine-similarity channel over `summary` alongside the lexical match via Reciprocal Rank Fusion, so a paraphrased query can find an episode the lexical LIKE match misses — lexical stays the exact-match failsafe for names/dates/ids, and the SAME reader-contract filters above apply to both channels identically (the fused pool is never wider than what lexical alone could already see). Degrades silently to lexical-only when no `query`, no embedding provider is configured, or the provider errors. response_format=concise returns each episode without vault, caller, channel, episode_type, duration_ms, result_size and null or empty fields; trust, eligibility and a true blocked flag are kept.",
       inputSchema: z
         .object({
+          vault: VaultId.optional(),
           query: z.string().min(1).optional(),
           tool: z.string().optional(),
           session_id: z.string().optional(),
@@ -64,6 +66,7 @@ export function buildWorkSearchTool(deps: M8Deps): ToolDefinition[] {
       tags: ["experiential", "search", "external-network"],
       handler: async (input, ctx) => {
         if (!deps.edb) return UNAVAILABLE;
+        if (input.vault !== undefined) deps.vaultRegistry?.resolve(input.vault);
         const edb = deps.edb;
         // The FULL THE-238 reader-contract clause set, minus the query text match — shared by
         // every channel below (plain listing, lexical, and the semantic candidate pool) so the

@@ -118,14 +118,15 @@ describe("vault-scoped work-memory", () => {
       ["main", ["a2", "a1"]],
       ["notes", ["b1"]],
     ] as const) {
-      const context = ctx({ vaultId });
+      const context = ctx();
+      const args = { vault: vaultId };
       const search = un<{ results: Array<{ id: string }> }>(
-        await registry.dispatch("work_search", {}, context),
+        await registry.dispatch("work_search", args, context),
       );
       const episodes = un<{ episodes: Array<{ id: string }> }>(
-        await registry.dispatch("work_episodes", {}, context),
+        await registry.dispatch("work_episodes", args, context),
       );
-      const stats = un<StatsOut>(await registry.dispatch("episode_stats", {}, context));
+      const stats = un<StatsOut>(await registry.dispatch("episode_stats", args, context));
       expect(search.results.map((r) => r.id)).toEqual(expected);
       expect(episodes.episodes.map((r) => r.id)).toEqual(expected);
       expect(stats.total).toBe(expected.length);
