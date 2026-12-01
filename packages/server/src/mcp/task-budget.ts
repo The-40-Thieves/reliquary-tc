@@ -151,7 +151,7 @@ export async function offloadToTask(
   if (!isIdentifiedCaller(caller)) return undefined; // it could never poll the handle
   if (!off.clientPollsTasks && off.startTask === undefined) return undefined;
   const job = off.queue.enqueue(TASK_CALL_JOB_TYPE, {
-    owner: { vaultId: ctx.vaultId, caller },
+    owner: { vaultId: ctx.vaultId, caller: ctx.taskCaller ?? caller },
     // One attempt: re-running a failed multi-minute call is the client's decision, not a silent retry.
     maxAttempts: 1,
     payload: {

@@ -19,6 +19,7 @@ import type { CallerContext } from "./registry";
 /** The caller half of a task-call payload: JSON, so it can sit in a job row. */
 export interface CallerSnapshot {
   caller: string | null;
+  taskCaller?: string;
   authenticated: boolean;
   /** `grantedScopes`, as the array a JSON payload can hold. */
   scopes: string[];
@@ -73,6 +74,7 @@ const BY_DISPATCH = "set by dispatch itself during the worker's own call";
  */
 export const CALLER_CONTEXT_DISPOSITION: Record<keyof CallerContext, Disposition> = {
   caller: carried,
+  taskCaller: carried,
   authenticated: carried,
   grantedScopes: carried,
   vaultId: carried,
@@ -128,6 +130,7 @@ export const CALLER_CONTEXT_DISPOSITION: Record<keyof CallerContext, Disposition
 export function snapshotCaller(ctx: CallerContext): CallerSnapshot {
   return {
     caller: ctx.caller,
+    ...(ctx.taskCaller !== undefined ? { taskCaller: ctx.taskCaller } : {}),
     authenticated: ctx.authenticated,
     scopes: [...ctx.grantedScopes],
     vaultId: ctx.vaultId,
@@ -154,6 +157,7 @@ export function snapshotCaller(ctx: CallerContext): CallerSnapshot {
 export function restoreCaller(s: CallerSnapshot, runtime: WorkerRuntime): CallerContext {
   return {
     caller: s.caller,
+    ...(s.taskCaller !== undefined ? { taskCaller: s.taskCaller } : {}),
     authenticated: s.authenticated === true,
     // EXACTLY the enqueue-time grant. Not the server's, not a superset, not re-read.
     grantedScopes: new Set(s.scopes),

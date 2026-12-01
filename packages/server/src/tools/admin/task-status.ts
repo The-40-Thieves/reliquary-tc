@@ -73,7 +73,7 @@ export function createTaskStatusTool(opts: {
       }
       const job = findOwnedJob(opts.queue, input.task_id, {
         vaultId: ctx.vaultId,
-        caller: ctx.caller,
+        caller: ctx.taskCaller ?? ctx.caller,
       });
       // The same answer for "missing", "not yours" and "internal job": see the header.
       if (job === null) throw err.notFound("unknown task");
