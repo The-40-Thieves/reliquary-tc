@@ -27,7 +27,8 @@ export function idempotencyAuthorization(ctx: ReplayCaller, root?: string): stri
         authenticated: ctx.authenticated,
         verified: ctx.authVerified === true,
         client: ctx.authClient,
-        scopes: [...ctx.grantedScopes].sort(),
+        // Keep the fingerprint stable across hosts with different locales.
+        scopes: [...ctx.grantedScopes].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
         vault: ctx.vaultId,
         bound: ctx.vaultBound === true,
         root,
