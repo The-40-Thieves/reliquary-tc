@@ -99,7 +99,7 @@ docker run --rm -v "$HOME/vaults:/vaults" \
   ghcr.io/the-40-thieves/reliquary-tc:2.0.1 /config/config.json
 ```
 
-The image is an `oven/bun:1.4.2-slim` build (Debian, glibc): the native prebuilds are
+The image uses a digest-pinned `oven/bun:1.4.4-slim` base (Debian, glibc): the native prebuilds are
 gnu, so a glibc base keeps them loadable instead of forcing the pure-JS fallback. The
 image carries the built local embedder next to the server, so the default `local`
 provider resolves with no extra install. The model weights are not in the image: the

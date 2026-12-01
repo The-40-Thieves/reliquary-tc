@@ -18,7 +18,7 @@ A tagged release (`v*`) produces, via GitHub Actions:
   bytecode + minified).
 - **`.mcpb` bundle** — a one-click MCP Bundle (`manifest.json`, MCPB 0.3).
 - **Companion plugin zip** — for `.obsidian/plugins/`.
-- **Docker image** — `oven/bun:1.4.2-slim` (Debian, glibc) on GHCR.
+- **Docker image** — digest-pinned `oven/bun:1.4.4-slim` base (Debian, glibc) on GHCR.
 - **Sigstore signatures** — every binary artifact above (the standalone binaries, plugin
   files, `.mcpb`, and the native prebuilds) is signed keylessly with cosign; each release
   attaches a `<file>.sigstore.json` bundle beside the file, and the Docker image is signed by
