@@ -78,7 +78,10 @@ export function stampRetrievalFeedback(
   const sessionClause = session !== undefined ? "AND (session_id = ? OR session_id IS NULL)" : "";
   const callerClause = crossPrincipal ? "" : "AND caller IS ?";
   const ownerParams = crossPrincipal ? [] : [ctx.caller ?? null];
-  const selectParams: unknown[] = [input.chunk_id];
+  // Retrieval provenance is required even for cross-principal administrators.
+  const vaultClause =
+    "AND EXISTS (SELECT 1 FROM retrieval_policy p WHERE p.event_group = chunk_retrievals.event_group AND p.vault_id = ?)";
+  const selectParams: unknown[] = [input.chunk_id, ctx.vaultId];
   if (session !== undefined) selectParams.push(session);
   selectParams.push(...ownerParams);
 
@@ -87,7 +90,7 @@ export function stampRetrievalFeedback(
       `UPDATE chunk_retrievals
          SET feedback = ?
        WHERE id IN (
-         SELECT id FROM chunk_retrievals WHERE chunk_id = ? ${sessionClause} ${callerClause}
+         SELECT id FROM chunk_retrievals WHERE chunk_id = ? ${vaultClause} ${sessionClause} ${callerClause}
          ORDER BY retrieved_at DESC LIMIT ?
        )`,
     )
@@ -100,8 +103,10 @@ export function stampRetrievalFeedback(
   // not exist are indistinguishable, the same no-existence-oracle rule work_forget follows for a
   // foreign episode id.
   const owned = edb
-    .prepare(`SELECT 1 FROM chunk_retrievals WHERE chunk_id = ? ${callerClause} LIMIT 1`)
-    .get(input.chunk_id, ...ownerParams);
+    .prepare(
+      `SELECT 1 FROM chunk_retrievals WHERE chunk_id = ? ${vaultClause} ${callerClause} LIMIT 1`,
+    )
+    .get(input.chunk_id, ctx.vaultId, ...ownerParams);
   return {
     available: true,
     chunk_id: input.chunk_id,
