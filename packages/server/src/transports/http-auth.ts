@@ -5,7 +5,7 @@ import type {
 } from "@the-40-thieves/reliquary-tc-shared";
 import { AuthRejection, type AuthRejectionReason } from "../auth/jwt";
 import { narrowToTokenScopes, resolvePersona } from "../auth/persona";
-import type { TokenVerifier } from "../auth/verifier";
+import type { TokenVerifier, VerifiedIdentity } from "../auth/verifier";
 import { oauthTaskCaller } from "../mcp/task-owner-identity";
 
 type AuthConfig = ServerConfig["auth"];
@@ -47,8 +47,50 @@ type AuthOutcome =
     };
 
 export function bearer(header: string | undefined): string | null {
-  const m = header ? /^Bearer\s+(.+)$/i.exec(header) : null;
+  const m = header ? /^Bearer[ \t]+(\S+)$/i.exec(header) : null;
   return m?.[1] ?? null;
+}
+
+function resolveVerifiedAuth(
+  id: VerifiedIdentity,
+  personas: PersonasConfig | undefined,
+): AuthOutcome {
+  if (id.persona === undefined) {
+    return {
+      ok: true,
+      caller: id.caller,
+      scopes: id.scopes,
+      vault: id.vault,
+      verified: true,
+      ...(id.keyPurpose === "as" ? { taskCaller: oauthTaskCaller(id) } : {}),
+    };
+  }
+  // A persona replaces the raw grant; AS tokens can only narrow it.
+  const resolved = resolvePersona(id.persona, id.vault, personas);
+  if (!resolved.ok) {
+    return {
+      ok: false,
+      status: 401,
+      reason: "invalid or expired token",
+      diagnosis: { reason: "persona_denied", caller: id.caller, expStillFuture: false },
+    };
+  }
+  const scopes =
+    id.keyPurpose === "as"
+      ? narrowToTokenScopes(resolved.resolution.scopes, id.scopes)
+      : resolved.resolution.scopes;
+  return {
+    ok: true,
+    caller: id.caller,
+    scopes,
+    ...(id.keyPurpose === "as"
+      ? { taskCaller: oauthTaskCaller({ ...id, ...resolved.resolution, scopes }) }
+      : {}),
+    vault: resolved.resolution.vaultId,
+    persona: resolved.resolution.persona,
+    toolVisibility: resolved.resolution.toolVisibility,
+    verified: true,
+  };
 }
 
 // The HTTP edge authenticates only: it verifies the token and derives caller +
@@ -77,49 +119,7 @@ export async function resolveAuth(
     };
   }
   try {
-    const id = await verifier.verify(token);
-    // THE-647 item 2: a `persona` claim resolves to an effective scope/vault/toolVisibility
-    // bundle that REPLACES the token's own — never a union with it (an authorization-server token
-    // is the one exception: it narrows, see below). FAILS CLOSED: an unknown
-    // persona name, or a `vault` claim outside that persona's `vaults`, is refused entirely
-    // rather than falling through to the token's raw (wider) grant.
-    if (id.persona !== undefined) {
-      const resolved = resolvePersona(id.persona, id.vault, personas);
-      if (!resolved.ok) {
-        return {
-          ok: false,
-          status: 401,
-          reason: "invalid or expired token",
-          diagnosis: { reason: "persona_denied", caller: id.caller, expStillFuture: false },
-        };
-      }
-      const scopes =
-        id.keyPurpose === "as"
-          ? narrowToTokenScopes(resolved.resolution.scopes, id.scopes)
-          : resolved.resolution.scopes;
-      return {
-        ok: true,
-        caller: id.caller,
-        // An authorization-server token narrows its persona to persona ∩ token scope (removal
-        // only); a hand-minted persona token keeps "the persona's scopes replace the token's".
-        scopes,
-        ...(id.keyPurpose === "as"
-          ? { taskCaller: oauthTaskCaller({ ...id, ...resolved.resolution, scopes }) }
-          : {}),
-        vault: resolved.resolution.vaultId,
-        persona: resolved.resolution.persona,
-        toolVisibility: resolved.resolution.toolVisibility,
-        verified: true,
-      };
-    }
-    return {
-      ok: true,
-      caller: id.caller,
-      scopes: id.scopes,
-      vault: id.vault,
-      verified: true,
-      ...(id.keyPurpose === "as" ? { taskCaller: oauthTaskCaller(id) } : {}),
-    };
+    return resolveVerifiedAuth(await verifier.verify(token), personas);
   } catch (e) {
     // The message stays identical for every failure mode: an unauthenticated caller must not be
     // able to probe which check failed. The typed detail rides alongside for logs/metrics only.

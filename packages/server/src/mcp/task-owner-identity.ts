@@ -15,7 +15,8 @@ export function oauthTaskCaller(grant: {
       JSON.stringify([
         grant.caller,
         grant.clientId,
-        [...grant.scopes].sort(),
+        // Use a fixed code-unit order independent of host locale.
+        [...grant.scopes].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
         grant.persona ?? null,
         grant.toolVisibility ?? null,
       ]),
