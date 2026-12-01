@@ -59,11 +59,13 @@ def smoke() -> str:
             print(f"  {p}: not installed")
 
     sys.path.insert(0, "/root")
+    from reliquary_tc_bge.config import load_settings  # type: ignore[import-not-found]
     from reliquary_tc_bge.model import BgeM3Encoder  # type: ignore[import-not-found]
     from reliquary_tc_bge.reranker import BgeReranker  # type: ignore[import-not-found]
 
     print("=== encoder: BgeM3Encoder(BAAI/bge-m3) ===")
-    enc = BgeM3Encoder("BAAI/bge-m3", "main", "auto", True, 512)
+    settings = load_settings()
+    enc = BgeM3Encoder(settings.model_id, settings.model_revision, "auto", True, 512)
     texts = ["the quick brown fox jumps over the lazy dog"]
     item = enc.encode(texts, ["dense", "sparse", "colbert"])[0]
     dim = len(item.dense) if item.dense else 0
@@ -76,7 +78,7 @@ def smoke() -> str:
     )
 
     print("=== reranker: BgeReranker(BAAI/bge-reranker-v2-m3) ===")
-    rr = BgeReranker("BAAI/bge-reranker-v2-m3", "main", "auto", 512)
+    rr = BgeReranker(settings.reranker_model_id, settings.reranker_revision, "auto", 512)
     docs = [
         "a fox is a small wild member of the dog family",
         "bananas are a yellow tropical fruit",

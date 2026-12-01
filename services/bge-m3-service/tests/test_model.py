@@ -33,6 +33,7 @@ class _FakeBGEM3FlagModel:
 
 
 def _install_fakes(monkeypatch, *, snapshot_download):
+    monkeypatch.setenv("BGE_ALLOW_MUTABLE_REVISIONS", "1")
     _FakeBGEM3FlagModel.instances = []
     fake_flagembedding = types.ModuleType("FlagEmbedding")
     fake_flagembedding.BGEM3FlagModel = _FakeBGEM3FlagModel

@@ -6,6 +6,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from .config import validate_model_revision
+
 # An ALLOW list, not a blanket exclude: FlagEmbedding reads config/tokenizer files,
 # pytorch_model.bin / model.safetensors, colbert_linear.pt, sparse_linear.pt; CrossEncoder reads
 # the standard transformers files. A blanket `ignore_patterns=["onnx/*", "imgs/*"]` (the first cut
@@ -46,6 +48,7 @@ def pinned_snapshot(model_id: str, revision: str, cache_dir: str | None = None) 
     # from_pretrained has always had for the old code path.
     if Path(model_id).is_dir():
         return model_id, revision
+    validate_model_revision(model_id, revision, "model revision")
 
     from huggingface_hub import snapshot_download
 

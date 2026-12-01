@@ -32,6 +32,7 @@ class _FakeCrossEncoder:
 
 
 def _install_fakes(monkeypatch, *, snapshot_download):
+    monkeypatch.setenv("BGE_ALLOW_MUTABLE_REVISIONS", "1")
     _FakeCrossEncoder.instances = []
     fake_st = types.ModuleType("sentence_transformers")
     fake_st.CrossEncoder = _FakeCrossEncoder
