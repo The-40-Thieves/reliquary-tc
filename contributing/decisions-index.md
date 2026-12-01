@@ -178,7 +178,7 @@ gate in CI.
 | THE-516 | _internal planning reference — see repo history_ | — | 6 |
 | THE-517 | _internal planning reference — see repo history_ | — | 6 |
 | THE-518 | _internal planning reference — see repo history_ | — | 4 |
-| THE-520 | _internal planning reference — see repo history_ | — | 5 |
+| THE-520 | _internal planning reference — see repo history_ | — | 6 |
 | THE-521 | _internal planning reference — see repo history_ | — | 9 |
 | THE-522 | _internal planning reference — see repo history_ | — | 10 |
 | THE-523 | _internal planning reference — see repo history_ | — | 6 |
@@ -254,7 +254,7 @@ gate in CI.
 | THE-644 | `gap_report` — a read-only MCP view over the gap-detector's last pass (THE-611, THE-616, THE-644 item 1). | CHANGELOG.md (1.14.0) | 14 |
 | THE-645 | Durable episode amendment chain and two silent-failure signals (THE-654, THE-653, THE-645, THE-612, #563). | CHANGELOG.md (1.14.0) | 19 |
 | THE-646 | `explain_answer` — the retrieval → chunk → citation → episode lineage chain (#705, THE-646 item 2). | CHANGELOG.md (1.20.0) | 6 |
-| THE-647 | Differential `vault_context` and persona scoping (#811, THE-647). | CHANGELOG.md (1.22.0) | 17 |
+| THE-647 | Differential `vault_context` and persona scoping (#811, THE-647). | CHANGELOG.md (1.22.0) | 18 |
 | THE-648 | `snapshots.enabled` now defaults to `true` (THE-648, #569). | CHANGELOG.md (1.14.0) | 7 |
 | THE-649 | _internal planning reference — see repo history_ | — | 4 |
 | THE-650 | Source-agnostic highlight-import format + Readwise adapter, staged via `capture_queue` (#839, THE-650). | CHANGELOG.md (1.23.0) | 13 |
@@ -395,6 +395,6 @@ gate in CI.
 | THE-1131 | New `toolFacade.profile` (`"full"` \| `"core"`, default `"full"`) — an OPT-IN, smaller curated tool surface; the default does not change (THE-1131, PR #984). | CHANGELOG.md (1.31.4) | 9 |
 | THE-1133 | `@modelcontextprotocol/server` 2.0.0→2.1.0, dev `@modelcontextprotocol/sdk` 1.29.0→1.30.1 (THE-1133, PR 1). | CHANGELOG.md (1.31.4) | 1 |
 
-376 distinct ticket(s) across 923 source file(s) under
+376 distinct ticket(s) across 925 source file(s) under
 `packages/*/src`; 222 resolved to a public summary, 154
 fall back to the internal-reference placeholder above.
