@@ -6,6 +6,8 @@ import {
 import { describe, expect, it } from "vitest";
 import { ProviderBaseUrlSchema } from "../../shared/src/config/provider-url.schema";
 import { postJson } from "../src/embeddings/http";
+import { PlainHttpRefusedError } from "../src/gateway/plain-http";
+import { ProviderBodyTooLargeError } from "../src/gateway/read-body";
 
 describe("provider endpoint configuration", () => {
   it.each(["https://example.invalid/v1", "http://localhost:8080", "http://[::1]:8000/v2"])(
@@ -63,6 +65,20 @@ describe("provider error diagnostics", () => {
         throw new DOMException("timed out", "AbortError");
       },
       "operation_timeout",
+    ],
+    [
+      "response size limit",
+      async () => {
+        throw new ProviderBodyTooLargeError(1024);
+      },
+      "embedding_provider_error",
+    ],
+    [
+      "transport policy refusal",
+      async () => {
+        throw new PlainHttpRefusedError("configured host refused");
+      },
+      "embedding_provider_error",
     ],
     ["HTTP", async () => new Response(null, { status: 503 }), "embedding_provider_error"],
     ["malformed JSON", async () => new Response("not JSON"), "embedding_provider_error"],
