@@ -47,6 +47,8 @@ export type VerdictSource = "operator" | "derived";
 
 export interface StampOptions {
   sessionId: string;
+  /** Effective vault for operator verdicts; offline derivation uses the session id. */
+  vaultId?: string;
   result: TaskResult;
   /** Verdict timestamp; half of the window identity. */
   now: number;
@@ -89,6 +91,8 @@ export interface StampOutcome {
  */
 export function stampOpenWindow(edb: Database, opts: StampOptions): StampOutcome {
   const asOf = opts.asOf ?? opts.now;
+  const vaultClause = opts.vaultId === undefined ? "" : "AND vault_id = ?";
+  const vaultParams = opts.vaultId === undefined ? [] : [opts.vaultId];
   return inWriteTransaction(edb, "task_verdict", () => {
     // `(session_id, verdict_at)` is this design's WINDOW IDENTITY — the pair every consumer uses to
     // tell which rows carry one judgement. So it has to actually BE unique, and a wall-clock
@@ -105,13 +109,17 @@ export function stampOpenWindow(edb: Database, opts: StampOptions): StampOutcome
     // values this session has actually used, and it never moves backwards, so `verdict_at` stays
     // monotonic per session and orderable.
     const taken = edb
-      .prepare("SELECT 1 FROM agent_episodes WHERE session_id = ? AND verdict_at = ? LIMIT 1")
-      .get(opts.sessionId, opts.now);
+      .prepare(
+        `SELECT 1 FROM agent_episodes WHERE session_id = ? AND verdict_at = ? ${vaultClause} LIMIT 1`,
+      )
+      .get(opts.sessionId, opts.now, ...vaultParams);
     let verdictAt = opts.now;
     if (taken !== undefined && taken !== null) {
       const maxRow = edb
-        .prepare("SELECT MAX(verdict_at) AS m FROM agent_episodes WHERE session_id = ?")
-        .get(opts.sessionId) as { m: number | null } | undefined;
+        .prepare(
+          `SELECT MAX(verdict_at) AS m FROM agent_episodes WHERE session_id = ? ${vaultClause}`,
+        )
+        .get(opts.sessionId, ...vaultParams) as { m: number | null } | undefined;
       verdictAt = (maxRow?.m ?? opts.now) + 1;
     }
 
@@ -120,11 +128,20 @@ export function stampOpenWindow(edb: Database, opts: StampOptions): StampOutcome
         `UPDATE agent_episodes
             SET task_result = ?, verdict_at = ?, verdict_source = ?, verdict_policy = ?
           WHERE session_id = ?
+            ${vaultClause}
             AND task_result IS NULL
             AND episode_type = 'tool_call'
             AND ts <= ?`,
       )
-      .run(opts.result, verdictAt, opts.source, opts.policy ?? null, opts.sessionId, asOf).changes;
+      .run(
+        opts.result,
+        verdictAt,
+        opts.source,
+        opts.policy ?? null,
+        opts.sessionId,
+        ...vaultParams,
+        asOf,
+      ).changes;
 
     // THE-726 review finding: `reflect.ts`'s hold rule is ORDER-DEPENDENT, and close-time stamping
     // is exactly the order that defeats it. `evaluateEpisodes` selects `eligibility = 'pending'`
@@ -145,9 +162,9 @@ export function stampOpenWindow(edb: Database, opts: StampOptions): StampOutcome
             .prepare(
               `UPDATE agent_episodes
                   SET eligibility = 'pending', eligibility_reason = NULL, eligibility_policy = NULL
-                WHERE session_id = ? AND verdict_at = ? AND eligibility = 'eligible'`,
+                WHERE session_id = ? AND verdict_at = ? AND eligibility = 'eligible' ${vaultClause}`,
             )
-            .run(opts.sessionId, verdictAt).changes
+            .run(opts.sessionId, verdictAt, ...vaultParams).changes
         : 0;
 
     return { stamped, demoted, verdictAt };
