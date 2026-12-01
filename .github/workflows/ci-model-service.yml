@@ -4,6 +4,7 @@ on:
     paths:
       - 'services/bge-m3-service/**'
       - 'services/docs-ingest/**'
+      - 'services/qwen-tei/**'
       - '.github/workflows/ci-model-service.yml'
   push:
     branches: [main]
@@ -21,6 +22,15 @@ concurrency:
 # no weights: this gates the contracts, config, the single-worker scheduler, and the HTTP surface
 # (auth, 413/429). The live model load + golden-set retrieval eval run off-CI on GPU hardware.
 jobs:
+  test-tei-launch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Shellcheck
+        run: shellcheck services/qwen-tei/run.sh services/qwen-tei/test-run.sh
+      - name: Pinned TEI launch contracts (no Docker or model downloads)
+        run: bash services/qwen-tei/test-run.sh
+
   test:
     runs-on: ubuntu-latest
     defaults:
