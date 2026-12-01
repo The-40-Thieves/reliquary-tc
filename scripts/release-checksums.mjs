@@ -19,7 +19,7 @@ export async function releaseChecksums(root, manifest) {
     names.add(match[1]);
   }
   const rows = [];
-  for (const name of [...names].sort()) {
+  for (const name of [...names].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))) {
     const paths = files.get(name);
     if (paths?.length !== 1)
       throw new Error(`expected one built payload for ${name}, got ${paths?.length ?? 0}`);
@@ -31,8 +31,9 @@ export async function releaseChecksums(root, manifest) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  const [, , root, manifest] = process.argv;
-  if (!root || !manifest)
-    throw new Error("usage: release-checksums.mjs <artifacts-dir> <signature-manifest>");
-  process.stdout.write(await releaseChecksums(root, readFileSync(manifest, "utf8")));
+  if (process.argv.length !== 2)
+    throw new Error("usage: node scripts/release-checksums.mjs (from release workspace)");
+  process.stdout.write(
+    await releaseChecksums("artifacts", readFileSync("signatures/signature-manifest.tsv", "utf8")),
+  );
 }

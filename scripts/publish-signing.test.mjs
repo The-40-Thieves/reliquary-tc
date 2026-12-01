@@ -124,10 +124,7 @@ test("draft-release cannot run without the signing job and attaches the bundles"
 test("draft-release includes native payloads and generates checksums from the signature manifest", () => {
   assert.match(draft, /pattern: '\{native-\*,binary-\*,plugin,mcpb\}'/);
   assert.match(draft, /^ {12}artifacts\/\*\*\/reliquary-tc-\*$/m);
-  assert.match(
-    draft,
-    /node scripts\/release-checksums\.mjs artifacts signatures\/signature-manifest\.tsv > artifacts\/SHASUMS256\.txt/,
-  );
+  assert.match(draft, /node scripts\/release-checksums\.mjs > artifacts\/SHASUMS256\.txt/);
 });
 
 test("the bundle glob cannot double-match a pattern already in files: (queues an asset twice)", () => {

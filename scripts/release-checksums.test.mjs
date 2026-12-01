@@ -1,10 +1,39 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { releaseChecksums } from "./release-checksums.mjs";
+
+test("release command uses the fixed workflow artifact and signature directories", () => {
+  const root = mkdtempSync(join(tmpdir(), "release-checksums-cli-"));
+  try {
+    mkdirSync(join(root, "artifacts"));
+    mkdirSync(join(root, "signatures"));
+    writeFileSync(join(root, "artifacts", "main.js"), "fixture");
+    writeFileSync(
+      join(root, "signatures", "signature-manifest.tsv"),
+      "plugin-main\tmain.js.sigstore.json\n",
+    );
+    const result = spawnSync(
+      process.execPath,
+      [join(import.meta.dirname, "release-checksums.mjs")],
+      {
+        cwd: root,
+        encoding: "utf8",
+      },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(
+      result.stdout,
+      `${createHash("sha256").update("fixture").digest("hex")}  main.js\n`,
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test("checksums name every signed payload using the downloaded asset basename", async () => {
   const root = mkdtempSync(join(tmpdir(), "release-checksums-"));

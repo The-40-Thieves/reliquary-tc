@@ -135,7 +135,7 @@ test("a signed payload without a checksum fails even when it is attached", () =>
   for (const name of [NATIVE[0], LOOSE[0]]) {
     const r = run({ ...c, checksummed: c.checksummed.filter((n) => n !== name) });
     assert.notEqual(r.status, 0);
-    assert.match(r.stdout, new RegExp(`missing checksum for signed payload: ${name}`));
+    assert.ok(r.stdout.includes(`missing checksum for signed payload: ${name}`));
   }
 });
 

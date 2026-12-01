@@ -1460,7 +1460,7 @@ jobs:
           path: signatures
       - name: generate checksums
         run: |
-          node scripts/release-checksums.mjs artifacts signatures/signature-manifest.tsv > artifacts/SHASUMS256.txt
+          node scripts/release-checksums.mjs > artifacts/SHASUMS256.txt
         shell: bash
       # The release is created as a DRAFT and only published by the last step of this job, after
       # check-release-assets.sh has confirmed every artifact and every cosign bundle is attached.

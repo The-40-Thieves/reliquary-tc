@@ -100,17 +100,17 @@ while read -r sum name; do
     fail "malformed checksum entry: $sum $name"
     continue
   fi
-  [ -z "${checksummed[$name]:-}" ] || fail "duplicate checksum for $name"
+  [[ -z "${checksummed[$name]:-}" ]] || fail "duplicate checksum for $name"
   checksummed[$name]=1
   grep -qxF "$name" <<<"$attached" || fail "release $ID is missing checksummed asset: $name"
-  [ -n "${listed[$name.sigstore.json]:-}" ] || fail "signature manifest has no bundle for checksummed asset: $name"
+  [[ -n "${listed[$name.sigstore.json]:-}" ]] || fail "signature manifest has no bundle for checksummed asset: $name"
   grep -qxF "$name.sigstore.json" <<<"$attached" || fail "release $ID is missing the cosign bundle: $name.sigstore.json"
 done < "$SUMS"
 
 # Conversely, every signature must name a checksummed payload.
 for bundle in "${!listed[@]}"; do
   name="${bundle%.sigstore.json}"
-  [ -n "${checksummed[$name]:-}" ] || fail "missing checksum for signed payload: $name"
+  [[ -n "${checksummed[$name]:-}" ]] || fail "missing checksum for signed payload: $name"
 done
 grep -qxF "SHASUMS256.txt" <<<"$attached" || fail "release $ID is missing SHASUMS256.txt"
 
