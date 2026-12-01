@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { chmod, mkdir, open, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { encodeGitDiagnostic } from "./diagnostics";
 import { buildSshCommand, type GitSyncConfig } from "./env";
 
 const execFileAsync = promisify(execFile);
@@ -27,8 +28,8 @@ export class GitCommandError extends Error {
   readonly exitCode?: number;
 
   constructor(message: string, stderr: string, exitCode?: number) {
-    super(message);
-    this.stderr = stderr;
+    super(encodeGitDiagnostic(message));
+    this.stderr = encodeGitDiagnostic(stderr);
     this.exitCode = exitCode;
   }
 }
