@@ -234,13 +234,13 @@ export type IdempotencyClaimResult =
 /**
  * Claim the in-flight slot for (vault, principal, key), or resolve what a caller who lost the race should
  * see — as one explicit discriminated state instead of the ~100-line inline re-derivation this
- * replaces in runDispatch. Preserves, byte-for-byte:
+ * replaces in runDispatch. Preserves the lifecycle rules:
  *  - the expired/crashed-row reclaim window (`reclaimMs`, THE-293) and its single retry;
  *  - `indeterminate` and `effect_committed` both resolving to `replay`/`indeterminate`;
  *  - the terminal-overflow replay (a completed row whose result_size exceeds `maxResponseBytes`);
  *  - tool-name/args-hash mismatch resolving to `mismatch`;
- *  - a corrupt cached blob deleting the row and THROWING `internal` (not a returned state) so the
- *    next call re-executes — this is the one path that still throws, matching the original.
+ * Refuse a completed result whose authorization binding cannot be established, while retaining
+ * the claim; a corrupt result is likewise not evidence that the effect failed.
  *
  * `now` is a CLOCK FUNCTION, not a pre-sampled instant — it is called at each of the (up to) four
  * points the original inline block did, so an injectable/stateful `ctx.now` (or real clock drift
@@ -256,8 +256,13 @@ export function claimOrReplay(
   ttlMs: number,
   reclaimMs: number,
   maxResponseBytes: number,
+  authorization: string,
   legacyHashes: string[] = [],
 ): IdempotencyClaimResult {
+  // The stored hash contains both argument and grant provenance. The primary key stays
+  // unchanged, so a different grant cannot claim a second slot for the same effect. Older
+  // readers compare the whole hash and therefore refuse newly bound results.
+  const boundHash = `${argsHashValue}:${authorization}`;
   // Caught by cross-vendor review of WP4.2, and regression-tested by "reclaims using a LIVE clock
   // across claim/read/retry, not one frozen sample" in idempotency.test.ts. The original inline
   // block sampled `now()` four separate times — the initial claim, the two reclaim-window
@@ -265,7 +270,7 @@ export function claimOrReplay(
   // across a slow claim+read) advances between them. Sampling once here and reusing it backdates a
   // reclaimed row's started_at/expires_at to the pre-read instant, silently shrinking its reclaim
   // window. Call `now()` at each of the same four sites the original did, not before.
-  if (tryClaimIdempotency(db, o, key, tool, argsHashValue, now(), ttlMs) === "claimed") {
+  if (tryClaimIdempotency(db, o, key, tool, boundHash, now(), ttlMs) === "claimed") {
     return { kind: "claimed" };
   }
 
@@ -280,21 +285,27 @@ export function claimOrReplay(
         row.started_at + reclaimMs <= now()))
   ) {
     deleteIdempotency(db, o, key);
-    if (tryClaimIdempotency(db, o, key, tool, argsHashValue, now(), ttlMs) === "claimed") {
+    if (tryClaimIdempotency(db, o, key, tool, boundHash, now(), ttlMs) === "claimed") {
       return { kind: "claimed" };
     }
     row = readIdempotency(db, o, key);
   }
 
   if (!row) return { kind: "in_flight" };
+  const storedArgs = row.args_hash.split(":")[0];
   if (
     row.tool_name !== tool ||
-    (row.args_hash !== argsHashValue && !legacyHashes.includes(row.args_hash))
+    (storedArgs !== argsHashValue && !legacyHashes.includes(storedArgs ?? ""))
   )
     return { kind: "mismatch" };
   if (row.state === "indeterminate" || row.state === "effect_committed")
     return { kind: "replay", outcome: "indeterminate" };
   if (row.completed_at != null) {
+    if (row.args_hash !== `${storedArgs}:${authorization}`)
+      throw new ReliquaryTcError(
+        "forbidden",
+        "cached result authorization cannot be established; verify the operation's state",
+      );
     // Terminal-overflow replay: the original call committed its side effect but its response
     // exceeded the byte budget, so the claim was finalized with the real over-limit size and no
     // payload. A normal success always finalizes with size <= the budget, so this never fires on a
@@ -302,24 +313,15 @@ export function claimOrReplay(
     if (row.result_size != null && row.result_size > maxResponseBytes) {
       return { kind: "replay", outcome: "overflow", resultSize: row.result_size };
     }
-    // Deliberately narrower than the original's try: the original's single try/catch happened to
-    // also wrap memoizeSerialized, duration, audit(), and meter() — because those all lived inline
-    // in runDispatch, right after the parse, sharing its catch by accident of position rather than
-    // by design. Reproducing that exact scope here would mean pulling audit/metrics into this leaf,
-    // which is the coupling this slice exists to remove. This catch covers only the parse/size step
-    // it is actually guarding against (a corrupt cached blob); a fault in the caller's audit/metrics
-    // tail (e.g. an injected `now()` throwing) now surfaces as the generic `internal` path in
-    // runDispatch's outer catch instead of this function's "cached idempotent result was
-    // unreadable" — a narrower, not wider, failure mode than before.
+    // Only parse/size failures are indeterminate here. A corrupt result must not release the
+    // completed claim: the original effect may already have committed.
     try {
       const cachedStr = bufToString(row.result);
       const cached = JSON.parse(cachedStr) as unknown;
       const resultSize = row.result_size ?? Buffer.byteLength(cachedStr, "utf8");
       return { kind: "replay", outcome: "ok", data: cached, json: cachedStr, resultSize };
     } catch {
-      // Corrupt cached blob: drop it (so the next call re-executes) and fail this one cleanly.
-      deleteIdempotency(db, o, key);
-      throw new ReliquaryTcError("internal", "cached idempotent result was unreadable; retry");
+      return { kind: "replay", outcome: "indeterminate" };
     }
   }
   return { kind: "in_flight" };

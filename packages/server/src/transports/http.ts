@@ -189,16 +189,13 @@ type AuthOutcome =
       caller: string | null;
       scopes: Set<string>;
       vault?: string;
-      /** THE-647 item 2: set only when the token's `persona` claim resolved. `scopes`/`vault`
-       *  above are ALREADY the persona's resolved values by this point — never the token's raw
-       *  ones — so every downstream reader can keep using them unconditionally. */
+      /** Effective persona; scopes and vault are already resolved. */
       persona?: string;
       toolVisibility?: ToolVisibilityConfig;
-      /** True iff `caller` came from a bearer token the verifier accepted (`jwt`/`oidc`); false in
-       *  `auth.mode: none`, where `caller` is the fixed loopback label. Feeds write provenance. */
+      /** Whether the caller was verified by the bearer verifier. */
       verified: boolean;
-      /** `auth.anonymousDiscovery: "list"`: a caller with NO token, admitted for discovery only.
-       *  `scopes` are the default OAuth scopes (what the anonymous tools/list is filtered by). */
+      authClient?: string;
+      /** Discovery-only unauthenticated caller. */
       anonymous?: true;
     }
   | {
@@ -228,9 +225,7 @@ async function resolveAuth(
     // fail-closes when HTTP is exposed on a non-loopback host with auth.mode "none".
     return { ok: true, caller: "http-local", scopes: new Set(["*"]), verified: false };
   }
-  // auth.mode "jwt" or "oidc" — the only other modes the config schema admits. Both resolve through
-  // `verifier`; an oidc server that reaches here without one (never true via `wireTransports`, which
-  // builds it at boot or refuses to start) refuses every request rather than admitting anyone.
+  // Bearer modes require a verifier; a missing verifier fails closed.
   const token = bearer(header);
   if (!token) return { ok: false, status: 401, reason: "missing bearer token" };
   if (!verifier) {
@@ -242,11 +237,7 @@ async function resolveAuth(
   }
   try {
     const id = await verifier.verify(token);
-    // THE-647 item 2: a `persona` claim resolves to an effective scope/vault/toolVisibility
-    // bundle that REPLACES the token's own — never a union with it (an authorization-server token
-    // is the one exception: it narrows, see below). FAILS CLOSED: an unknown
-    // persona name, or a `vault` claim outside that persona's `vaults`, is refused entirely
-    // rather than falling through to the token's raw (wider) grant.
+    // Resolve effective persona policy; an unknown persona or out-of-persona vault fails closed.
     if (id.persona !== undefined) {
       const resolved = resolvePersona(id.persona, id.vault, personas);
       if (!resolved.ok) {
@@ -270,9 +261,17 @@ async function resolveAuth(
         persona: resolved.resolution.persona,
         toolVisibility: resolved.resolution.toolVisibility,
         verified: true,
+        authClient: id.clientId,
       };
     }
-    return { ok: true, caller: id.caller, scopes: id.scopes, vault: id.vault, verified: true };
+    return {
+      ok: true,
+      caller: id.caller,
+      scopes: id.scopes,
+      vault: id.vault,
+      verified: true,
+      authClient: id.clientId,
+    };
   } catch (e) {
     // The message stays identical for every failure mode: an unauthenticated caller must not be
     // able to probe which check failed. The typed detail rides alongside for logs/metrics only.
@@ -353,14 +352,10 @@ function contextFromAuthInfo(
       // the edge's method list could not run one.
       authenticated: authInfo.extra?.anonymous !== true,
       ...(extra?.verified === true ? { authVerified: true } : {}),
-      // VisibilityCaller.grantedScopes is typed Iterable<string> (visibility.ts's own
-      // grantsAll/grantsScope contract); CallerContext wants the concrete Set. Cheap: it's a
-      // freshly-built Set already, this just re-asserts the concrete type.
+      ...(extra?.authClient !== undefined ? { authClient: extra.authClient } : {}),
+      // CallerContext uses a concrete Set, rather than visibility's iterable.
       grantedScopes: new Set(visibility.grantedScopes),
-      // THE-647 item 2: `authInfo.scopes` above ALREADY carries the persona's resolved scopes —
-      // resolveAuth replaced them, never unioned — so this context needs no persona-specific
-      // scope handling. `persona`/`toolVisibility` ride along for tracing and the visibility
-      // composition (mcp/visibility.ts); both undefined for every non-persona caller.
+      // Effective persona scopes are already resolved; carry the persona and visibility mask.
       ...(extra?.persona !== undefined ? { persona: extra.persona } : {}),
       ...(visibility.toolVisibility !== undefined
         ? { toolVisibility: visibility.toolVisibility }
@@ -685,6 +680,7 @@ export function createHttpApp(opts: HttpAppOptions): HttpApp {
         persona: authz.persona,
         toolVisibility: authz.toolVisibility,
         verified: authz.verified,
+        authClient: authz.authClient,
         surface: surfaceName,
         ...(authz.anonymous ? { anonymous: true } : {}),
       },

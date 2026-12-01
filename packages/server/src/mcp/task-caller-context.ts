@@ -28,6 +28,7 @@ export interface CallerSnapshot {
   idempotencyKeyHeader?: string;
   persona?: string;
   authVerified?: boolean;
+  authClient?: string;
   claimedProvenance?: ClaimedProvenance;
   toolVisibility?: ToolVisibilityConfig;
   clientInfo?: ClientInfo;
@@ -80,6 +81,7 @@ export const CALLER_CONTEXT_DISPOSITION: Record<keyof CallerContext, Disposition
   idempotencyKeyHeader: carried,
   persona: carried,
   authVerified: carried,
+  authClient: carried,
   claimedProvenance: carried,
   toolVisibility: carried,
   clientInfo: carried,
@@ -136,6 +138,7 @@ export function snapshotCaller(ctx: CallerContext): CallerSnapshot {
       : {}),
     ...(ctx.persona !== undefined ? { persona: ctx.persona } : {}),
     ...(ctx.authVerified !== undefined ? { authVerified: ctx.authVerified } : {}),
+    ...(ctx.authClient !== undefined ? { authClient: ctx.authClient } : {}),
     ...(ctx.claimedProvenance !== undefined ? { claimedProvenance: ctx.claimedProvenance } : {}),
     ...(ctx.toolVisibility !== undefined ? { toolVisibility: ctx.toolVisibility } : {}),
     ...(ctx.clientInfo !== undefined ? { clientInfo: ctx.clientInfo } : {}),
@@ -162,6 +165,7 @@ export function restoreCaller(s: CallerSnapshot, runtime: WorkerRuntime): Caller
       : {}),
     ...(s.persona !== undefined ? { persona: s.persona } : {}),
     ...(s.authVerified !== undefined ? { authVerified: s.authVerified } : {}),
+    ...(s.authClient !== undefined ? { authClient: s.authClient } : {}),
     ...(s.claimedProvenance !== undefined ? { claimedProvenance: s.claimedProvenance } : {}),
     ...(s.toolVisibility !== undefined ? { toolVisibility: s.toolVisibility } : {}),
     ...(s.clientInfo !== undefined ? { clientInfo: s.clientInfo } : {}),

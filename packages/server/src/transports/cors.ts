@@ -29,6 +29,7 @@ export interface HttpAuthExtra {
   vault?: string;
   persona?: string;
   verified?: boolean;
+  authClient?: string;
   idempotencyKeyHeader?: string;
   toolVisibility?: unknown;
   surface?: string;
