@@ -1,5 +1,6 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { constants } from "node:os";
+import { encodeGitDiagnostic } from "./diagnostics";
 
 /** What bootGitSync returns: the sync loop, which runs until its signal aborts. */
 export interface SupervisedSync {
@@ -72,7 +73,7 @@ export async function superviseGitSync(options: SuperviseOptions): Promise<numbe
   const exited = new Promise<ChildExit>((resolve) => {
     child.once("exit", (code, signal) => resolve({ code, signal }));
     child.once("error", (error) => {
-      logger(`[git-sync] error server ${error.message}`);
+      logger(`[git-sync] error server ${encodeGitDiagnostic(error.message)}`);
       resolve({ code: null, signal: null });
     });
   });
@@ -95,7 +96,8 @@ export async function superviseGitSync(options: SuperviseOptions): Promise<numbe
   ]);
 
   loopAbort.abort();
-  if (reason.from === "loop") logger(`[git-sync] error loop ${String(reason.error)}`);
+  if (reason.from === "loop")
+    logger(`[git-sync] error loop ${encodeGitDiagnostic(String(reason.error))}`);
   if (reason.from !== "child") terminate(child, exited, graceMs);
   const exit = await exited;
   // Let an in-flight pull or push finish before the process exits; the loop stops at its next tick.
