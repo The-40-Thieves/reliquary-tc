@@ -25,6 +25,7 @@ const healthWith = (memoryBudgetMb?: number) =>
     startedAt: 0,
     nativeLoaded: false,
     vecEnabled: false,
+    readLinuxMemory: () => ({}),
     ...(memoryBudgetMb !== undefined ? { memoryBudgetMb } : {}),
   });
 

@@ -190,6 +190,28 @@ Memory visibility and a budget are added by the memory-reporting change: `server
 process memory, and `embeddings.memoryBudgetMb` sets a budget for it. These are available from the
 next release; earlier releases have neither key.
 
+On Linux, the authenticated unbound health view includes process swap, resident-plus-swap footprint,
+and cgroup v2 memory usage, limits, peak (when available), events and pressure. Liveness still reports
+`status: "ok"`; inspect the health response's `memory.warnings` for historical or increasing throttling and proximity to <!-- config-path:ignore -->
+the high limit. Unavailable fields are omitted and unlimited limits are null. The existing RSS-based
+recycle policy is unchanged; `over_budget_with_swap` additionally reports the known footprint
+and is null when a live child's unmeasured swap makes the comparison uncertain.
+
+For systemd services, size the unit for the observed **cgroup** working set and leave host headroom,
+not just the idle server RSS. For example, on a host where the measured peak was about 1.8 GiB:
+
+```ini
+[Service]
+MemoryHigh=2048M
+MemoryMax=2560M
+MemorySwapMax=256M
+```
+
+These values are illustrative, not universal defaults. The cgroup also includes other processes and
+page cache. Inspect the cgroup files `memory.events`, `memory.peak` and the health/Prometheus samples over representative <!-- config-path:ignore -->
+traffic. Doctor's memory-pressure check evaluates its own cgroup and any kernel-recorded lifetime
+peak, not a separately launched daemon or a persisted peak from a destroyed cgroup.
+
 ## Hosted and self-hosted providers
 
 Every built-in from before this default changed is unchanged and still fully supported — `local` only changes

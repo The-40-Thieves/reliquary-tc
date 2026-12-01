@@ -42,6 +42,7 @@ import {
 import type { NotesFtsIntegrity } from "../../search/fts";
 import { createQueryEncoder } from "../../search/query-encoder";
 import { redactEndpoint } from "../../telemetry/redact-endpoint";
+import { readLinuxMemory } from "../../util/linux-memory";
 import { nativeVaultIo } from "../../vault/notes-io";
 import { type Cmd, resolveOrUsageExitWithProvenance } from "../shared";
 import { aclDoctorViews } from "./doctor-acl-views";
@@ -701,6 +702,7 @@ export async function run_doctor(cmd: Cmd<"doctor">): Promise<void> {
         ...embeddingsDoctorProbes,
         probeRequested: cmd.probe === true,
       },
+      linuxMemory: readLinuxMemory(),
     },
     profile,
     bridgeReports,
