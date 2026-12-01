@@ -20,6 +20,7 @@ import {
 import { z } from "zod";
 import { describeAttachment } from "../../formats/attachment-description";
 import {
+  attachmentExtensions,
   checkBase64Payload,
   DEFAULT_ATTACHMENT_EXTS,
   extOf,
@@ -59,7 +60,12 @@ import {
   trashNote,
   writeFileAtomic,
 } from "../../vault/notes-io";
-import { normalizeVaultPath, resolveVaultPath, walkVault } from "../../vault/paths";
+import {
+  normalizeVaultPath,
+  resolveVaultPath,
+  resolveVaultPathChecked,
+  walkVault,
+} from "../../vault/paths";
 import { applyWriteBatch, isIncompleteRollback } from "../../vault/write-batch";
 import { defineTool } from "../m1/define";
 import { ReadRefusals, readRefusalShape } from "../read-refusals";
@@ -103,20 +109,20 @@ const DEFAULT_MAX_ATTACHMENT_BYTES = 25_000_000;
 /** Extensions that name a format with its own tools, so the refusal can point at them. */
 const OWN_TOOL_EXTS = new Set([".md", ".canvas", ".base"]);
 
-/** Refuses a path that is not a binary attachment. A note, canvas or base has its own tools, and an
- *  attachment tool must not write or move one: its bytes would land where the note tools' ACL and
- *  read checks never looked. The name is judged with trailing dots and spaces removed, as Windows
- *  reads it (`view.js.` is `view.js`), so a trailing dot cannot pass the allowlist for a script. */
-function requireAttachmentPath(rel: string): void {
+/** Refuse a non-attachment resource. Check both the written name and its resolved identity. */
+function requireAttachmentPath(rel: string, root?: string): void {
   const judged = stripTrailingDotsAndSpaces(rel);
   if (OWN_TOOL_EXTS.has(extOf(judged)))
     throw err.invalidInput(
       "notes, canvases and bases have their own tools (write_note, create_canvas, create_base, move_note); attachment tools are for binary attachments",
-      { path: rel },
+      { path: redactSecrets(rel).text },
     );
-  if (!isAttachment(judged))
+  if (
+    !isAttachment(judged) ||
+    (root !== undefined && !isAttachment(resolveVaultPathChecked(root, rel).aclRel))
+  )
     throw err.invalidInput("path is not an attachment (extension not in the allowlist)", {
-      path: rel,
+      path: redactSecrets(rel).text,
       extensions: DEFAULT_ATTACHMENT_EXTS,
     });
 }
@@ -256,9 +262,12 @@ export function buildAttachmentTools(deps: M3Deps): ToolDefinition[] {
         const sub = input.folder ? normalizeVaultPath(input.folder) : undefined;
         if (sub) enforcePathAcl(ctx.acl, "read", sub, v.root, ctx.grantedScopes);
         const refusals = new ReadRefusals();
-        const exts = (input.extensions ?? DEFAULT_ATTACHMENT_EXTS).map((x) => x.toLowerCase());
-        const entries = walkVault(v.root, { sub, recursive: true, extensions: exts }).filter((e) =>
-          readableEntry(ctx.acl, e, ctx.grantedScopes),
+        const exts = attachmentExtensions(input.extensions);
+        const entries = walkVault(v.root, { sub, recursive: true, extensions: exts }).filter(
+          (e) =>
+            isAttachment(e.relPath, exts) &&
+            isAttachment(e.aclRel, exts) &&
+            readableEntry(ctx.acl, e, ctx.grantedScopes),
         );
         const after = input.cursor;
         const visible = after ? entries.filter((e) => e.relPath > after) : entries;
@@ -307,7 +316,7 @@ export function buildAttachmentTools(deps: M3Deps): ToolDefinition[] {
         // N-1: read:attachments grants binary attachment reads, not arbitrary file reads — reject a
         // path whose extension is not in the attachment allowlist (list_attachments already filters);
         // notes are read with read_note under read:notes.
-        if (!isAttachment(rel))
+        if (!isAttachment(rel) || !isAttachment(resolveVaultPathChecked(v.root, rel).aclRel))
           throw err.invalidInput(
             "path is not an attachment (extension not in the allowlist); read notes with read_note",
             { path: rel },
@@ -632,10 +641,12 @@ export function buildAttachmentTools(deps: M3Deps): ToolDefinition[] {
       acceptsIdempotencyKey: true,
       requiredScopes: ["delete:attachments"],
       destructive: true,
+      precheck: (input) => requireAttachmentPath(normalizeVaultPath(input.path)),
       handler: (input, ctx) => {
         const v = deps.vaultRegistry.resolve(input.vault);
         const rel = normalizeVaultPath(input.path);
         enforcePathAcl(ctx.acl, "delete", rel, v.root, ctx.grantedScopes);
+        requireAttachmentPath(rel, v.root);
         const abs = resolveVaultPath(v.root, rel);
         const ex = noteExists(abs);
         if (!ex.exists || ex.type === "folder")
