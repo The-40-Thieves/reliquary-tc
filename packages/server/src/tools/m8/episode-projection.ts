@@ -83,18 +83,17 @@ export function parseTags(tags: string | null): string[] {
 /** THE-655: an amendment chain can point at a tombstoned predecessor — work_search's control 1
  *  ("blocked rows NEVER surface") is documented absolute, and a raw `prev_id` pointing at a
  *  blocked row would leak that row's id (and its existence in the chain) even though the row
- *  itself never surfaces. The chain is built per-CALLER (episodes.ts's `prevByCaller`/
- *  `selectLastByCaller` both key on `caller IS ?`), so it can never cross the caller partition on
- *  its own — the only thing left to filter is the tombstone. One batched follow-up query per
+ *  itself never surfaces. Historical links may predate vault scoping, so the predecessor lookup
+ *  must stay inside the effective vault as well. One batched follow-up query per
  *  handler call (not per row) resolves which referenced predecessors are still visible. */
-export function visiblePrevIds(edb: Database, rows: EpisodeRow[]): Set<string> {
+export function visiblePrevIds(edb: Database, rows: EpisodeRow[], vaultId: string): Set<string> {
   const ids = [...new Set(rows.map((r) => r.prev_id).filter((id): id is string => id !== null))];
   if (ids.length === 0) return new Set();
   const rs = edb
     .prepare(
-      `SELECT id FROM agent_episodes WHERE blocked = 0 AND id IN (${ids.map(() => "?").join(",")})`,
+      `SELECT id FROM agent_episodes WHERE vault_id = ? AND blocked = 0 AND id IN (${ids.map(() => "?").join(",")})`,
     )
-    .all(...ids) as { id: string }[];
+    .all(vaultId, ...ids) as { id: string }[];
   return new Set(rs.map((r) => r.id));
 }
 

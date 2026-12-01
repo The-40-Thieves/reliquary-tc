@@ -82,8 +82,8 @@ function experientialDb(): Database {
 function seedEpisode(edb: Database, id: string): void {
   edb
     .prepare(
-      `INSERT INTO agent_episodes (id, ts, caller, channel, episode_type, tool, status, eligibility, blocked, valid_from)
-       VALUES (?, ?, 'tester', 'dispatch', 'tool_call', 'read_note', 'ok', 'eligible', 0, ?)`,
+      `INSERT INTO agent_episodes (id, ts, vault_id, caller, channel, episode_type, tool, status, eligibility, blocked, valid_from)
+       VALUES (?, ?, 'v1', 'tester', 'dispatch', 'tool_call', 'read_note', 'ok', 'eligible', 0, ?)`,
     )
     .run(id, NOW, NOW);
 }
