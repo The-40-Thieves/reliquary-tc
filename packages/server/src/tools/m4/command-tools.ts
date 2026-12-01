@@ -11,15 +11,15 @@
 //
 // LRA-native fallback (THE-383 / GitHub #155): the command palette is one of the few M4
 // domains Local REST API implements ITSELF — GET /commands/ and POST /commands/{id}/, at
-// the server root with no /obsidian-tc/v1 companion prefix. When the companion bridge is
-// unreachable we fall back to those native routes so list/execute keep working against a
-// bare LRA with no (or a broken) companion. The fallback runs AFTER execute_command's
-// security gates (they short-circuit in precheck), so it grants no new capability.
+// the server root with no /obsidian-tc/v1 companion prefix. Read-side enumeration can
+// fall back on a failed response. Execution chooses native fallback only before sending
+// a command. Both routes remain behind the execute_command precheck and HITL gates.
 import { err, VaultId } from "@the-40-thieves/reliquary-tc-shared";
 import { z } from "zod";
 import type { BridgeClient } from "../../bridge";
 import type { ToolDefinition } from "../../mcp/registry";
 import { defineTool } from "../m1/define";
+import { runCommandAttempt } from "./command-attempt";
 import {
   bridgeTimeouts,
   commandPolicy,
@@ -63,10 +63,7 @@ async function listCommandsNative(
   return { items, total: items.length, source: "local-rest-api" };
 }
 
-// POST LRA /commands/{id}/ (204 on success). Any non-2xx — including a 404, which is
-// ambiguous between "unknown command" and "this LRA has no native command route" — is
-// treated as native-unavailable so the caller falls through to the companion degrade
-// (with its actionable hint) rather than mislabeling the failure.
+// POST LRA /commands/{id}/ (204 on success). A non-2xx is not proof that no effect occurred.
 async function executeCommandNative(
   client: BridgeClient,
   commandId: string,
@@ -168,7 +165,7 @@ export function buildCommandTools(deps: M4Deps): ToolDefinition[] {
       domain: "automation",
       vaultArg: "vault",
       description:
-        "Fire an Obsidian command by id. Deny-by-default and triple-gated: requires human confirmation (execute:command is a HITL floor), command execution must be enabled for the vault, and the id must be on the vault allowlist. Falls back to Local REST API's native /commands/{id}/ route when the companion is unreachable. Never silently runnable. Domain: automation.",
+        "Fire an Obsidian command by id. Deny-by-default and triple-gated: requires human confirmation (execute:command is a HITL floor), command execution must be enabled for the vault, and the id must be on the vault allowlist. Uses Local REST API's native /commands/{id}/ route only when the companion is unavailable before dispatch. An uncertain execution is not retried. Never silently runnable. Domain: automation.",
       inputSchema: z
         .object({
           vault: VaultId,
@@ -198,40 +195,35 @@ export function buildCommandTools(deps: M4Deps): ToolDefinition[] {
       },
       handler: async (input, ctx) => {
         const v = deps.vaultRegistry.resolve(input.vault);
+        const timeoutMs = bridgeTimeouts(deps, v.id).timeoutMs;
+        let client: BridgeClient;
         try {
-          const { client } = openCompanionBridge(deps, v.id);
-          // Write-ahead: the companion may run the command even when its response is lost.
-          ctx.markEffectCommitted?.();
-          const result = await client.request<Record<string, unknown>>({
-            method: "POST",
-            path: "/commands/execute",
-            body: { command_id: input.command_id, ...(input.args ? { args: input.args } : {}) },
-            plugin: "reliquary-tc-companion",
-            timeoutMs: bridgeTimeouts(deps, v.id).timeoutMs,
-          });
-          const payload = parseBridgePayload(
-            ExecuteCommandBridge,
-            result,
-            "reliquary-tc-companion",
-            { effectCommitted: true },
-          );
-          return {
-            vault: v.id,
-            command_id: input.command_id,
-            fired_at: payload.fired_at,
-          };
+          ({ client } = openCompanionBridge(deps, v.id));
         } catch (e) {
-          // Gates already passed (precheck + HITL). Companion unreachable -> try LRA native.
-          const client = deps.bridgeFor(v.id);
-          if (!(client && companionUnreachable(e))) throw e;
-          const native = await executeCommandNative(
-            client,
-            input.command_id,
-            bridgeTimeouts(deps, v.id).timeoutMs,
-          ).catch(() => null);
-          if (native) return { vault: v.id, ...native };
-          throw e; // LRA native also unavailable -> surface the original companion degrade.
+          // Fallback is a preflight decision only, before either route can run the command.
+          const nativeClient = deps.bridgeFor(v.id);
+          if (!(nativeClient && companionUnreachable(e))) throw e;
+          const native = await runCommandAttempt(
+            () => executeCommandNative(nativeClient, input.command_id, timeoutMs),
+            ctx.markEffectCommitted,
+          );
+          return { vault: v.id, ...native };
         }
+        const result = await runCommandAttempt(
+          () =>
+            client.request<Record<string, unknown>>({
+              method: "POST",
+              path: "/commands/execute",
+              body: { command_id: input.command_id, ...(input.args ? { args: input.args } : {}) },
+              plugin: "reliquary-tc-companion",
+              timeoutMs,
+            }),
+          ctx.markEffectCommitted,
+        );
+        const payload = parseBridgePayload(ExecuteCommandBridge, result, "reliquary-tc-companion", {
+          effectCommitted: true,
+        });
+        return { vault: v.id, command_id: input.command_id, fired_at: payload.fired_at };
       },
     }),
   ];
