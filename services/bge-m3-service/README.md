@@ -66,7 +66,8 @@ loopback by default; the bearer token is defence-in-depth, not the only control.
 - **Bounded queue + single-worker batch scheduler** - one model call at a time (the GPU model is not
   re-entrant; interleaving thrashes it), with concurrent in-flight requests capped. Past the cap the
   service returns `429` instead of growing an unbounded queue.
-- **Request-size limits** - too many items or an over-long text returns `413`, never an OOM.
+- **Request-size limits** - an oversized HTTP body is refused before JSON parsing; too many items
+  or over-budget text is refused before model work with `413`.
 
 ## Reranking
 
@@ -75,7 +76,8 @@ loopback by default; the bearer token is defence-in-depth, not the only control.
 Request `{ "query": "...", "documents": ["...", "..."], "top_n": 10 }`; response
 `{ "model", "revision", "results": [{ "index", "relevance_score" }] }` sorted by descending
 relevance (sigmoid of the cross-encoder logit). Gated through the same single-worker scheduler as
-encode (the GPU is not re-entrant); a `413` past `BGE_MAX_RERANK_DOCUMENTS`. Env vars:
+encode (the GPU is not re-entrant); a `413` past `BGE_MAX_RERANK_DOCUMENTS`, the per-text limit,
+or the aggregate paired-text budget. Env vars:
 `BGE_RERANKER_MODEL_ID` (default `BAAI/bge-reranker-v2-m3`), `BGE_RERANKER_REVISION`,
 `BGE_RERANKER_MAX_LENGTH` (512), `BGE_MAX_RERANK_DOCUMENTS` (512). The TS `bgeModelClient.rerank`
 adapter speaks this, and `composeModelClient` routes `ModelClient.rerank` to it.
@@ -96,7 +98,9 @@ adapter speaks this, and `composeModelClient` routes `ModelClient.rerank` to it.
 | `BGE_MAX_LENGTH` | `8192` | Max tokens per input. |
 | `BGE_MAX_CONCURRENT` | `32` | In-flight cap before `429`. |
 | `BGE_MAX_REQUEST_ITEMS` | `256` | Items per request before `413`. |
-| `BGE_MAX_TEXT_CHARS` | `100000` | Chars per input before `413`. |
+| `BGE_MAX_TEXT_CHARS` | `100000` | Chars per encode input, rerank query or rerank document before `413`. |
+| `BGE_MAX_REQUEST_BODY_BYTES` | `16777216` | Maximum HTTP request body bytes, including JSON overhead, before `413`. |
+| `BGE_MAX_RERANK_CHARS` | `2000000` | Total rerank characters, counting the query once per document, before `413`. |
 
 ## Run
 

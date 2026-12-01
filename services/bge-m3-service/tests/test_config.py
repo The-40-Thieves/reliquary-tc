@@ -31,6 +31,8 @@ def test_defaults(monkeypatch):
     assert re.fullmatch(r"[0-9a-f]{40}", s.reranker_revision)
     assert s.reranker_max_length == 512
     assert s.max_rerank_documents == 512
+    assert s.max_request_body_bytes == 16 * 1024 * 1024
+    assert s.max_rerank_chars == 2_000_000
 
 
 def test_env_overrides(monkeypatch):
@@ -41,6 +43,8 @@ def test_env_overrides(monkeypatch):
     monkeypatch.setenv("BGE_FP16", "0")
     monkeypatch.setenv("BGE_RERANKER_REVISION", "b" * 40)
     monkeypatch.setenv("BGE_MAX_RERANK_DOCUMENTS", "16")
+    monkeypatch.setenv("BGE_MAX_REQUEST_BODY_BYTES", "2048")
+    monkeypatch.setenv("BGE_MAX_RERANK_CHARS", "512")
     cfg = _reload_config()
     s = cfg.load_settings()
     assert s.model_id == "BAAI/other"
@@ -49,6 +53,8 @@ def test_env_overrides(monkeypatch):
     assert s.use_fp16 is False
     assert s.reranker_revision == "b" * 40
     assert s.max_rerank_documents == 16
+    assert s.max_request_body_bytes == 2048
+    assert s.max_rerank_chars == 512
 
 
 @pytest.mark.parametrize("setting", ["BGE_MODEL_REVISION", "BGE_RERANKER_REVISION"])
@@ -83,4 +89,11 @@ def test_custom_remote_model_needs_its_own_revision(monkeypatch, model_setting, 
     monkeypatch.delenv(revision_setting, raising=False)
     monkeypatch.delenv("BGE_ALLOW_MUTABLE_REVISIONS", raising=False)
     with pytest.raises(ValueError, match=revision_setting):
+        _reload_config().load_settings()
+
+
+@pytest.mark.parametrize("key", ["BGE_MAX_REQUEST_BODY_BYTES", "BGE_MAX_RERANK_CHARS"])
+def test_budget_must_be_positive(monkeypatch, key):
+    monkeypatch.setenv(key, "0")
+    with pytest.raises(ValueError, match="must be positive"):
         _reload_config().load_settings()

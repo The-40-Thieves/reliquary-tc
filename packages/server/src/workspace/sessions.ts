@@ -284,7 +284,7 @@ export function insertSession(db: Database, input: InsertSessionInput): SessionR
 export function activeSessionFor(
   db: Database,
   principal: string | null | undefined,
-  opts?: { windowSeconds?: number; now?: number },
+  opts?: { windowSeconds?: number; now?: number; vaultId?: string },
 ): { sessionId: string; vaultId: string } | undefined {
   if (principal === null || principal === undefined || principal === "") return undefined;
   // `rowid DESC` breaks a `started_at` tie deterministically: `workspace_sessions` is an ordinary
@@ -299,10 +299,11 @@ export function activeSessionFor(
     .prepare(
       `SELECT id, vault_id, caller, started_at FROM workspace_sessions
         WHERE principal = ? AND ended_at IS NULL
+        ${opts?.vaultId === undefined ? "" : "AND vault_id = ?"}
         ORDER BY started_at DESC, rowid DESC
         LIMIT 1`,
     )
-    .get(principal) as
+    .get(principal, ...(opts?.vaultId === undefined ? [] : [opts.vaultId])) as
     | { id: string; vault_id: string; caller: string | null; started_at: number }
     | undefined;
   if (!row) return undefined;

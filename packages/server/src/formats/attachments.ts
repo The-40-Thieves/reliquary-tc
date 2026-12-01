@@ -261,9 +261,21 @@ export function stripTrailingDotsAndSpaces(rel: string): string {
 
 /** Whether a vault-relative path has a recognized attachment extension. */
 export function isAttachment(rel: string, extensions?: string[]): boolean {
-  const exts = (extensions ?? DEFAULT_ATTACHMENT_EXTS).map((x) => x.toLowerCase());
   const e = extOf(rel);
-  return e !== "" && exts.includes(e);
+  return (
+    DEFAULT_ATTACHMENT_EXTS.includes(e) &&
+    (extensions === undefined || extensions.some((x) => x.toLowerCase() === e))
+  );
+}
+
+/** A caller's extension filter may narrow, never extend, the attachment allowlist. */
+export function attachmentExtensions(extensions = DEFAULT_ATTACHMENT_EXTS): string[] {
+  const normalized = extensions.map((x) => x.toLowerCase());
+  if (normalized.some((x) => !DEFAULT_ATTACHMENT_EXTS.includes(x)))
+    throw err.invalidInput("unsupported attachment extension", {
+      extensions: DEFAULT_ATTACHMENT_EXTS,
+    });
+  return normalized;
 }
 
 /** True for a bare filename (no folder, no explicit leading `./`): the only input whose real

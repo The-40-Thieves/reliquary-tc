@@ -55,6 +55,8 @@ Point the MCP endpoint at `/mcp/<surface>` to use another profile.
   `state`) for the length of the redirect round trip. Nothing token-shaped is written to storage.
 - `state` and `iss` (RFC 9207) are checked on return, and the `error` parameter is reported only
   after both pass.
+- Authorization endpoints must be HTTPS URLs, without credentials or fragments. For local
+  development only, HTTP is accepted on `localhost`, `127.0.0.1` and `[::1]`.
 
 ## Threat model
 

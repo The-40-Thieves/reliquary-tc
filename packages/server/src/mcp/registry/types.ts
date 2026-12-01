@@ -35,6 +35,8 @@ export type IdempotencyState = "in_flight" | "effect_committed" | "completed" | 
 
 export interface CallerContext {
   caller: string | null;
+  /** Task ownership key derived from the verified OAuth client and effective grant. */
+  taskCaller?: string;
   authenticated: boolean;
   grantedScopes: Set<string>;
   vaultId: string;
@@ -169,6 +171,8 @@ export interface CallerContext {
    *  verified (HTTP `jwt`/`oidc`). Stdio and `auth.mode: none` leave it unset: there `caller` is a
    *  label nobody proved, and write provenance files it as unauthenticated. */
   authVerified?: boolean;
+  /** The verified OAuth client, when the credential was issued by the bundled AS. */
+  authClient?: string;
   /** Write provenance: the model/project/agent/machine the client CLAIMED in the request's
    *  `io.reliquary-tc/provenance` `_meta` block. Self-reported and never trusted; stored under
    *  `self_reported`. Set by mcp/server.ts's `tools/call` handler; absent when none was sent. */

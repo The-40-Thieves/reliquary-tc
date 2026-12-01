@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  attachmentExtensions,
   DEFAULT_ATTACHMENT_EXTS,
   findAttachmentReferences,
   isAttachment,
@@ -58,6 +59,17 @@ function makeRoot(files: Record<string, string>): string {
 }
 
 describe("formats/attachments", () => {
+  it("accepts a case-insensitive subset of the attachment allowlist", () => {
+    expect(attachmentExtensions([".PNG", ".pdf"])).toEqual([".png", ".pdf"]);
+    expect(attachmentExtensions([])).toEqual([]);
+    expect(attachmentExtensions()).toEqual(DEFAULT_ATTACHMENT_EXTS);
+  });
+
+  it("refuses extension filters outside the attachment allowlist", () => {
+    expect(() => attachmentExtensions([".txt"])).toThrow("unsupported attachment extension");
+    expect(() => attachmentExtensions([".png", ".md"])).toThrow("unsupported attachment extension");
+  });
+
   it("classifies MIME types and attachment extensions", () => {
     expect(mimeOf("x.png")).toBe("image/png");
     expect(mimeOf("docs/a.pdf")).toBe("application/pdf");

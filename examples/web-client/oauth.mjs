@@ -22,6 +22,28 @@ export async function s256Challenge(verifier) {
   return base64url(new Uint8Array(digest));
 }
 
+/** Only navigate to HTTPS authorization endpoints or the documented local development hosts. */
+export function parseAuthorizationEndpoint(endpoint) {
+  const message =
+    "authorization endpoint must be an HTTPS URL or loopback HTTP URL without credentials or fragments";
+  let url;
+  try {
+    url = new URL(endpoint);
+  } catch {
+    throw new Error(message);
+  }
+  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  if (
+    (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) ||
+    url.username ||
+    url.password ||
+    url.href.includes("#")
+  ) {
+    throw new Error(message);
+  }
+  return url;
+}
+
 /** The authorization request: code flow, PKCE S256, the client's state and the RFC 8707 resource. */
 export function buildAuthorizeUrl({
   authorizationEndpoint,
@@ -32,7 +54,7 @@ export function buildAuthorizeUrl({
   resource,
   scope,
 }) {
-  const url = new URL(authorizationEndpoint);
+  const url = parseAuthorizationEndpoint(authorizationEndpoint);
   url.searchParams.set("response_type", "code");
   url.searchParams.set("client_id", clientId);
   url.searchParams.set("redirect_uri", redirectUri);
