@@ -51,6 +51,7 @@
 // RECENT activity, not full history; repeated invocation with an advancing `--since` is the
 // intended usage, the same incremental-polling shape `--machine`/`--since` on the CLI implies.
 import type { CanonicalAmbientObservation } from "./ambient-import";
+import { fetchImportJson } from "./import-http";
 
 const OCR_METADATA_KEY = "ocr_result";
 const OCR_SCORE_THRESHOLD = 0.5;
@@ -172,7 +173,10 @@ export async function fetchPensieveObservations(
   opts: FetchPensieveObservationsOptions,
 ): Promise<CanonicalAmbientObservation[]> {
   const fetchFn = opts.fetchFn ?? fetch;
-  const limit = Math.max(1, Math.min(opts.limit ?? PENSIEVE_DEFAULT_LIMIT, PENSIEVE_MAX_LIMIT));
+  const requested = opts.limit ?? PENSIEVE_DEFAULT_LIMIT;
+  const limit = Number.isFinite(requested)
+    ? Math.max(1, Math.min(Math.floor(requested), PENSIEVE_MAX_LIMIT))
+    : PENSIEVE_DEFAULT_LIMIT;
 
   const url = new URL("/api/search", baseUrl);
   url.searchParams.set("q", "");
@@ -184,14 +188,15 @@ export async function fetchPensieveObservations(
     }
   }
 
-  const res = await fetchFn(url.toString(), { method: "GET" });
-  if (!res.ok) {
-    throw new PensieveApiError(
-      `Pensieve search request failed: ${res.status} ${res.statusText}`,
-      res.status,
-    );
-  }
-  const body = (await res.json()) as PensieveSearchResult;
+  const { body } = await fetchImportJson<PensieveSearchResult>({
+    url: url.toString(),
+    fetchFn,
+    init: { method: "GET" },
+    httpError: (status) =>
+      new PensieveApiError(`Pensieve search request failed: ${status}`, status),
+  });
+  if (!Array.isArray(body.hits) || body.hits.length > limit)
+    throw new Error("Pensieve search response exceeds requested record limit or is invalid");
   const items: CanonicalAmbientObservation[] = [];
   for (const hit of body.hits) {
     const item = mapEntity(hit.document, opts.machine);
