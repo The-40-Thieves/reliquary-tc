@@ -1391,10 +1391,8 @@ jobs:
           # sign_family <key> <file>...  — the files come from the caller's globs (nullglob drops
           # a pattern that matched nothing), so an empty family is caught by the floor below rather
           # than passing vacuously. Every basename must be unique: the bundles share one directory.
-          # Each bundle is also recorded in the signature manifest as `<key><TAB><bundle>`: the native
-          # prebuilds are not release assets and are not in SHASUMS256.txt, so this manifest is the
-          # only record that names their bundles. check-release-assets.sh compares it, and per-family
-          # counts, against what the draft release actually holds before it is published.
+          # Record each bundle as `<key><TAB><bundle>` so the checksum generator and release gate
+          # can verify the matching payload for every signature, with per-family count floors.
           sign_family() {
             local key=$1 n=0 f out
             shift
@@ -1449,8 +1447,8 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: artifacts
-          # only the assets the release attaches; skip native-* and the .dockerbuild record
-          pattern: '{binary-*,plugin,mcpb}'
+          # Include native prebuilds alongside their signatures; skip the .dockerbuild record.
+          pattern: '{native-*,binary-*,plugin,mcpb}'
       # Downloaded OUTSIDE artifacts/ on purpose: a bundle is named `<file>.sigstore.json`, so
       # `reliquary-tc-<x>.sigstore.json` under artifacts/ would match the `artifacts/**/reliquary-tc-*`
       # pattern below AND its own `signatures/` pattern — the double-match that queues an asset
@@ -1462,8 +1460,7 @@ jobs:
           path: signatures
       - name: generate checksums
         run: |
-          cd artifacts
-          find . -type f \( -name 'reliquary-tc-*' -o -name '*.mcpb' -o -name '*.zip' \) -exec sha256sum {} \; > SHASUMS256.txt
+          node scripts/release-checksums.mjs artifacts signatures/signature-manifest.tsv > artifacts/SHASUMS256.txt
         shell: bash
       # The release is created as a DRAFT and only published by the last step of this job, after
       # check-release-assets.sh has confirmed every artifact and every cosign bundle is attached.

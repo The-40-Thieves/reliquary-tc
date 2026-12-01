@@ -2,17 +2,20 @@
 // release may be published. `gh` is faked with a stub on PATH that serves a fixed asset list, so
 // every case runs offline against the real script.
 //
-// The case that motivated the rewrite: the eight native `.node` bundles are signed but their files
-// are NOT release assets, so SHASUMS256.txt never names them and a manifest-only check could not
-// notice a release that lost all eight.
+// Every signed payload is now a release asset and has a checksum.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import { test } from "node:test";
 
 const SCRIPT = resolve(import.meta.dirname, "check-release-assets.sh");
+const shell = process.env.RELEASE_TEST_BASH ?? "bash";
+const shellPath = (path) =>
+  process.platform === "win32"
+    ? path.replace(/^([A-Za-z]):\\/, (_, drive) => `/${drive.toLowerCase()}/`).replaceAll("\\", "/")
+    : path;
 
 const NATIVE = [
   "linux-x64-gnu",
@@ -53,16 +56,14 @@ const FAMILIES = [
 ];
 const bundle = (n) => `${n}.sigstore.json`;
 
-// A complete release: the checksummed files (everything but the .node prebuilds), SHASUMS256.txt,
-// and every bundle.
+// A complete release: every signed payload, SHASUMS256.txt, and every bundle.
 function complete() {
   const manifestLines = FAMILIES.flatMap(([fam, names]) =>
     names.map((n) => `${fam}\t${bundle(n)}`),
   );
-  const checksummed = [...BINARIES, ...MAPS, ...LICENSES, ...ZIPS, ...MCPB];
+  const checksummed = [...NATIVE, ...BINARIES, ...MAPS, ...LICENSES, ...ZIPS, ...LOOSE, ...MCPB];
   const assets = [
     ...checksummed,
-    ...LOOSE,
     "SHASUMS256.txt",
     ...FAMILIES.flatMap(([, names]) => names.map(bundle)),
   ];
@@ -75,19 +76,26 @@ function run({ assets, manifestLines, checksummed, shasums }) {
   mkdirSync(bin);
   writeFileSync(join(dir, "assets.txt"), `${assets.join("\n")}\n`);
   // Serves the fixed list for both `gh release view ... --jq` and `gh api ... --jq`.
-  writeFileSync(join(bin, "gh"), `#!/usr/bin/env bash\ncat "${join(dir, "assets.txt")}"\n`);
+  writeFileSync(
+    join(bin, "gh"),
+    `#!/usr/bin/env bash\ncat "${shellPath(join(dir, "assets.txt"))}"\n`,
+  );
   chmodSync(join(bin, "gh"), 0o755);
   const sums = join(dir, "SHASUMS256.txt");
   writeFileSync(
     sums,
-    shasums ?? `${checksummed.map((n) => `${"0".repeat(64)}  ./x/${n}`).join("\n")}\n`,
+    shasums ?? `${checksummed.map((n) => `${"0".repeat(64)}  ${n}`).join("\n")}\n`,
   );
   const sigs = join(dir, "signature-manifest.tsv");
   writeFileSync(sigs, manifestLines.length ? `${manifestLines.join("\n")}\n` : "");
   try {
-    return spawnSync("bash", [SCRIPT, "123456", sums, sigs], {
+    return spawnSync(shell, [shellPath(SCRIPT), "123456", shellPath(sums), shellPath(sigs)], {
       encoding: "utf8",
-      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, GITHUB_REPOSITORY: "o/r" },
+      env: {
+        ...process.env,
+        PATH: `${bin}${delimiter}${process.env.PATH}`,
+        GITHUB_REPOSITORY: "o/r",
+      },
     });
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -117,13 +125,18 @@ test("RED case: a release missing all eight native bundles fails", () => {
   const c = complete();
   const assets = c.assets.filter((a) => !NATIVE.map(bundle).includes(a));
   const r = run({ ...c, assets });
-  assert.notEqual(
-    r.status,
-    0,
-    "native bundles are not in SHASUMS256.txt; the gate must still catch them",
-  );
+  assert.notEqual(r.status, 0, "the gate must catch missing native bundles");
   for (const n of NATIVE)
     assert.ok((r.stdout + r.stderr).includes(bundle(n)), `names ${bundle(n)}`);
+});
+
+test("a signed payload without a checksum fails even when it is attached", () => {
+  const c = complete();
+  for (const name of [NATIVE[0], LOOSE[0]]) {
+    const r = run({ ...c, checksummed: c.checksummed.filter((n) => n !== name) });
+    assert.notEqual(r.status, 0);
+    assert.match(r.stdout, new RegExp(`missing checksum for signed payload: ${name}`));
+  }
 });
 
 test("a release missing a single native bundle fails and names it", () => {

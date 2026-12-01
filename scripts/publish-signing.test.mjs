@@ -121,6 +121,15 @@ test("draft-release cannot run without the signing job and attaches the bundles"
   assert.match(draft, /^ {12}signatures\/\*\.sigstore\.json$/m);
 });
 
+test("draft-release includes native payloads and generates checksums from the signature manifest", () => {
+  assert.match(draft, /pattern: '\{native-\*,binary-\*,plugin,mcpb\}'/);
+  assert.match(draft, /^ {12}artifacts\/\*\*\/reliquary-tc-\*$/m);
+  assert.match(
+    draft,
+    /node scripts\/release-checksums\.mjs artifacts signatures\/signature-manifest\.tsv > artifacts\/SHASUMS256\.txt/,
+  );
+});
+
 test("the bundle glob cannot double-match a pattern already in files: (queues an asset twice)", () => {
   // The bundles are downloaded OUTSIDE artifacts/, so `artifacts/**/reliquary-tc-*` (which would
   // match a bundle named reliquary-tc-<x>.sigstore.json) never sees them.

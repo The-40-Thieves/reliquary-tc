@@ -11,11 +11,9 @@
 # covering what the others cannot:
 #
 #   1. SHASUMS256.txt — generated from the files that were actually built, so it names every
-#      checksummed artifact without a hardcoded list. But the eight native `.node` prebuilds ship
-#      through npm, not as release files, so they are never in it.
+#      signed payload by its release asset basename, including native prebuilds and loose plugin files.
 #   2. The signature manifest written by `sign-artifacts` (one `<family>\t<bundle>` line per bundle
-#      it produced) — the only record that names the native bundles. Every bundle it lists must be
-#      attached.
+#      it produced). Every bundle and its matching payload must be attached and the payload checksummed.
 #   3. EXPECTED_FAMILIES below — the count floor. A manifest that lists nothing, or that lost a whole
 #      family (signing silently produced 7 native bundles, not 8), would make (2) vacuously pass, so
 #      each family's size is pinned. scripts/publish-signing.test.mjs cross-checks these numbers
@@ -96,18 +94,25 @@ done
 [ "$total" -eq "$want_total" ] || fail "signature manifest lists $total bundle(s), expected $want_total"
 
 # --- checksummed artifacts: attached, and their bundle both listed and attached ------------------
-while read -r _sum path; do
-  [ -n "${path:-}" ] || continue
-  name=$(basename "$path")
+declare -A checksummed=()
+while read -r sum name; do
+  if [[ ! "$sum" =~ ^[a-f0-9]{64}$ || ! "$name" =~ ^[a-zA-Z0-9._-]+$ ]]; then
+    fail "malformed checksum entry: $sum $name"
+    continue
+  fi
+  [ -z "${checksummed[$name]:-}" ] || fail "duplicate checksum for $name"
+  checksummed[$name]=1
   grep -qxF "$name" <<<"$attached" || fail "release $ID is missing checksummed asset: $name"
   [ -n "${listed[$name.sigstore.json]:-}" ] || fail "signature manifest has no bundle for checksummed asset: $name"
   grep -qxF "$name.sigstore.json" <<<"$attached" || fail "release $ID is missing the cosign bundle: $name.sigstore.json"
 done < "$SUMS"
 
-# The three loose plugin files are attached but not checksummed.
-for name in main.js manifest.json styles.css; do
-  grep -qxF "$name" <<<"$attached" || fail "release $ID is missing plugin asset: $name"
+# Conversely, every signature must name a checksummed payload.
+for bundle in "${!listed[@]}"; do
+  name="${bundle%.sigstore.json}"
+  [ -n "${checksummed[$name]:-}" ] || fail "missing checksum for signed payload: $name"
 done
+grep -qxF "SHASUMS256.txt" <<<"$attached" || fail "release $ID is missing SHASUMS256.txt"
 
 if [ "$problems" -gt 0 ]; then
   echo "::error::$problems problem(s) with release $ID ($expected checksummed artifact(s), $want_total cosign bundle(s) expected)"
