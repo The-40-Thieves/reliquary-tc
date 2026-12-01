@@ -4,7 +4,7 @@ description: "Fire an Obsidian command by id."
 editUrl: false
 ---
 
-Fire an Obsidian command by id. Deny-by-default and triple-gated: requires human confirmation (execute:command is a HITL floor), command execution must be enabled for the vault, and the id must be on the vault allowlist. Falls back to Local REST API's native /commands/\{id\}/ route when the companion is unreachable. Never silently runnable. Domain: automation.
+Fire an Obsidian command by id. Deny-by-default and triple-gated: requires human confirmation (execute:command is a HITL floor), command execution must be enabled for the vault, and the id must be on the vault allowlist. Uses Local REST API's native /commands/\{id\}/ route only when the companion is unavailable before dispatch. An uncertain execution is not retried. Never silently runnable. Domain: automation.
 
 | | |
 |---|---|
