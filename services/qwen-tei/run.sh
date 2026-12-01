@@ -31,10 +31,11 @@ CLIENT_BATCH="${CLIENT_BATCH:-32}"
 # image lacks sm_86 kernels and SILENTLY falls back to CPU on an RTX 30xx. 86=Ampere (RTX30xx/A10),
 # 89=Ada (RTX40xx). Default 86 for this box's RTX 3080; other architectures require a verified digest.
 CUDA_CC="${CUDA_CC:-86}"
+RUN_FLAGS=(-d --name "$NAME")
 case "$DEVICE" in
-  cpu) DEFAULT_DIGEST="sha256:2538ea1c9640d3763b15af668039d24172d063b42337b0c27796fc2be180c78d"; GPU_FLAGS=() ;;
+  cpu) DEFAULT_DIGEST="sha256:2538ea1c9640d3763b15af668039d24172d063b42337b0c27796fc2be180c78d" ;;
   gpu)
-    GPU_FLAGS=(--gpus all)
+    RUN_FLAGS+=(--gpus all)
     case "$CUDA_CC" in
       86) DEFAULT_DIGEST="sha256:bee0bdb887096229add91b6fdfcf95258c12eb9180e90dc86f3b4b25b86fc613" ;;
       89) DEFAULT_DIGEST="sha256:1a284d9ca1adcc20b78c261d4d052c06057f0a3cb49a15c5d2c00930f710fce2" ;;
@@ -61,7 +62,7 @@ if [[ ! "$REVISION" =~ ^[0-9a-f]{40}$ ]]; then
 fi
 docker rm -f "$NAME" >/dev/null 2>&1 || true
 echo "starting '$NAME' device=$DEVICE image=$IMAGE model=$MODEL revision=$REVISION bind=${BIND_HOST}:${PORT} batch_tokens=$BATCH_TOKENS"
-docker run -d --name "$NAME" "${GPU_FLAGS[@]}" \
+docker run "${RUN_FLAGS[@]}" \
   -p "${BIND_HOST}:${PORT}:80" \
   -v tei-qwen-data:/data \
   --pull always \
