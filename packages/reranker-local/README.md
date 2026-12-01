@@ -58,6 +58,11 @@ bun run fetch-model
 `bun run fetch-model --check` verifies an existing download without touching the network; useful in
 CI to fail fast on a stale or corrupted cache. `--dir <path>` downloads elsewhere.
 
+Each file is limited to its pinned byte count, with a 60-second connection/header deadline per
+request, a 60-second body-read idle deadline, and a 30-minute total transfer deadline across
+redirects. Disk writes are awaited; failed staging directories are removed before the single retry.
+Slow connections that cannot finish within these limits can use the verified offline cache.
+
 ## Auto-select
 
 `reranker.provider: "local"` no longer needs to be set explicitly. When the whole `reranker` block is
