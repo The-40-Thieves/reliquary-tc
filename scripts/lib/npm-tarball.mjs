@@ -6,6 +6,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseBunLock } from "./bun-lock-workspace-versions.mjs";
+import { SQLITE_VEC_TARGETS } from "./sqlite-vec-targets.mjs";
 import { trustedExecutable } from "./trusted-exec.mjs";
 
 const SHA512 = /^sha512-[A-Za-z0-9+/]{86}==$/;
@@ -50,13 +51,23 @@ export function validateArchiveListing(names, details) {
 
 /** Returns the unpacked package directory. The caller removes its parent when done. */
 export async function fetchVerifiedNpmPackage(name, version, log = () => {}) {
+  if (!Object.values(SQLITE_VEC_TARGETS).some((target) => target.pkg === name)) {
+    throw new Error("unsupported platform package");
+  }
+  if (typeof version !== "string" || !/^\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?$/.test(version)) {
+    throw new Error("invalid platform package version");
+  }
   const spec = `${name}@${version}`;
   const integrity = lockedIntegrity(
     readFileSync(new URL("../../bun.lock", import.meta.url), "utf8"),
     name,
     version,
   );
-  const response = await fetch(`https://registry.npmjs.org/${name}/-/${name}-${version}.tgz`, {
+  const safeName = encodeURIComponent(name);
+  const safeVersion = encodeURIComponent(version);
+  const url = new URL("https://registry.npmjs.org");
+  url.pathname = `/${safeName}/-/${safeName}-${safeVersion}.tgz`;
+  const response = await fetch(url, {
     redirect: "error",
   });
   if (!response.ok) throw new Error(`Registry returned ${response.status} for ${spec}`);

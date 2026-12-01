@@ -27,6 +27,13 @@ test("the download entry point requires a lockfile pin", async () => {
   await assert.rejects(packages.fetchVerifiedNpmPackage("sqlite-vec-linux-x64", "0.0.0"), /pin/i);
 });
 
+test("the download entry point is restricted to supported sqlite-vec packages", async () => {
+  await assert.rejects(
+    packages.fetchVerifiedNpmPackage("sqlite-vec", "0.1.9"),
+    /unsupported platform package/i,
+  );
+});
+
 test("checks ordinary fixture bytes against the expected digest", () => {
   const bytes = Buffer.from("package fixture");
   const integrity = `sha512-${createHash("sha512").update(bytes).digest("base64")}`;
