@@ -94,9 +94,10 @@ describe("execute_command (deny-by-default, triple-gated)", () => {
     );
   });
 
-  it("degrades to plugin_unreachable when the companion is absent (all gates passed)", async () => {
+  it("degrades to plugin_unreachable when no command transport is configured", async () => {
     v = makeM4Vault({
       snapshot: { companion: "unreachable", plugins: {} },
+      noBridge: true,
       commandPolicy: enabled(["editor:save-file"]),
     });
     const res = await v.callConfirmed("execute_command", input);
@@ -202,5 +203,30 @@ describe("LRA-native command fallback (#155 / THE-383)", () => {
     expect(res.ok).toBe(false);
     if (!res.ok) expect(res.error.code).toBe("command_not_allowlisted");
     expect(v.bridgeRequests).toHaveLength(0);
+  });
+
+  it.each([
+    ["companion timeout", { abort: true }, true],
+    ["companion network failure", { networkError: true }, true],
+    ["unusable response", { status: 502, body: "bad gateway" }, true],
+    ["native timeout", { abort: true }, false],
+  ] as const)("%s produces a single uncertain attempt", async (_label, response, companion) => {
+    const id = "test:noop";
+    const path = companion ? "/obsidian-tc/v1/commands/execute" : `/commands/${enc(id)}/`;
+    v = makeM4Vault({
+      snapshot: { companion: companion ? "reachable" : "unreachable", plugins: {} },
+      commandPolicy: enabled([id]),
+      routes: { [`POST ${path}`]: response },
+    });
+    const result = await v.callConfirmed("execute_command", { vault: "test", command_id: id });
+    expect(result).toMatchObject({
+      ok: false,
+      error: { code: "indeterminate_outcome", retryable: false },
+    });
+    expect(v.bridgeRequests.map((r) => new URL(r.url).pathname)).toEqual([path]);
+    const row = v.db.prepare("SELECT consumed_at FROM elicit_tokens").get() as {
+      consumed_at: number | null;
+    };
+    expect(row.consumed_at).not.toBeNull();
   });
 });

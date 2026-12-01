@@ -49,8 +49,8 @@ export type ErrorCode =
   // THE-282 — the companion answers /probe with a different API major: a PERMANENT mismatch
   // (plugin_unreachable is retryable, which would invite pointless client retries).
   | "plugin_incompatible"
-  // THE-562 #13 — a prior attempt with this idempotency key committed its effect but faulted
-  // before recording a result (or crashed). NOT auto-retryable: the caller must verify state
+  // A prior attempt may have committed its effect but faulted before recording a result.
+  // NOT auto-retryable: the caller must verify state
   // before deciding whether to retry, since blindly retrying is exactly what this prevents.
   | "indeterminate_outcome"
   // THE-514 — the caller's AbortSignal fired before (or during) dispatch. Distinct from
@@ -202,7 +202,7 @@ const RECOVERY: Record<ErrorCode, string | null> = {
     "The companion plugin's API major does not match this server's. Permanent until one side is upgraded; retrying will not help.",
   // THE-562 #13 — the one hint that prevents a destructive retry.
   indeterminate_outcome:
-    "A previous attempt with this idempotency key committed its effect but never recorded the result. Do NOT blindly retry: read the target state first, and only re-issue (with a NEW key) if the effect did not land.",
+    "A previous attempt may have applied its effect without recording a result. Do NOT blindly retry: verify the target state first, and only re-issue (with a NEW key if keyed, and fresh confirmation if required) if the effect did not land.",
   // THE-514 — abort is cancellation, not failure.
   aborted:
     "The caller's AbortSignal fired before the operation finished. Re-issue the call fresh if the work is still wanted; this is not a transient failure of the operation itself.",
