@@ -61,6 +61,11 @@ bun run fetch-model
 `bun run fetch-model --check` verifies an existing download without touching the network. `--dir
 <path>` downloads elsewhere; `--model <name>` selects a different catalog entry.
 
+Each file is limited to its pinned byte count, with a 60-second connection/header deadline per
+request, a 60-second body-read idle deadline, and a 30-minute total transfer deadline across
+redirects. Disk writes are awaited; failed staging directories are removed before the single retry.
+Slow connections that cannot finish within these limits can use the verified offline cache.
+
 ## Resolution ladder
 
 `providers/registry.ts`'s `local` embeddings entry (`resolveLocalEmbedderModule`) tries THREE
