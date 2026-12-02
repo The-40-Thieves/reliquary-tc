@@ -32,7 +32,6 @@ import {
 } from "@the-40-thieves/reliquary-tc-shared";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { FolderAcl } from "../src/acl";
 import { type CliCommand, parseCliArgs } from "../src/cli/args";
 import { planElicitMint } from "../src/cli/commands/elicit-mint";
 import { provisionCacheDb } from "../src/db/provision";
@@ -41,9 +40,9 @@ import { withRoundOutcome } from "../src/mcp/elicit-form";
 import { formatErrorDetail } from "../src/mcp/error-rendering";
 import { type CallerContext, type ToolDefinition, ToolRegistry } from "../src/mcp/registry";
 import { createMcpServer } from "../src/mcp/server";
-import { startHttp } from "../src/transports/http";
 import { requireConfirmation } from "../src/vault/hitl";
 import { openMemoryDb } from "./helpers";
+import { ARGS, bootHitl, callApprovalOffer, hsConfig, signHs } from "./hitl-wire-helpers";
 import { stallTimeout } from "./stall-timeouts";
 
 function freshDb(): Database {
@@ -570,46 +569,6 @@ describe.skipIf(process.platform === "win32")(
 );
 
 describe("modern HTTP approval delivery (regression guard)", () => {
-  const MODERN = "2026-07-28";
-  const SECRET = "test-only-secret-not-a-real-credential-0123456789";
-
-  async function boot(facade: boolean) {
-    const db = openMemoryDb();
-    provisionCacheDb(db);
-    const registry = new ToolRegistry({ rootResolver: () => undefined });
-    registry.register(conditionalTool("conditional_write"));
-    const auth: ServerConfig["auth"] = ServerConfigSchema.parse({
-      vaults: [{ id: "v1", path: "/tmp/v1" }],
-      auth: { mode: "jwt", jwtSecret: SECRET, audience: "http://test", tokenTtlSeconds: 3600 },
-    }).auth;
-    return startHttp({
-      name: "reliquary-tc",
-      version: "0.0.0-test",
-      registry,
-      auth,
-      db,
-      vaultId: "v1",
-      acl: new FolderAcl({ readOnly: false, defaultScopes: [], rules: [] }),
-      facadeMode: facade ? "triad" : "flat",
-      host: "127.0.0.1",
-      port: 0,
-    });
-  }
-
-  async function token(): Promise<string> {
-    const { SignJWT } = await import("jose");
-    const now = Math.floor(Date.now() / 1000);
-    return new SignJWT({
-      sub: "agent-1",
-      scopes: ["*"],
-      aud: "http://test",
-      iat: now,
-      exp: now + 600,
-    })
-      .setProtectedHeader({ alg: "HS256", typ: "JWT" })
-      .sign(new TextEncoder().encode(SECRET));
-  }
-
   it.each([
     { facade: false, canElicit: true },
     { facade: false, canElicit: false },
@@ -621,44 +580,20 @@ describe("modern HTTP approval delivery (regression guard)", () => {
       timeout: stallTimeout(25_000),
     },
     async ({ facade, canElicit }) => {
-      const h = await boot(facade);
-      const jwt = await token();
-      const name = facade ? "call_capability" : "conditional_write";
-      const args = { vault: "v1", path: "a.md" };
+      const tool = conditionalTool("conditional_write");
+      const h = await bootHitl({
+        auth: hsConfig(),
+        tool,
+        facadeMode: facade ? "triad" : "flat",
+      });
       try {
-        const res = await fetch(`http://127.0.0.1:${h.port}/mcp`, {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            accept: "application/json, text/event-stream",
-            authorization: `Bearer ${jwt}`,
-            "mcp-protocol-version": MODERN,
-            "mcp-method": "tools/call",
-            "mcp-name": name,
-          },
-          body: JSON.stringify({
-            jsonrpc: "2.0",
-            id: 1,
-            method: "tools/call",
-            params: {
-              name,
-              arguments: facade ? { name: "conditional_write", args } : args,
-              _meta: {
-                "io.modelcontextprotocol/protocolVersion": MODERN,
-                "io.modelcontextprotocol/clientInfo": {
-                  name: "elicit-render-test",
-                  version: "1.0.0",
-                },
-                "io.modelcontextprotocol/clientCapabilities": canElicit
-                  ? { elicitation: { form: {} } }
-                  : {},
-              },
-            },
-          }),
-        });
-        const text = await res.text();
-        const line = text.split("\n").find((l) => l.startsWith("data: "));
-        const body = JSON.parse(line ? line.slice(6) : text || "{}");
+        const body = await callApprovalOffer(
+          h.port,
+          await signHs(),
+          facade ? "call_capability" : tool.name,
+          facade ? { name: tool.name, args: ARGS } : ARGS,
+          canElicit,
+        );
         if (canElicit) {
           expect(body.result?.resultType).toBe("input_required");
           expect(typeof body.result?.requestState).toBe("string");

@@ -20,6 +20,7 @@ import { type CallerContext, ToolRegistry } from "../src/mcp/registry";
 import { startHttp } from "../src/transports/http";
 import { requireConfirmation } from "../src/vault/hitl";
 import { openMemoryDb } from "./helpers";
+import { dangerTool } from "./hitl-wire-helpers";
 import { stallTimeout } from "./stall-timeouts";
 
 const MODERN = "2026-07-28";
@@ -41,15 +42,7 @@ async function boot() {
     emit: (_v, type) => events.push(type),
   });
   // `destructive: true` is what arms the dispatch HITL gate (registry: `needsHitl`).
-  registry.register({
-    name: "danger_write",
-    description: "test-only destructive tool",
-    inputSchema: z.object({ vault: z.string(), path: z.string() }),
-    requiredScopes: [],
-    destructive: true,
-    confirmationTargets: "none",
-    handler: () => ({ wrote: true }),
-  } as any);
+  registry.register(dangerTool(() => ({ wrote: true })));
   // THE-1106 fix round 2 (HIGH): a REAL handler-side-gated tool shape (write_note overwrite of a
   // non-empty note) — `vault/hitl.ts`'s `requireConfirmation`, never dispatch's OWN `checkHitl`.
   registry.register({
