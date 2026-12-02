@@ -2,6 +2,7 @@
 // layer, a bad entry is dropped with a warning and the rest of the block still counts.
 import { MAX_SCAN_WARNINGS } from "../util/scan-caps";
 import { parseNoteLenient } from "../vault/frontmatter";
+import { normalizeVaultPath } from "../vault/paths";
 import {
   CONVENTIONS_KEY,
   CONVENTIONS_VERSION,
@@ -13,7 +14,7 @@ import {
 } from "./schema";
 import { SCHEMA_LIMITS } from "./wiki-layout";
 
-const KNOWN_TOP = new Set(["version", "inherit", "frontmatter", "searchable"]);
+const KNOWN_TOP = new Set(["version", "inherit", "frontmatter", "searchable", "placement"]);
 const KNOWN_FRONTMATTER = new Set(["type_key", "required", "values", "severity", "types"]);
 const KNOWN_TYPE = new Set(["required", "values", "severity"]);
 /** Top-level keys of the legacy wiki schema (commit_wiki_page only). */
@@ -177,6 +178,37 @@ function parseTypes(raw: unknown, layer: ConventionsLayer, warnings: string[]): 
   }
 }
 
+function parsePlacement(raw: unknown, layer: ConventionsLayer, warnings: string[]): void {
+  if (raw === undefined || raw === null) return;
+  if (!isRecord(raw)) {
+    warnings.push("`conventions.placement` must be a map; ignored");
+    return;
+  }
+  for (const key of Object.keys(raw))
+    if (key !== "types" && key !== "severity")
+      warnings.push(`\`conventions.placement.${key}\` is not supported yet; ignored`);
+  if (raw.severity === null) layer.placementSeverity = null;
+  else if (raw.severity !== undefined) {
+    const level = SEVERITIES.find((s) => s === scalarText(raw.severity)?.toLowerCase());
+    if (level === undefined) warnings.push("placement.severity: must be warn or block; dropped");
+    else layer.placementSeverity = level;
+  }
+  const types = nullMap<string[]>();
+  parseValues(raw.types, "placement.types", types, warnings);
+  for (const [type, folders] of Object.entries(types)) {
+    const name = scalarText(type);
+    if (!name) continue;
+    try {
+      const normalized = folders.map(normalizeVaultPath);
+      if (normalized.some((folder) => folder === "" || folder.includes("\0"))) throw new Error();
+      layer.placement ??= nullMap();
+      layer.placement[name] = [...new Set(normalized)];
+    } catch {
+      warnings.push(`placement.types.${type}: expected vault-relative folder paths; ignored`);
+    }
+  }
+}
+
 /** Parse one SCHEMA.md's text. `path` is recorded on the layer and is diagnostic-only. Warnings are
  *  capped at the scan cap, so a cached layer stays small whatever the file holds. */
 export function parseConventionsLayer(text: string, path: string): ParsedConventionsLayer {
@@ -234,6 +266,7 @@ function parseLayer(text: string, path: string): ParsedConventionsLayer {
     severity: nullMap(),
     types: nullMap(),
   };
+  if (block.placement !== undefined) parsePlacement(block.placement, layer, warnings);
   const frontmatter = block.frontmatter;
   const searchable = textList(
     block.searchable,

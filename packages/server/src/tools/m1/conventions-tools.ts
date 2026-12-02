@@ -57,6 +57,12 @@ const Rules = z.object({
 
 /** The merged rules. `source` is present in the detailed form only; concise keeps the values. */
 export const EffectiveConventionsOutput = Rules.extend({
+  placement: z
+    .object({
+      types: z.record(z.string(), SourcedList),
+      severity: SourcedLevel.optional(),
+    })
+    .optional(),
   searchable: SourcedList.optional(),
   type_key: z.object({ value: z.string(), source: z.string().optional() }).optional(),
   types: z.record(z.string(), Rules),
@@ -91,6 +97,16 @@ function effectiveOf(eff: EffectiveConventions, withSource: boolean) {
       : {}),
   });
   return {
+    ...(Object.keys(eff.placement ?? {}).length > 0
+      ? {
+          placement: {
+            types: Object.fromEntries(
+              Object.entries(eff.placement ?? {}).map(([k, s]) => [k, list(s)]),
+            ),
+            ...(eff.placementSeverity ? { severity: level(eff.placementSeverity) } : {}),
+          },
+        }
+      : {}),
     ...(eff.searchable ? { searchable: list(eff.searchable) } : {}),
     ...(eff.typeKeySource !== ""
       ? {

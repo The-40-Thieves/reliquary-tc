@@ -31,7 +31,7 @@ Call it before you write to a folder.
 
 ## The rule keys
 
-All rules sit under `conventions.frontmatter`: <!-- config-path:ignore -->
+Frontmatter rules sit under `conventions.frontmatter`: <!-- config-path:ignore -->
 
 | Key | What it does |
 | --- | --- |
@@ -49,6 +49,27 @@ Tags are matched, not compared as text. In `values.tags` (or `values.tag`):
 
 Severity values are `warn` and `block`, trimmed and lower-cased. Any other value is dropped, and the layer
 reports the mistake. `null` removes a severity inherited from a parent layer.
+
+### Type placement
+
+Use `conventions.placement` to declare folders for a note type: <!-- config-path:ignore -->
+
+```yaml
+conventions:
+  version: 1
+  placement:
+    types:
+      meeting: Meetings/
+      research: [Research/, References/]
+    severity: block
+```
+
+Each folder is a vault-relative path, not a pattern. The folder and its descendants are allowed;
+similarly named sibling folders are not. A child layer replaces the folder list for a named type,
+or removes it with `null` or `[]`. Placement has its own inherited `severity` (default `warn`,
+`null` resets it). Notes with no scalar type are not assessed by this rule. The standard
+frontmatter requirements and exclusions still apply. `lint_wiki` reports misplaced notes and
+suggests reviewing their destination before moving; it does not move them automatically.
 
 ### Worked example: a child folder relaxes its parent
 

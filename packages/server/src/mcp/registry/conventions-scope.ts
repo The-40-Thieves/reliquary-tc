@@ -354,7 +354,11 @@ function effOf(
 function hasBlockRule(eff: ReturnType<typeof resolveConventions>): boolean {
   const blocks = (m: Record<string, { value: string }>): boolean =>
     Object.values(m).some((l) => l.value === "block");
-  return blocks(eff.severity) || Object.values(eff.types).some((t) => blocks(t.severity));
+  return (
+    eff.placementSeverity?.value === "block" ||
+    blocks(eff.severity) ||
+    Object.values(eff.types).some((t) => blocks(t.severity))
+  );
 }
 
 /** The note's frontmatter on disk before the write, as the caller may see it: undefined when there is no

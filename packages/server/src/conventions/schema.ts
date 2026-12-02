@@ -27,6 +27,8 @@ export interface ConventionsTypeLayer {
 
 /** One parsed SCHEMA.md layer. Keys are null-prototype maps: a property may be named `__proto__`. */
 export interface ConventionsLayer {
+  placement?: Record<string, string[]>;
+  placementSeverity?: Severity | null;
   searchable?: string[];
   /** Vault-relative path of the SCHEMA.md this layer was read from. */
   path: string;
@@ -77,6 +79,8 @@ export interface ConventionsFileWarning {
 
 /** The merged rules that apply to one note, nearest layer winning per leaf key. */
 export interface EffectiveConventions {
+  placement?: Record<string, SourcedValues>;
+  placementSeverity?: SourcedSeverity;
   searchable?: SourcedValues;
   typeKey: string;
   typeKeySource: string;
@@ -103,6 +107,7 @@ export const CONVENTION_CODES = [
   "value_not_allowed",
   "type_not_scalar",
   "value_not_scalar",
+  "placement_not_allowed",
 ] as const;
 
 export const ConventionWarningSchema = z.object({
