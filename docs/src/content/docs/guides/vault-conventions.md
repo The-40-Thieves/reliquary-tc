@@ -28,6 +28,9 @@ the server is ignored, and the server says so.
 
 `get_conventions(path)` lists the rules that apply to a note or folder, with the layer each rule came from.
 Call it before you write to a folder.
+If the merged rule lists exceed the server's response byte budget, the tool returns `overflow` rather
+than presenting incomplete rules. Use `response_format: concise` to omit sources or reduce the rule
+lists. This response limit does not change which rules are enforced on writes.
 
 ## The rule keys
 

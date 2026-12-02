@@ -2,7 +2,12 @@
 // SCHEMA.md layers on its ancestor chain that carry a `conventions:` block, root first, and the merged
 // rules they set, each with the layer it came from. A layer the caller cannot read is left out, never
 // reported as denied. start_session reuses the root layer through rootConventionsFor.
-import { grantsAll, VaultId, VaultPath } from "@the-40-thieves/reliquary-tc-shared";
+import {
+  grantsAll,
+  ReliquaryTcError,
+  VaultId,
+  VaultPath,
+} from "@the-40-thieves/reliquary-tc-shared";
 import { z } from "zod";
 import { type ConventionsScope, resolveConventions } from "../../conventions/resolve";
 import {
@@ -11,6 +16,7 @@ import {
   type SourcedSeverity,
   type SourcedValues,
 } from "../../conventions/schema";
+import { pagingOf } from "../../mcp/byte-page";
 import type { CallerContext, ToolDefinition } from "../../mcp/registry";
 import { ResponseFormatInput, resolveResponseFormat } from "../../util/response-format";
 import { normalizeVaultPath } from "../../vault/paths";
@@ -81,11 +87,32 @@ const GetConventionsOutput = z.object({
 });
 
 /** The effective rules in the wire shape. `withSource` false drops every `source` (concise). */
-function effectiveOf(eff: EffectiveConventions, withSource: boolean) {
+function effectiveOf(eff: EffectiveConventions, withSource: boolean, budget = Infinity) {
   const list = (s: SourcedValues) => (withSource ? s : { values: s.values });
-  // Both placement and allowed-value lists come from the bounded conventions parser.
-  const lists = (values: Record<string, SourcedValues>) =>
-    Object.fromEntries(Object.entries(values).map(([k, s]) => [k, list(s)]));
+  let listBytes = 0;
+  // Charge list entries across all inherited rules before materializing the response.
+  // The envelope and other fields are still checked by the registry's exact byte governor.
+  const lists = (values: Record<string, SourcedValues>) => {
+    const out: Record<string, ReturnType<typeof list>> = Object.create(null);
+    for (const key in values) {
+      if (!Object.hasOwn(values, key)) continue;
+      const sourced = values[key];
+      if (sourced === undefined) continue;
+      const value = list(sourced);
+      if (Number.isFinite(budget)) {
+        listBytes +=
+          Buffer.byteLength(JSON.stringify(key)) + 1 + Buffer.byteLength(JSON.stringify(value));
+        if (listBytes > budget)
+          throw new ReliquaryTcError(
+            "overflow",
+            "effective convention lists exceed response budget",
+            { limit: budget },
+          );
+      }
+      out[key] = value;
+    }
+    return out;
+  };
   const level = (s: SourcedSeverity) => (withSource ? s : { value: s.value });
   const rules = (
     values: Record<string, SourcedValues>,
@@ -99,11 +126,12 @@ function effectiveOf(eff: EffectiveConventions, withSource: boolean) {
       ? { severity: Object.fromEntries(Object.entries(severity).map(([k, s]) => [k, level(s)])) }
       : {}),
   });
+  const placement = lists(eff.placement ?? {});
   return {
-    ...(Object.keys(eff.placement ?? {}).length > 0
+    ...(Object.keys(placement).length > 0
       ? {
           placement: {
-            types: lists(eff.placement ?? {}),
+            types: placement,
             ...(eff.placementSeverity ? { severity: level(eff.placementSeverity) } : {}),
           },
         }
@@ -159,7 +187,7 @@ export function buildConventionsTools(deps: M1Deps): ToolDefinition[] {
           vault: v.id,
           path: rel,
           ...(concise ? {} : { layers: eff.layers }),
-          effective: effectiveOf(eff, !concise),
+          effective: effectiveOf(eff, !concise, pagingOf(deps.paging).budgetBytes()),
           ...(eff.layers.length === 0
             ? {
                 hint: "No conventions apply here. To add them, put a conventions: block (version: 1) in a SCHEMA.md at the vault root or in this folder.",

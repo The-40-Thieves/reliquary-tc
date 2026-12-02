@@ -69,6 +69,26 @@ describe("type placement conventions", () => {
     );
   });
 
+  it("reports an effective placement list that exceeds the response budget", async () => {
+    await withVault(
+      {
+        maxResponseBytes: 100,
+        files: {
+          "SCHEMA.md": schema(
+            "  placement:\n    types: { meeting: [Meetings/2026/January, Meetings/2026/February, Meetings/2026/March] }",
+          ),
+        },
+      },
+      async (v) => {
+        const r = await v.call("get_conventions", { vault: "test" });
+        expect(r.ok ? "ok" : r.error.code).toBe("overflow");
+        expect(r.ok ? "" : r.error.message).toBe(
+          "effective convention lists exceed response budget",
+        );
+      },
+    );
+  });
+
   it("judges a move and copy against the destination folder, preserving preexisting violations", async () => {
     await withVault(
       {
