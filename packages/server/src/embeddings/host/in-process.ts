@@ -25,8 +25,8 @@ export function createInProcessHost(load: () => Promise<LoadedEmbedder>): Embedd
   return {
     kind: "in-process",
     embed: async (texts, opts) => (await session()).embed(texts, opts),
-    // An in-process ONNX Runtime cannot hand its memory back to the OS, and dropping the loaded
-    // model would only reload the same weights. Counted so the stats show the request, no action.
+    // Burst-end recycling is still a counted no-op here. Opt-in idle release is
+    // owned by the package's shared session, not by this individual host.
     recycle: async (_reason: EmbedderRecycleReason) => {
       recycles += 1;
     },

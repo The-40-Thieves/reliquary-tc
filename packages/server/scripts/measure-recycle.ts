@@ -5,6 +5,8 @@
 // Usage (run from packages/server, on a machine with the embedder-local build and a model cache):
 //   MEASURE_CACHE=/path/to/cache bun scripts/measure-recycle.ts child-process
 //   MEASURE_CACHE=/path/to/cache bun scripts/measure-recycle.ts in-process
+// MEASURE_IDLE_RELEASE_SECONDS=300 enables in-process idle release; MEASURE_IDLE_TAIL=1
+// samples the idle tail at 1, 5 and 10 minutes.
 // MEASURE_MODEL (default nomic-embed-text-v1.5) and MEASURE_DIMS (default 768) pick the model. The
 // budget is the loaded size + 150 MB, as in the #1433 measurement. Child RSS is read through
 // host.snapshot() after each stats() call, so the sample shows what the policy itself sees.
@@ -65,7 +67,12 @@ const host =
         timeoutMs: 600_000,
         idleRecycleSeconds: Number(process.env.MEASURE_IDLE_RECYCLE_SECONDS ?? 0),
       })
-    : createInProcessHost(() => loadLocalEmbedderProvider(init));
+    : createInProcessHost(() =>
+        loadLocalEmbedderProvider({
+          ...init,
+          idleReleaseSeconds: Number(process.env.MEASURE_IDLE_RELEASE_SECONDS ?? 0),
+        }),
+      );
 registerHost(owner, host);
 
 const provider = {

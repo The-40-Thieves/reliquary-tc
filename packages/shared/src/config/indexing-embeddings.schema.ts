@@ -314,6 +314,15 @@ export const EmbeddingsConfigSchema = z.object({
     .describe(
       "Local child-process host only. Zero disables idle recycling (default). A positive interval retires the child after that many seconds without an embed arrival, once its queue is empty and the 30-second recycle debounce permits it. The next embed reloads lazily.",
     ),
+  idleReleaseSeconds: z
+    .number()
+    .int()
+    .nonnegative()
+    .max(2_147_483)
+    .default(0)
+    .describe(
+      "Local in-process host only. Zero retains the loaded session (default). A positive interval disposes the shared model session after all calls using it have completed and it has been idle for that many seconds. The next embed reloads lazily; process RSS may not fall.",
+    ),
   onProviderChange: z
     .enum(["keep", "switch"])
     .default("keep")

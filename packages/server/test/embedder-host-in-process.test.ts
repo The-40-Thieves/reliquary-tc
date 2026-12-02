@@ -161,6 +161,29 @@ describe("EmbedderHost registry", () => {
 });
 
 describe("buildLocalEmbeddingProvider through the host seam", () => {
+  it("threads the opt-in idle interval into the resolved in-process package", async () => {
+    const createEmbeddingProvider = vi.fn(() => ({
+      id: "local:stub",
+      model: "bge-small-en-v1.5",
+      dimensions: 384,
+      idleReleaseSeconds: 300,
+      embed: async () => [[1]],
+    }));
+    const provider = buildLocalEmbeddingProvider(
+      { provider: "local", model: "bge-small-en-v1.5", dimensions: 384, idleReleaseSeconds: 300 },
+      { cacheDir: "/tmp/embedder-host-idle" },
+      async () => ({
+        ok: true,
+        mod: { createEmbeddingProvider },
+        attempts: [],
+        inSourceCheckout: false,
+      }),
+    );
+    expect(await provider.embed(["a"])).toEqual([[1]]);
+    expect(createEmbeddingProvider).toHaveBeenCalledWith(
+      expect.objectContaining({ idleReleaseSeconds: 300 }),
+    );
+  });
   it("keeps the provider id, provider, model and dimensions exactly as before", () => {
     const c: EmbeddingsConfigLike = {
       provider: "local",

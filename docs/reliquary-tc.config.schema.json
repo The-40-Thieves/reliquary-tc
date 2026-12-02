@@ -1321,6 +1321,13 @@
           "minimum": 0,
           "maximum": 2147483
         },
+        "idleReleaseSeconds": {
+          "default": 0,
+          "description": "Local in-process host only. Zero retains the loaded session (default). A positive interval disposes the shared model session after all calls using it have completed and it has been idle for that many seconds. The next embed reloads lazily; process RSS may not fall.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483
+        },
         "onProviderChange": {
           "default": "keep",
           "description": "When embeddings.provider is NOT set and this vault's cache already holds active embeddings from a different provider than the current default, \"keep\" (default) continues using that existing provider/model instead of silently switching and forcing a full re-embed (GH #995). \"switch\" adopts the current default (\"local\") outright, same as a fresh install. An explicit embeddings.provider always wins over this key — setting embeddings.provider: \"local\" explicitly is itself the opt-in to switch.",

@@ -124,6 +124,7 @@ export interface LocalEmbedderCreateOpts {
   model?: string;
   quantized?: boolean;
   threads?: number;
+  idleReleaseSeconds?: number;
   /** The DIRECTORY the package fetches/verifies its pinned weights under, per catalog entry
    *  (`<modelsRoot>/<modelId>/<revision>/`) — see model-fetch.ts's modelDirFor. Optional in the
    *  package's own contract (defaults to its own `models/` dir); registry.ts's production build
@@ -145,6 +146,7 @@ interface LocalEmbedderModule {
     id: string;
     model: string;
     dimensions: number;
+    idleReleaseSeconds?: number;
     embed(texts: string[], opts?: unknown): Promise<number[][]>;
   };
 }
@@ -393,12 +395,18 @@ export function buildLocalEmbeddingProvider(
         // A stale pair (reliquary-tc upgraded, embedder left behind) still loads; say so once at boot.
         const skew = embedderVersionSkew(installedEmbedderVersion());
         if (skew) console.error(`embeddings "local": ${skew}`);
-        return resolution.mod?.createEmbeddingProvider({
+        const provider = resolution.mod?.createEmbeddingProvider({
           model: c.model,
           quantized: c.quantized,
           threads: c.threads,
           modelsRoot,
+          ...(c.idleReleaseSeconds ? { idleReleaseSeconds: c.idleReleaseSeconds } : {}),
         });
+        if (c.idleReleaseSeconds && provider?.idleReleaseSeconds !== c.idleReleaseSeconds)
+          console.error(
+            'embeddings "local": installed embedder does not support the configured idleReleaseSeconds; install the matching embedder',
+          );
+        return provider;
       })() as Promise<{ embed(texts: string[], opts?: unknown): Promise<number[][]> }>;
       // Don't memoize a rejection — a transient failure (package not yet built, model not yet
       // downloadable) must not permanently wedge the provider if the operator fixes it and the
@@ -503,18 +511,24 @@ function localResolutionError<
 /** The local embedder's provider for one set of init options, resolved exactly as
  *  buildLocalEmbeddingProvider resolves it. The embedder child (embeddings/host/child-main.ts) loads
  *  through this. The egress guard runs in the parent before embed() crosses the child protocol. */
-export async function loadLocalEmbedderProvider(opts: EmbedderInitOpts): Promise<LoadedEmbedder> {
+export async function loadLocalEmbedderProvider(
+  opts: EmbedderInitOpts & { idleReleaseSeconds?: number },
+): Promise<LoadedEmbedder> {
   const resolution = await resolveLocalEmbedderModule({}, { cacheDir: opts.cacheDir });
   // The child's stderr is the parent's, so a stale pair is shown on the parent's terminal too.
   const skew = embedderVersionSkew(installedEmbedderVersion());
   if (skew) console.error(`embeddings "local": ${skew}`);
   if (!resolution.ok || !resolution.mod) throw localResolutionError(resolution);
-  return resolution.mod.createEmbeddingProvider({
+  const provider = resolution.mod.createEmbeddingProvider({
     model: opts.model,
     quantized: opts.quantized,
     threads: opts.threads,
     modelsRoot: opts.modelsRoot,
+    ...(opts.idleReleaseSeconds ? { idleReleaseSeconds: opts.idleReleaseSeconds } : {}),
   });
+  if (opts.idleReleaseSeconds && provider.idleReleaseSeconds !== opts.idleReleaseSeconds)
+    throw new Error("installed local embedder does not support idleReleaseSeconds");
+  return provider;
 }
 
 /** doctor-facing probe: whether "local" is buildable right now, independent of whether it is
