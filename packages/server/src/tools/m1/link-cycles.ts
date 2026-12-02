@@ -2,11 +2,7 @@
 import type { ScanSteps } from "../../util/scan-steps";
 import { restrictGraph } from "../link-graph";
 
-/** Work the scan may spend before it stops counting: one unit per node entered, per edge examined,
- *  and per link of each cycle it closes. A typical 20 000-note vault (~60 000 links) needs a small
- *  fraction of it, so a truncated answer means a dense or deep-cycled graph. Measured on Cave on
- *  synthetic 20 000-note graphs with long cycles, the cap is reached in 35-90 ms (about 25-45 ns a
- *  unit), so a dense vault cannot hold the event loop for long even between yields. */
+/** Work budget for cycle scans, including graph preparation, edge visits and reported paths. */
 export const CYCLE_SCAN_WORK_CAP = 2_000_000;
 
 /** find_link_cycles' default bounds, which lint_wiki's cycles check uses as well. */
@@ -37,11 +33,12 @@ export interface CycleScan {
   truncated: boolean;
 }
 
-/** DFS back-edges over one global DFS, so every cycle is found once and rotated to start at the
- *  node the DFS entered first (two back-edges never close the same edge set, so no two reports
- *  share a rotation). Iterative (an explicit stack of neighbour iterators) with a step per node and
- *  per edge, so a drain can hand the event loop back, and a 20 000-deep chain cannot overflow. */
-export function* findLinkCyclesSteps(
+interface CycleEnumeration extends CycleScan {
+  skippedLongerTruncated: boolean;
+}
+
+/** Cheap back-edge sample for health scoring and scheduled lint, not a complete enumeration. */
+export function* findBackEdgeCyclesSteps(
   out: Map<string, Set<string>>,
   opts: CycleScanOptions,
 ): ScanSteps<CycleScan> {
@@ -104,6 +101,204 @@ export function* findLinkCyclesSteps(
     yield;
   }
   return { cycles, total, skippedShorter, skippedLonger, truncated };
+}
+
+type ChargeWork = (units?: number) => boolean;
+type CycleGraph = {
+  nodes: string[];
+  forward: Map<string, Set<string>>;
+  reverse: Map<string, Set<string>>;
+  dead: string[];
+};
+
+function* prepareCycleGraph(
+  out: Map<string, Set<string>>,
+  charge: ChargeWork,
+): ScanSteps<CycleGraph | undefined> {
+  const sortCost = (size: number): number => size * Math.max(1, Math.ceil(Math.log2(size || 1)));
+  if (!charge(sortCost(out.size))) return undefined;
+  const nodes = [...out.keys()].sort();
+  const forward = new Map<string, Set<string>>();
+  const reverse = new Map<string, Set<string>>();
+  for (const node of nodes) {
+    reverse.set(node, new Set());
+    yield;
+  }
+  for (const node of nodes) {
+    const neighbors = out.get(node) as Set<string>;
+    if (!charge(sortCost(neighbors.size) + 1)) return undefined;
+    const edges = new Set<string>();
+    for (const target of [...neighbors].sort()) {
+      if (!charge()) return undefined;
+      const incoming = reverse.get(target);
+      if (incoming) {
+        edges.add(target);
+        incoming.add(node);
+      }
+      yield;
+    }
+    forward.set(node, edges);
+    yield;
+  }
+  const dead: string[] = [];
+  for (const node of nodes) {
+    if (!charge()) return undefined;
+    if (!forward.get(node)?.size || !reverse.get(node)?.size) dead.push(node);
+    yield;
+  }
+  return { nodes, forward, reverse, dead };
+}
+
+// Each removed edge is visited at most twice. Queue only vertices whose degree has reached zero.
+function* peel(
+  { forward, reverse }: CycleGraph,
+  queue: string[],
+  charge: ChargeWork,
+): ScanSteps<boolean> {
+  while (queue.length) {
+    if (!charge()) return false;
+    const node = queue.pop() as string;
+    const outgoing = forward.get(node);
+    const incoming = reverse.get(node);
+    if (!outgoing || !incoming) {
+      yield;
+      continue;
+    }
+    forward.delete(node);
+    reverse.delete(node);
+    for (const target of outgoing) {
+      if (!charge()) return false;
+      const edges = reverse.get(target);
+      if (edges?.delete(node) && !edges.size) queue.push(target);
+      yield;
+    }
+    for (const source of incoming) {
+      if (!charge()) return false;
+      const edges = forward.get(source);
+      if (edges?.delete(node) && !edges.size) queue.push(source);
+      yield;
+    }
+    yield;
+  }
+  return true;
+}
+
+// Shortest return distances in the remaining graph. A path that cannot return within its
+// remaining length cannot close a matching cycle, even if it lies in a dense component.
+function* returnDistances(
+  reverse: CycleGraph["reverse"],
+  start: string,
+  maxDepth: number,
+  charge: ChargeWork,
+): ScanSteps<Map<string, number> | undefined> {
+  const distances = new Map([[start, 0]]);
+  const queue = [start];
+  for (let i = 0; i < queue.length; i++) {
+    if (!charge()) return undefined;
+    const node = queue[i] as string;
+    const distance = (distances.get(node) as number) + 1;
+    if (distance < maxDepth) {
+      for (const source of reverse.get(node) ?? []) {
+        if (!charge()) return undefined;
+        if (!distances.has(source)) {
+          distances.set(source, distance);
+          queue.push(source);
+        }
+        yield;
+      }
+    }
+    yield;
+  }
+  return distances;
+}
+
+/** A pass stops at the requested depth, reporting whether deeper paths remain unexplored. */
+function* enumeratePass(
+  out: Map<string, Set<string>>,
+  maxDepth: number,
+  charge: ChargeWork,
+  onCycle: (path: string[], start: string) => boolean,
+): ScanSteps<{ complete: boolean; depthLimited: boolean }> {
+  const status = { complete: false, depthLimited: false };
+  const graph = yield* prepareCycleGraph(out, charge);
+  if (!graph || !(yield* peel(graph, graph.dead, charge))) return status;
+  const { nodes, forward, reverse } = graph;
+  for (const start of nodes) {
+    if (!charge()) return status;
+    yield;
+    const edges = forward.get(start);
+    if (!edges) continue;
+    const distances = yield* returnDistances(reverse, start, maxDepth, charge);
+    if (!distances) return status;
+    const path = [start];
+    const active = new Set(path);
+    const frames = [edges.values()];
+    while (frames.length) {
+      if (!charge()) return status;
+      const next = (frames[frames.length - 1] as Iterator<string>).next();
+      if (next.done) {
+        frames.pop();
+        active.delete(path.pop() as string);
+      } else if (next.value === start) {
+        if (!charge(path.length) || !onCycle(path, start)) return status;
+      } else if (!active.has(next.value)) {
+        const distance = distances.get(next.value);
+        if (distance === undefined || path.length + distance > maxDepth) {
+          status.depthLimited = true;
+        } else {
+          active.add(next.value);
+          path.push(next.value);
+          frames.push((forward.get(next.value) as Set<string>).values());
+        }
+      }
+      yield;
+    }
+    if (!(yield* peel(graph, [start], charge))) return status;
+  }
+  status.complete = true;
+  return status;
+}
+
+/** Enumerate each simple directed cycle starting from its smallest path. Remove that node
+ * afterwards and peel vertices without incoming or outgoing edges; neither can occur in another
+ * cycle. Count matching and shorter loops first, then count longer ones using the remaining work
+ * budget. The two passes have separate completeness flags. */
+export function* findLinkCyclesSteps(
+  out: Map<string, Set<string>>,
+  opts: CycleScanOptions,
+): ScanSteps<CycleEnumeration> {
+  const result: CycleEnumeration = {
+    cycles: [],
+    total: 0,
+    skippedShorter: 0,
+    skippedLonger: 0,
+    truncated: true,
+    skippedLongerTruncated: true,
+  };
+  let remaining = opts.maxWork;
+  const charge: ChargeWork = (units = 1) => {
+    remaining -= units;
+    return remaining >= 0;
+  };
+  const first = yield* enumeratePass(out, opts.maxLength, charge, (path, start) => {
+    if (path.length < opts.minLength) result.skippedShorter++;
+    else {
+      result.total++;
+      if (result.cycles.length < opts.limit) result.cycles.push([...path, start]);
+    }
+    return opts.countPastLimit || result.cycles.length < opts.limit;
+  });
+  if (!first.complete) return result;
+  result.truncated = false;
+  if (first.depthLimited) {
+    const longer = yield* enumeratePass(out, Infinity, charge, (path) => {
+      if (path.length > opts.maxLength) result.skippedLonger++;
+      return true;
+    });
+    if (!longer.complete) return result;
+  }
+  result.skippedLongerTruncated = false;
+  return result;
 }
 
 /** The graph restricted to notes under `folder`: members outside it, and edges leaving it, are gone. */

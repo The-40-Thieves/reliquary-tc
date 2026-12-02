@@ -1,11 +1,23 @@
 // find_link_cycles (Refs #1332): structural two-note loops skipped by default, a true total and a
 // truncated flag, a work cap for dense graphs, each cycle reported once, and folder scoping.
 import { describe, expect, it } from "vitest";
-import { findLinkCyclesSteps, restrictToFolder } from "../src/tools/m1/link-cycles";
+import {
+  CYCLE_SCAN_WORK_CAP,
+  findLinkCyclesSteps,
+  restrictToFolder,
+} from "../src/tools/m1/link-cycles";
 import { drainSteps } from "../src/util/scan-steps";
 import { makeTestVault } from "./m1-helpers";
 
-type Cycles = { total: number; truncated: boolean; cycles: string[][]; skipped_shorter: number };
+type Cycles = {
+  total: number;
+  truncated: boolean;
+  page_truncated: boolean;
+  cycles: string[][];
+  skipped_shorter: number;
+  skipped_longer: number;
+  skipped_longer_truncated: boolean;
+};
 
 /** Rotate a cycle (its last node repeats the first) so it starts at its smallest node. */
 function canonical(cycle: string[]): string {
@@ -82,6 +94,9 @@ describe("find_link_cycles: each cycle reported once", () => {
       expect(r.ok).toBe(true);
       if (r.ok) {
         const d = r.data as Cycles;
+        expect(d.total).toBe(84);
+        expect(d.skipped_longer_truncated).toBe(false);
+        expect(d.page_truncated).toBe(false);
         expect(d.cycles.length).toBe(d.total);
         expect(new Set(d.cycles.map(canonical)).size).toBe(d.cycles.length);
       }
@@ -114,6 +129,7 @@ describe("find_link_cycles: total and truncated", () => {
         expect(d.total).toBe(4);
         expect(d.cycles.length).toBe(1);
         expect(d.truncated).toBe(false);
+        expect(d.page_truncated).toBe(true);
       }
     } finally {
       v.cleanup();
@@ -147,6 +163,114 @@ describe("find_link_cycles: work cap", () => {
     const capped = scan(3);
     expect(capped.truncated).toBe(true);
     expect(capped.total).toBeLessThan(full.total);
+  });
+
+  it("reports identical ordered counts and pages regardless of graph insertion order", () => {
+    const graph = new Map([
+      ["a", new Set(["b", "c"])],
+      ["b", new Set(["a", "c"])],
+      ["c", new Set(["a", "b"])],
+    ]);
+    const reversed = new Map(
+      [...graph].reverse().map(([p, links]) => [p, new Set([...links].reverse())]),
+    );
+    const run = (g: typeof graph, maxWork: number) =>
+      drainSteps(
+        findLinkCyclesSteps(g, {
+          limit: 2,
+          minLength: 2,
+          maxLength: 2,
+          maxWork,
+          countPastLimit: true,
+        }),
+      );
+    const full = run(graph, Infinity);
+    expect(full).toMatchObject({
+      total: 3,
+      skippedLonger: 2,
+      skippedShorter: 0,
+      truncated: false,
+      cycles: [
+        ["a", "b", "a"],
+        ["a", "c", "a"],
+      ],
+    });
+    expect(run(reversed, Infinity)).toEqual(full);
+    const partialLonger = Array.from({ length: 200 }, (_, cap) => run(graph, cap)).find(
+      (r) => !r.truncated && r.skippedLongerTruncated,
+    );
+    expect(partialLonger).toMatchObject({ total: 3, skippedShorter: 0, truncated: false });
+    for (let cap = 0; cap < 100; cap++) {
+      expect(run(reversed, cap)).toEqual(run(graph, cap));
+    }
+  });
+
+  it("counts every four-vertex subgraph against the explicit list of possible cycles", () => {
+    const nodes = ["a", "b", "c", "d"];
+    const pairs = nodes.flatMap((a) => nodes.filter((b) => b !== a).map((b) => [a, b] as const));
+    // All 6 pairs, 8 oriented triangles and 6 oriented quadrilaterals.
+    const rings = [
+      "aba",
+      "aca",
+      "ada",
+      "bcb",
+      "bdb",
+      "cdc",
+      "abca",
+      "acba",
+      "abda",
+      "adba",
+      "acda",
+      "adca",
+      "bcdb",
+      "bdcb",
+      "abcda",
+      "abdca",
+      "acbda",
+      "acdba",
+      "adbca",
+      "adcba",
+    ].map((r) => [...r]);
+    for (let mask = 0; mask < 2 ** pairs.length; mask++) {
+      const graph = new Map(nodes.map((n) => [n, new Set<string>()]));
+      pairs.forEach(([a, b], i) => {
+        if (mask & (1 << i)) graph.get(a)?.add(b);
+      });
+      const expected = rings.filter((ring) =>
+        ring.slice(1).every((b, i) => graph.get(ring[i] as string)?.has(b)),
+      );
+      const scan = drainSteps(
+        findLinkCyclesSteps(graph, {
+          limit: 50,
+          minLength: 2,
+          maxLength: 4,
+          maxWork: CYCLE_SCAN_WORK_CAP,
+          countPastLimit: true,
+        }),
+      );
+      expect(scan.truncated).toBe(false);
+      expect(scan.total).toBe(expected.length);
+      expect(scan.cycles.map(canonical).sort()).toEqual(expected.map(canonical).sort());
+    }
+  });
+
+  it("finishes a 20,000-note ring and a chain within the production work cap", () => {
+    const count = 20_000;
+    const graph = new Map<string, Set<string>>();
+    for (let i = 0; i < count; i++) graph.set(String(i), new Set([String((i + 1) % count)]));
+    const run = () =>
+      drainSteps(
+        findLinkCyclesSteps(graph, {
+          limit: 10,
+          minLength: 3,
+          maxLength: 10,
+          maxWork: CYCLE_SCAN_WORK_CAP,
+          countPastLimit: true,
+        }),
+      );
+    expect(run()).toMatchObject({ total: 0, skippedLonger: 1, truncated: false });
+    graph.get(String(count - 1))?.clear();
+    expect(run()).toMatchObject({ total: 0, skippedLonger: 0, truncated: false });
   });
 
   it("a dense graph answers through the tool: a full page and a total of at least the page", async () => {
