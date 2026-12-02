@@ -83,6 +83,9 @@ const GetConventionsOutput = z.object({
 /** The effective rules in the wire shape. `withSource` false drops every `source` (concise). */
 function effectiveOf(eff: EffectiveConventions, withSource: boolean) {
   const list = (s: SourcedValues) => (withSource ? s : { values: s.values });
+  // Both placement and allowed-value lists come from the bounded conventions parser.
+  const lists = (values: Record<string, SourcedValues>) =>
+    Object.fromEntries(Object.entries(values).map(([k, s]) => [k, list(s)]));
   const level = (s: SourcedSeverity) => (withSource ? s : { value: s.value });
   const rules = (
     values: Record<string, SourcedValues>,
@@ -90,7 +93,7 @@ function effectiveOf(eff: EffectiveConventions, withSource: boolean) {
     severity: Record<string, SourcedSeverity>,
   ) => ({
     ...(required ? { required: list(required) } : {}),
-    values: Object.fromEntries(Object.entries(values).map(([k, s]) => [k, list(s)])),
+    values: lists(values),
     // Only when set, so a vault with no severity keeps today's exact output.
     ...(Object.keys(severity).length > 0
       ? { severity: Object.fromEntries(Object.entries(severity).map(([k, s]) => [k, level(s)])) }
@@ -100,9 +103,7 @@ function effectiveOf(eff: EffectiveConventions, withSource: boolean) {
     ...(Object.keys(eff.placement ?? {}).length > 0
       ? {
           placement: {
-            types: Object.fromEntries(
-              Object.entries(eff.placement ?? {}).map(([k, s]) => [k, list(s)]),
-            ),
+            types: lists(eff.placement ?? {}),
             ...(eff.placementSeverity ? { severity: level(eff.placementSeverity) } : {}),
           },
         }
