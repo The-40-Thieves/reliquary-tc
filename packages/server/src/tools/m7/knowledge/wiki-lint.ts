@@ -27,7 +27,7 @@ import { readableStoredRow } from "../../../vault/stored-acl-path";
 import { buildLinkGraphSteps, restrictGraph } from "../../link-graph";
 import {
   CYCLE_SCAN_WORK_CAP,
-  findLinkCyclesSteps,
+  findBackEdgeCyclesSteps,
   LINT_CYCLE_MAX_LENGTH,
   LINT_CYCLE_MIN_LENGTH,
 } from "../../m1/link-cycles";
@@ -300,7 +300,7 @@ export async function runWikiLint(
       signal,
     );
     const scan = await drainYielding(
-      findLinkCyclesSteps(
+      findBackEdgeCyclesSteps(
         restrictGraph(g.out, new Set(g.notes.filter((p) => subjectOk(p) && inFolder(p)))),
         {
           limit: input.limitPerCheck + 1,

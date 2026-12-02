@@ -60,7 +60,8 @@ export const SCAN_CALLS: Array<[string, Record<string, unknown>]> = [
   ["find_unresolved_links", { folder: "bulk/f1", response_format: "concise" }],
   ["find_link_cycles", {}],
   ["find_link_cycles", { limit: 3, max_length: 4 }],
-  ["find_link_cycles", { limit: 1000, max_length: 1000 }],
+  // Complete enumeration can discover thousands of long loops; keep the byte fixture small.
+  ["find_link_cycles", { limit: 10, max_length: 1000 }],
   ["get_backlinks", { path: "hub.md" }],
   ["get_backlinks", { path: "ring/r3.md", response_format: "concise" }],
   ["get_backlinks", { path: "hub.md", limit: 4, cursor: "2" }],

@@ -17,6 +17,7 @@ import { scanProvenanceSteps } from "../wiki-scan";
 import { defineTool } from "./define";
 import {
   CYCLE_SCAN_WORK_CAP,
+  findBackEdgeCyclesSteps,
   findLinkCyclesSteps,
   LINT_CYCLE_MAX_LENGTH,
   LINT_CYCLE_MIN_LENGTH,
@@ -73,9 +74,13 @@ const FindLinkCyclesOutput = z.object({
   total: z.number(),
   /** True when the scan's work cap stopped it before every cycle was counted. */
   truncated: z.boolean(),
+  /** True when the reported page omits known cycles. */
+  page_truncated: z.boolean(),
   cycles: z.array(z.array(z.string())),
   /** Cycles found but not reported because they run longer than `max_length` links. */
   skipped_longer: z.number().int(),
+  /** True when the work cap makes skipped_longer a lower bound. */
+  skipped_longer_truncated: z.boolean(),
   /** Cycles found but not reported because they run shorter than `min_length` links. */
   skipped_shorter: z.number().int(),
 });
@@ -204,7 +209,7 @@ export function buildGraphHealthTools(deps: M1Deps): ToolDefinition[] {
         const hubs = g.notes.filter((p) => (g.inn.get(p)?.size ?? 0) >= input.hub_threshold).length;
         const cycles = (
           await drainYielding(
-            findLinkCyclesSteps(g.out, {
+            findBackEdgeCyclesSteps(g.out, {
               limit: 100,
               minLength: 2,
               maxLength: Number.POSITIVE_INFINITY,
@@ -294,8 +299,10 @@ export function buildGraphHealthTools(deps: M1Deps): ToolDefinition[] {
           vault: v.id,
           total: scan.total,
           truncated: scan.truncated,
+          page_truncated: scan.total > scan.cycles.length,
           cycles: scan.cycles,
           skipped_longer: scan.skippedLonger,
+          skipped_longer_truncated: scan.skippedLongerTruncated,
           skipped_shorter: scan.skippedShorter,
         };
       },

@@ -1,6 +1,7 @@
 // The whole-vault link scans were made cooperative (they yield the event loop between notes). This
 // pins that the answers did not move: EXPECTED was captured from the synchronous implementation on
-// the commit before the change, and every call below must still return it byte for byte.
+// the commit before the change, except the intentionally expanded cycle enumeration.
+// Every call below must still return its expected bytes.
 // Regenerate only on an intentional output change: UPDATE_SCAN_EXPECTED=1 vitest run <this file>.
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
