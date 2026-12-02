@@ -513,8 +513,9 @@ function localResolutionError<
  *  through this. The egress guard runs in the parent before embed() crosses the child protocol. */
 export async function loadLocalEmbedderProvider(
   opts: EmbedderInitOpts & { idleReleaseSeconds?: number },
+  resolveModule: typeof resolveLocalEmbedderModule = resolveLocalEmbedderModule,
 ): Promise<LoadedEmbedder> {
-  const resolution = await resolveLocalEmbedderModule({}, { cacheDir: opts.cacheDir });
+  const resolution = await resolveModule({}, { cacheDir: opts.cacheDir });
   // The child's stderr is the parent's, so a stale pair is shown on the parent's terminal too.
   const skew = embedderVersionSkew(installedEmbedderVersion());
   if (skew) console.error(`embeddings "local": ${skew}`);
