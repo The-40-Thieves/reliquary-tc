@@ -37,21 +37,45 @@ interface CycleEnumeration extends CycleScan {
   skippedLongerTruncated: boolean;
 }
 
+function emptyCycleScan(): CycleScan {
+  return {
+    cycles: [],
+    total: 0,
+    skippedShorter: 0,
+    skippedLonger: 0,
+    truncated: false,
+  };
+}
+
+function countBackEdge(
+  stack: string[],
+  target: string,
+  opts: CycleScanOptions,
+  result: CycleScan,
+): number {
+  const index = stack.lastIndexOf(target);
+  if (index < 0) return 0;
+  const links = stack.length - index;
+  if (links > opts.maxLength) result.skippedLonger++;
+  else if (links < opts.minLength) result.skippedShorter++;
+  else {
+    result.total++;
+    if (result.cycles.length < opts.limit) result.cycles.push([...stack.slice(index), target]);
+  }
+  return links;
+}
+
 /** Cheap back-edge sample for health scoring and scheduled lint, not a complete enumeration. */
 export function* findBackEdgeCyclesSteps(
   out: Map<string, Set<string>>,
   opts: CycleScanOptions,
 ): ScanSteps<CycleScan> {
-  const { limit, minLength, maxLength, maxWork, countPastLimit } = opts;
+  const { limit, maxWork, countPastLimit } = opts;
   const state = new Map<string, number>(); // 0 unseen, 1 on-stack, 2 done
   const stack: string[] = [];
   const nexts: Iterator<string>[] = [];
-  const cycles: string[][] = [];
-  let total = 0;
-  let skippedShorter = 0;
-  let skippedLonger = 0;
+  const result = emptyCycleScan();
   let work = 0;
-  let truncated = false;
   const enter = (u: string): void => {
     state.set(u, 1);
     stack.push(u);
@@ -61,14 +85,14 @@ export function* findBackEdgeCyclesSteps(
   outer: for (const n of out.keys()) {
     if ((state.get(n) ?? 0) !== 0) continue;
     if (work >= maxWork) {
-      truncated = true;
+      result.truncated = true;
       break;
     }
     enter(n);
     yield;
     while (stack.length > 0) {
       if (work >= maxWork) {
-        truncated = true;
+        result.truncated = true;
         break outer;
       }
       const nx = (nexts[nexts.length - 1] as Iterator<string>).next();
@@ -82,17 +106,9 @@ export function* findBackEdgeCyclesSteps(
       const w = nx.value;
       const s = state.get(w) ?? 0;
       if (s === 1) {
-        const i = stack.lastIndexOf(w);
-        if (i < 0) continue;
-        const links = stack.length - i;
-        work += links;
-        if (links > maxLength) skippedLonger++;
-        else if (links < minLength) skippedShorter++;
-        else {
-          total++;
-          if (cycles.length < limit) cycles.push([...stack.slice(i), w]);
-          if (!countPastLimit && cycles.length >= limit) break outer;
-        }
+        const before = result.total;
+        work += countBackEdge(stack, w, opts, result);
+        if (result.total > before && !countPastLimit && result.cycles.length >= limit) break outer;
       } else if (s === 0) {
         enter(w);
         yield;
@@ -100,7 +116,7 @@ export function* findBackEdgeCyclesSteps(
     }
     yield;
   }
-  return { cycles, total, skippedShorter, skippedLonger, truncated };
+  return result;
 }
 
 type ChargeWork = (units?: number) => boolean;
@@ -111,13 +127,16 @@ type CycleGraph = {
   dead: string[];
 };
 
+// Code-unit ordering is independent of the machine's locale and preserves canonical rotations.
+const comparePaths = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
 function* prepareCycleGraph(
   out: Map<string, Set<string>>,
   charge: ChargeWork,
 ): ScanSteps<CycleGraph | undefined> {
   const sortCost = (size: number): number => size * Math.max(1, Math.ceil(Math.log2(size || 1)));
   if (!charge(sortCost(out.size))) return undefined;
-  const nodes = [...out.keys()].sort();
+  const nodes = [...out.keys()].sort(comparePaths);
   const forward = new Map<string, Set<string>>();
   const reverse = new Map<string, Set<string>>();
   for (const node of nodes) {
@@ -128,7 +147,7 @@ function* prepareCycleGraph(
     const neighbors = out.get(node) as Set<string>;
     if (!charge(sortCost(neighbors.size) + 1)) return undefined;
     const edges = new Set<string>();
-    for (const target of [...neighbors].sort()) {
+    for (const target of [...neighbors].sort(comparePaths)) {
       if (!charge()) return undefined;
       const incoming = reverse.get(target);
       if (incoming) {
@@ -268,10 +287,7 @@ export function* findLinkCyclesSteps(
   opts: CycleScanOptions,
 ): ScanSteps<CycleEnumeration> {
   const result: CycleEnumeration = {
-    cycles: [],
-    total: 0,
-    skippedShorter: 0,
-    skippedLonger: 0,
+    ...emptyCycleScan(),
     truncated: true,
     skippedLongerTruncated: true,
   };
