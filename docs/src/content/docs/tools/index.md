@@ -216,6 +216,30 @@ a hosted embedding provider refuse those tools outright.
 See the [Tool Catalog](/tools/tool-catalog/) for the per-tool Profile column (generated from
 `tool-profiles.ts`, the single source of truth this table's `full`-only markers also read from).
 
+## Comparing orphan scans
+
+`find_orphans` counts notes with no inbound link from the readable note graph. Its default
+behavior is unchanged. Optional arguments refine a scan:
+
+- `exclude`: up to 64 path globs (for example, `templates/**` or `index.md`). Matching notes <!-- config-path:ignore -->
+  cannot be reported as orphans, but their authored links still count.
+- `ignore_link_sources`: up to 64 path globs (for example, `archive/**`). Inbound links from
+  those sources do not rescue an orphan. Their outgoing links still count for
+  `require_no_outgoing`, and all readable notes remain available for link resolution.
+- `group_by: "folder_pattern"`: split each top-level folder into `date_prefix` (a filename
+  beginning with a `YYYY-MM-DD` shape, followed by the end of the stem or a separator) and
+  `other`. Like `group_by: "folder"`, the groups cover the whole filtered result and their
+  date ranges are filesystem modification times, not provenance dates.
+- `previous_orphans`: supply up to 5,000 paths from a complete earlier scan with the same vault,
+  visibility and filters. The result contains current orphans absent from that list, including
+  existing notes that lost their last inbound link. Keep the same baseline on every page. Paths
+  are compared by their spelling; a rename counts as a new path. The server does not store or
+  authenticate a prior scan, and an incomplete baseline may over-report changes.
+
+All of these options work on the caller's readable graph, not the whole vault if access is
+restricted. Use `get_provenance` on an orphan for recorded writer and time information (requires
+`read:provenance` as well as `read:notes`).
+
 ## Property links (Obsidian parity)
 
 The link tools (`get_outgoing_links`, `get_backlinks`, `find_unresolved_links`, `find_orphans`,

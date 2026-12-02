@@ -134,25 +134,38 @@ export function isExternal(kind: string, target: string): boolean {
 export function* scanOrphansSteps(
   scope: ScanScope,
   warnings: ScanWarnings,
-  opts: { folder?: string | undefined; requireNoOutgoing?: boolean },
+  opts: {
+    folder?: string | undefined;
+    requireNoOutgoing?: boolean;
+    exclude?: string[] | undefined;
+    ignoreLinkSources?: string[] | undefined;
+  },
 ): ScanSteps<string[]> {
   const { root, acl, grantedScopes } = scope;
+  const excludeMatch = (opts.exclude ?? []).map((g) =>
+    globPredicate(g, scope.caseInsensitive ?? false),
+  );
+  const ignoredSources = (opts.ignoreLinkSources ?? []).map((g) =>
+    globPredicate(g, scope.caseInsensitive ?? false),
+  );
   const isRaw = rawPathFilter(scope.rawFolders, scope.caseInsensitive);
   const candidates = (yield* readableNotesSteps(root, acl, grantedScopes, opts.folder)).filter(
     (p) =>
       !isGeneratedWikiPath(p, scope.wikiFolders ?? scope.wikiFolder, scope.caseInsensitive) &&
-      !isRaw(p),
+      !isRaw(p) &&
+      !excludeMatch.some((match) => match(p)),
   );
   const all = yield* readableNotesSteps(root, acl, grantedScopes);
   const index = buildVaultIndex(all);
   const linkedTo = new Set<string>();
   const hasOutgoing = new Set<string>();
   for (const p of all) {
+    const sourceIgnored = ignoredSources.some((match) => match(p));
     for (const l of linksOf(root, p, warnings)) {
       if (l.inCodeblock) continue;
       const r = resolveTarget(index, l.target);
       if (r.resolved && r.target_path && r.target_path !== p) {
-        linkedTo.add(r.target_path);
+        if (!sourceIgnored) linkedTo.add(r.target_path);
         hasOutgoing.add(p);
       }
     }
