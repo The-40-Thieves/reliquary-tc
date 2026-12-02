@@ -58,6 +58,7 @@ To choose explicitly, or to pick a different catalog model:
 | `threads` | int, unset | onnxruntime-node intra-/inter-op thread count override. Unset does NOT leave this to the runtime's own default (GH #995) — it caps the intra-op pool to a quarter of the host's available CPU cores (minimum 1), sets inter-op threads to 1, and disables ORT thread spinning. An explicit value overrides that default outright for both intra- and inter-op. |
 | `host` | `"in-process"` or `"child-process"`, `"in-process"` | Where the local model runs. `"in-process"` (default) runs it inside the server process. `"child-process"` runs it in a child process the server starts on the first embed and stops when the embedder is recycled or closed, so the model's memory can return to the OS. It applies only to `provider: "local"`: any other provider with `"child-process"` is refused, except that a vault whose existing index was kept on another provider falls back to `"in-process"` with a warning. A child that dies is retried once; three deaths within 60 s refuse embeds for 60 s. The cost: until the recycle policy runs, the parent and child together hold about the same memory as in-process (or a little more). The gain is that the child can be stopped to return its memory. Right after a respawn the child's memory is unknown until its first stats reply, so `server_health` reports `over_budget` as `null` until then. |
 | `idleRecycleSeconds` | nonnegative integer, `0` | Local child-process only. Set to `300` for a five-minute idle interval. The child is retired once there is no queued or in-flight work and the interval since the last embed arrival has elapsed, subject to the existing 30-second recycle debounce. Zero disables the timer. The next embed loads the model again. This does not release in-process native memory. |
+| `idleReleaseSeconds` | nonnegative integer, `0` | Local in-process only. Set to `300` to dispose the model session after five minutes with no active embedding calls. The next embed reloads it. Providers with matching model options and idle interval share one session; different intervals use separate sessions. This releases session resources, not necessarily process RSS (the allocator may retain memory). Requires the matching local embedder package. |
 | `dimensions` | int, model-native | Set automatically from `model` (768 for nomic-embed-text-v1.5, 384 for the smaller MiniLM/bge-small entries) — only override this if you also set `truncate` (see [Embedding model migration](/configuration/embedding-model-migration/)). |
 
 ### Model choice: measured, not assumed {#model-choice-measured-not-assumed}
@@ -219,7 +220,17 @@ MemorySwapMax=256M
 These values are illustrative, not universal defaults. The cgroup also includes other processes and
 page cache. Inspect the cgroup files `memory.events`, `memory.peak` and the health/Prometheus samples over representative {/* config-path:ignore */}
 traffic. Doctor's memory-pressure check evaluates its own cgroup and any kernel-recorded lifetime
-peak, not a separately launched daemon or a persisted peak from a destroyed cgroup.
+peak. On Linux under systemd, the cache leader also records its process VmHWM every 30 seconds
+and on graceful shutdown, when the config file and service cgroup identify the same instance.
+The cache retains two invocation samples, not an unbounded log. The previous invocation's
+observed peak is a lower bound after an unclean exit, not a kernel lifetime peak.
+
+Run doctor within the same service scope and with the same config (for example as a systemd
+`ExecStartPre` check) to compare that previous invocation's observed peak against the current
+limit. An ordinary shell outside the unit cannot make that comparison. Missing samples,
+unsupported platforms, and a different service sharing the cache are reported as unavailable.
+The cache retains history for only the most recently sampled service, and the persisted
+diagnostic is not returned through vault tools.
 
 ## Hosted and self-hosted providers {#hosted-and-self-hosted-providers}
 

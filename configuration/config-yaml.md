@@ -68,6 +68,7 @@ until this generator existed, by which point five entire defaulted blocks had go
     "quantized": true,
     "host": "in-process",
     "idleRecycleSeconds": 0,
+    "idleReleaseSeconds": 0,
     "onProviderChange": "keep"
   },
   "network": {
