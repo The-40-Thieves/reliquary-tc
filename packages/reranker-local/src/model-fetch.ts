@@ -2,8 +2,8 @@
 // index.ts's loadSession and scripts/fetch-model.mjs so they can't drift on what "verified" means.
 // Not imported anywhere in a way that reaches the network at import time — only when CALLED.
 import { createHash } from "node:crypto";
-import { createWriteStream, type Dirent } from "node:fs";
-import { lstat, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import type { Dirent } from "node:fs";
+import { lstat, mkdir, open, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { MODEL_ID, MODEL_REVISION, PINNED_FILES, type PinnedFile } from "./model-info.js";
 
@@ -353,7 +353,7 @@ async function downloadAndVerifyInto(finalDir: string, resolved: ResolvedSpec): 
     try {
       for (const f of pinnedFiles) {
         const url = `https://huggingface.co/${modelId}/resolve/${revision}/${f.path}`;
-        await downloadFile(fetchFn, url, join(tmpDir, f.path));
+        await downloadFile(fetchFn, url, join(tmpDir, f.path), f.sizeBytes);
       }
       // Same hardened check verifyModelDir runs on finalDir at publish time and in assertVerified.
       const results = await verifyModelDir(tmpDir, { pinnedFiles });
@@ -406,28 +406,57 @@ function hostnameOf(urlString: string): string {
  *  headers, not an opaque redirect). A relative Location resolves against the CURRENT url; a small
  *  bounded hop count refuses a malicious redirect loop rather than following indefinitely. */
 const MAX_REDIRECT_HOPS = 5;
+const DOWNLOAD_HEADERS_MS = 60_000;
+const DOWNLOAD_IDLE_MS = 60_000;
+// Allow the largest catalog export (~547 MB) on a slow but progressing connection.
+const DOWNLOAD_TOTAL_MS = 30 * 60_000;
+
+export function armDownloadDeadline(
+  controller: AbortController,
+  ms: number,
+  phase: string,
+): () => void {
+  const timer = setTimeout(
+    () => controller.abort(new Error(`download ${phase} deadline exceeded`)),
+    ms,
+  );
+  return () => clearTimeout(timer);
+}
+
+export function checkedDownloadBytes(
+  received: number,
+  chunkSize: number,
+  expected: number,
+): number {
+  const next = received + chunkSize;
+  if (next > expected) throw new Error(`download size exceeds expected ${expected} bytes`);
+  return next;
+}
 
 async function fetchFollowingAllowedRedirects(
   fetchFn: typeof fetch,
   url: string,
+  controller: AbortController,
 ): Promise<Response> {
   let currentUrl = url;
   for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop++) {
-    const res = await fetchFn(currentUrl, { redirect: "manual" });
-    const isRedirect = res.status >= 300 && res.status < 400;
-    if (!isRedirect) {
-      // The final, actually-connected-to host is currentUrl's own — res.url is not trusted here.
-      const finalHost = hostnameOf(currentUrl);
-      if (!isAllowedDownloadHost(finalHost)) {
-        throw new Error(
-          `refused: response from an unexpected host "${finalHost}" (not huggingface.co/hf.co or a subdomain) fetching ${url}`,
-        );
-      }
-      return res;
+    const finalHost = hostnameOf(currentUrl);
+    if (!isAllowedDownloadHost(finalHost)) {
+      throw new Error(`refused: unexpected host "${finalHost}" fetching ${url}`);
     }
+    controller.signal.throwIfAborted();
+    const clearHeaders = armDownloadDeadline(controller, DOWNLOAD_HEADERS_MS, "headers");
+    let res: Response;
+    try {
+      res = await fetchFn(currentUrl, { redirect: "manual", signal: controller.signal });
+    } finally {
+      clearHeaders();
+    }
+    if (res.status < 300 || res.status >= 400) return res;
     const location = res.headers.get("location");
+    await res.body?.cancel().catch(() => undefined);
     if (!location) {
-      throw new Error(`GET ${currentUrl} -> ${res.status} redirect with no Location header`);
+      throw new Error(`GET ${url} -> ${res.status} redirect with no Location header`);
     }
     const nextUrl = new URL(location, currentUrl).toString();
     const nextHost = hostnameOf(nextUrl);
@@ -441,27 +470,86 @@ async function fetchFollowingAllowedRedirects(
   throw new Error(`refused: too many redirects (> ${MAX_REDIRECT_HOPS}) fetching ${url}`);
 }
 
-async function downloadFile(fetchFn: typeof fetch, url: string, destPath: string): Promise<void> {
-  await mkdir(dirname(destPath), { recursive: true });
-  const res = await fetchFollowingAllowedRedirects(fetchFn, url);
-  if (!res.ok || !res.body) {
-    throw new Error(`GET ${url} -> ${res.status} ${res.statusText}`);
-  }
-  await new Promise<void>((resolve, reject) => {
-    const out = createWriteStream(destPath);
-    // Response.body is a web ReadableStream; piped via the async iterator to keep this module's
-    // only dependency the Node std lib.
-    (async () => {
-      try {
-        for await (const chunk of res.body as AsyncIterable<Uint8Array>) out.write(chunk);
-        out.end();
-      } catch (e) {
-        reject(e);
+async function writeDownloadBody(
+  body: ReadableStream<Uint8Array>,
+  destPath: string,
+  expected: number,
+  controller: AbortController,
+): Promise<void> {
+  const reader = body.getReader();
+  const cancel = () => {
+    void reader.cancel().catch(() => undefined);
+  };
+  controller.signal.addEventListener("abort", cancel, { once: true });
+  try {
+    controller.signal.throwIfAborted();
+    const out = await open(destPath, "wx");
+    try {
+      let received = 0;
+      for (;;) {
+        controller.signal.throwIfAborted();
+        const clearIdle = armDownloadDeadline(controller, DOWNLOAD_IDLE_MS, "body idle");
+        let chunk: Awaited<ReturnType<typeof reader.read>>;
+        try {
+          chunk = await reader.read();
+        } finally {
+          clearIdle();
+        }
+        controller.signal.throwIfAborted();
+        if (chunk.done) break;
+        received = checkedDownloadBytes(received, chunk.value.byteLength, expected);
+        // Await the complete write before reading again, including on slow disks.
+        await out.writeFile(chunk.value);
       }
-    })();
-    out.on("finish", resolve);
-    out.on("error", reject);
-  });
+      if (received !== expected) {
+        throw new Error(`download size ${received} != expected ${expected} bytes`);
+      }
+    } finally {
+      await out.close();
+    }
+  } finally {
+    controller.signal.removeEventListener("abort", cancel);
+    await reader.cancel().catch(() => undefined);
+    reader.releaseLock();
+  }
+}
+
+async function downloadFile(
+  fetchFn: typeof fetch,
+  url: string,
+  destPath: string,
+  expected: number,
+): Promise<void> {
+  await mkdir(dirname(destPath), { recursive: true });
+  const controller = new AbortController();
+  const clearTotal = armDownloadDeadline(controller, DOWNLOAD_TOTAL_MS, "total");
+  let res: Response | undefined;
+  try {
+    res = await fetchFollowingAllowedRedirects(fetchFn, url, controller);
+    controller.signal.throwIfAborted();
+    if (!res.ok || !res.body) {
+      throw new Error(`GET ${url} -> ${res.status} ${res.statusText}`);
+    }
+    const length = res.headers.get("content-length");
+    const encoding = res.headers.get("content-encoding");
+    // Fetch decodes compressed responses, so only identity length describes the bytes we write.
+    if (
+      length !== null &&
+      (!encoding || encoding.toLowerCase() === "identity") &&
+      (!/^\d+$/.test(length) || Number(length) !== expected)
+    ) {
+      throw new Error(`download Content-Length does not match expected size ${expected}`);
+    }
+    await writeDownloadBody(res.body, destPath, expected, controller);
+    controller.signal.throwIfAborted();
+  } catch (error) {
+    controller.signal.throwIfAborted();
+    throw error;
+  } finally {
+    clearTotal();
+    controller.abort();
+    await res?.body?.cancel().catch(() => undefined);
+  }
 }
 
 /** The provider's first-use fetch — called from index.ts's `loadSession` on the first `rerank()`

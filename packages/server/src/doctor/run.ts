@@ -1,6 +1,7 @@
 // THE-521 — assembling and running the default doctor check set.
 import type { BridgeStateReport } from "../bridge";
 import type { CapabilityProfile } from "../capability";
+import type { EmbedderHostView } from "../embeddings/host/diagnostics";
 import { embeddingsProviderNames, rerankerProviderNames } from "../providers/registry";
 import type { LinuxMemory } from "../util/linux-memory";
 import { type AuthAsView, authAsCheck } from "./auth-as";
@@ -53,6 +54,7 @@ import { type CitationJudgeView, citationJudgeCheck } from "./citation-judge";
 import { type ConflictCopiesView, conflictCopiesCheck } from "./conflict-copies";
 import { type DbSpaceView, dbSpaceCheck } from "./db-space";
 import { type DeadPathGlobsView, deadPathGlobsCheck } from "./dead-path-globs";
+import { embedderHostCheck } from "./embedder-host";
 import { type EmbeddingIntegrityView, embeddingIntegrityCheck } from "./embedding-integrity";
 import { type EmbeddingsBuildableView, embeddingsBuildableCheck } from "./embeddings-buildable";
 import { type EntryPointsView, entryPointsCheck } from "./entrypoints";
@@ -116,6 +118,7 @@ export interface DoctorConfigView {
    *  answer whether the optional @the-40-thieves/reliquary-tc-embedder-local package actually
    *  resolves. Optional, same reasoning as retrieval/snapshots above. */
   embeddingsBuildable?: EmbeddingsBuildableView;
+  embedderHost?: EmbedderHostView;
   /** THE-696: notes_fts availability, plus an optional integrity probe under `--probe`. Optional,
    *  same reasoning as retrieval/snapshots above. */
   notesFts?: NotesFtsView;
@@ -238,6 +241,7 @@ export async function assembleDoctorReport(opts: AssembleOptions): Promise<Docto
   // provider — now the schema DEFAULT, so "no known build blocker" would be a lie without this.
   if (config.embeddingsBuildable) checks.push(embeddingsBuildableCheck(config.embeddingsBuildable));
   if (config.linuxMemory) checks.push(memoryPressureCheck(config.linuxMemory));
+  if (config.embedderHost) checks.push(embedderHostCheck(config.embedderHost));
   // THE-696: notes_fts soundness. health.fts_enabled reports AVAILABILITY and stayed true while the
   // live index was malformed and silently serving partial answers — the same configured-vs-verified
   // gap THE-688 closed for the embeddings provider.

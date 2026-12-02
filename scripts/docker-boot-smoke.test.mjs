@@ -359,7 +359,7 @@ test("Dockerfile publishes the HTTP/data contract and pins the shared health rul
 test("Dockerfile -git target derives from the runtime stage; the untargeted build stays the runtime", () => {
   const dockerfile = readFileSync(fileURLToPath(new URL("../Dockerfile", import.meta.url)), "utf8");
   // The version itself is check-bun-version-coherence.mjs's job; this test pins the stage layout.
-  assert.match(dockerfile, /^FROM oven\/bun:\d+\.\d+\.\d+-slim AS runtime$/m);
+  assert.match(dockerfile, /^FROM oven\/bun:\d+\.\d+\.\d+-slim@sha256:[0-9a-f]{64} AS runtime$/m);
   assert.match(dockerfile, /^FROM runtime AS git$/m);
   // The last stage is the default build target: it must be the runtime image, not the -git variant.
   const fromLines = dockerfile.split("\n").filter((line) => /^FROM\s/.test(line));

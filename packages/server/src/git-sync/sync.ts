@@ -1,5 +1,6 @@
 import { lstat } from "node:fs/promises";
 import { join } from "node:path";
+import { encodeGitDiagnostic } from "./diagnostics";
 import type { GitSyncConfig } from "./env";
 import type { GitCommandError, GitRunner } from "./git";
 import type { StatusStore } from "./status";
@@ -151,12 +152,12 @@ export class GitSync {
   }
 
   private async recordError(error: unknown): Promise<void> {
-    const message = this.runner.redact(error);
+    const message = encodeGitDiagnostic(this.runner.redact(error));
     let head: string | null = null;
     const result = await this.runner.tryRun(["rev-parse", "HEAD"]);
     if (result.ok) head = result.stdout.trim();
     await this.status.update({ lastError: message, ...(head ? { head } : {}) });
-    this.logger(`[git-sync] error ${message.replace(/[\r\n]+/g, " ")}`);
+    this.logger(`[git-sync] error ${message}`);
   }
 
   private async pushWithRetries(): Promise<void> {

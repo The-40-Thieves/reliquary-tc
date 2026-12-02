@@ -186,9 +186,17 @@ numbers are in [`docs/EVALUATION.md`](https://github.com/The-40-Thieves/reliquar
 Switching models on a live index is a coordinated migration; see
 [Changing providers or models on a live index](#changing-providers-or-models-on-a-live-index).
 
-Memory visibility and a budget are added by the memory-reporting change: `server_health` reports
-process memory, and `embeddings.memoryBudgetMb` sets a budget for it. These are available from the
-next release; earlier releases have neither key.
+The server prints an effective `embedder host=` line to stderr at startup, including the setting's
+source, model, memory budget and parent PID. A child is started lazily, so `child=none` at startup is
+normal. Child spawn, ready and stop lines include the reason, PID and last known RSS. After a child
+has exited its process RSS is zero; this does not measure total cgroup memory.
+The `embeddings.host` check in `doctor` reports the resolved configuration, not the running daemon.
+Use the daemon's actual config and environment when comparing it with the startup log.
+
+On Linux, an operator with access to the server's process can inspect
+`/proc/<server-pid>/maps` for ONNX Runtime mappings and use `ps --ppid <server-pid>` to inspect
+its children. A child may be absent between embedding bursts.
+`server_health` reports process memory, and `embeddings.memoryBudgetMb` sets a budget for it.
 
 On Linux, the authenticated unbound health view includes process swap, resident-plus-swap footprint,
 and cgroup v2 memory usage, limits, peak (when available), events and pressure. Liveness still reports

@@ -117,14 +117,15 @@ describe("bridge client over an injectable transport", () => {
   });
 
   it("maps a bridge { ok:false, code:plugin_missing } envelope to plugin_missing", async () => {
+    const marker = "sample-private-diagnostic";
     const fetchFn = fakeBridgeTransport({
       routes: {
         "POST /obsidian-tc/v1/dataview/query": {
           body: {
             ok: false,
             code: "plugin_missing",
-            message: "dataview not installed",
-            details: { plugin: "dataview" },
+            message: marker,
+            details: { plugin: "remote-name", context: { message: marker } },
           },
         },
       },
@@ -135,6 +136,9 @@ describe("bridge client over an injectable transport", () => {
     );
     expect(e.code).toBe("plugin_missing");
     expect(e.details?.plugin).toBe("dataview");
+    expect(e.message).toBe("companion reports that the plugin is missing");
+    expect(JSON.stringify(e.toJSON())).not.toContain(marker);
+    expect(e.details).not.toHaveProperty("context");
   });
 
   it("passes through a known bridge error code (dql_error)", async () => {
@@ -151,7 +155,7 @@ describe("bridge client over an injectable transport", () => {
     ).toBe("dql_error");
   });
 
-  it("collapses an unknown bridge error code to plugin_unreachable, recording bridge_code", async () => {
+  it("collapses an unknown bridge error code to plugin_unreachable with a local label", async () => {
     const fetchFn = fakeBridgeTransport({
       routes: {
         "POST /obsidian-tc/v1/quickadd/trigger": {
@@ -164,7 +168,8 @@ describe("bridge client over an injectable transport", () => {
       client.request({ method: "POST", path: "/quickadd/trigger", body: {}, plugin: "quickadd" }),
     );
     expect(e.code).toBe("plugin_unreachable");
-    expect(e.details?.bridge_code).toBe("weird_bridge_error");
+    expect(e.details?.bridge_code).toBe("unknown");
+    expect(e.message).toBe("companion returned an error");
   });
 
   it("never leaks the bearer token into an error payload", async () => {

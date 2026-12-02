@@ -67,7 +67,15 @@ export function basePackageManifest(version, keys) {
       "./package.json": "./package.json",
       "./runtime-pins.json": "./runtime-pins.json",
     },
-    files: ["index.mjs", "embedder.mjs", "runtime-pins.json", "README.md", "LICENSE", "NOTICE"],
+    files: [
+      "index.mjs",
+      "embedder.mjs",
+      "embedder-runtime-integrity.mjs",
+      "runtime-pins.json",
+      "README.md",
+      "LICENSE",
+      "NOTICE",
+    ],
     engines: { node: ">=24" },
     publishConfig: { access: "public" },
     repository: REPOSITORY,
@@ -122,6 +130,10 @@ export function assembleBasePackage(
   const dir = freshDir(join(outDir, "base"));
   copyFileSync(entryFile, join(dir, "index.mjs"));
   copyFileSync(bundleFile, join(dir, "embedder.mjs"));
+  copyFileSync(
+    new URL("./embedder-runtime-integrity.mjs", import.meta.url),
+    join(dir, "embedder-runtime-integrity.mjs"),
+  );
   copyFileSync(readme, join(dir, "README.md"));
   copyFileSync(license, join(dir, "LICENSE"));
   copyFileSync(notice, join(dir, "NOTICE"));

@@ -4,6 +4,7 @@ import {
   buildAuthorizeUrl,
   CallbackError,
   checkCallback,
+  parseAuthorizationEndpoint,
   randomToken,
   s256Challenge,
 } from "./oauth.mjs";
@@ -18,6 +19,32 @@ const CALLBACK = {
   issuer: "https://vault.example.com",
   issParameterSupported: true,
 };
+
+test("authorization endpoint policy permits HTTPS and explicit loopback HTTP", () => {
+  for (const endpoint of [
+    ENDPOINT,
+    "http://localhost:8765/oauth/authorize",
+    "http://127.0.0.1:8765/oauth/authorize",
+    "http://[::1]:8765/oauth/authorize",
+  ]) {
+    assert.equal(parseAuthorizationEndpoint(endpoint).href, endpoint);
+  }
+});
+
+test("authorization endpoint policy refuses unsupported URL types", () => {
+  for (const endpoint of [
+    "http://example.invalid/authorize",
+    "file:///example",
+    "data:,",
+    "javascript:",
+    "https://sample@example.invalid/authorize",
+    "https://example.invalid/authorize#fragment",
+    "https://example.invalid/authorize#",
+    "/authorize",
+  ]) {
+    assert.throws(() => parseAuthorizationEndpoint(endpoint), /authorization endpoint/u);
+  }
+});
 
 test("PKCE S256 challenge matches the RFC 7636 Appendix B vector", async () => {
   assert.equal(await s256Challenge(RFC_VERIFIER), RFC_CHALLENGE);
@@ -62,6 +89,19 @@ test("authorize URL adds scope only when one is given", () => {
   assert.equal(new URL(buildAuthorizeUrl(base)).searchParams.has("scope"), false);
   const scoped = new URL(buildAuthorizeUrl({ ...base, scope: "read:notes" }));
   assert.equal(scoped.searchParams.get("scope"), "read:notes");
+});
+
+test("authorize URL keeps existing endpoint query parameters", () => {
+  const url = buildAuthorizeUrl({
+    authorizationEndpoint: `${ENDPOINT}?tenant=example`,
+    clientId: "client-1",
+    redirectUri: "http://localhost:8000/",
+    state: "st-1",
+    codeChallenge: RFC_CHALLENGE,
+    resource: "https://vault.example.com/mcp",
+  });
+  assert.equal(url.searchParams.get("tenant"), "example");
+  assert.equal(url.searchParams.get("response_type"), "code");
 });
 
 test("callback check returns the code when state and iss match", () => {

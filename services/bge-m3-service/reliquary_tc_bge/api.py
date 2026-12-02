@@ -21,6 +21,7 @@ from .contracts import (
 )
 from .health import Readiness
 from .model import BgeM3Encoder
+from .request_limits import RequestBodyLimit, rerank_text_error
 from .reranker import BgeReranker
 
 settings = load_settings()
@@ -53,6 +54,7 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="reliquary-tc bge-m3-service", version="0.1.0", lifespan=lifespan)
+app.add_middleware(RequestBodyLimit, max_bytes=lambda: settings.max_request_body_bytes)
 
 
 def require_auth(authorization: str | None = Header(default=None)) -> None:
@@ -155,6 +157,14 @@ async def rerank(req: RerankRequest) -> RerankResponse:
         raise HTTPException(
             status_code=413, detail=f"too many documents (max {settings.max_rerank_documents})"
         )
+    reason = rerank_text_error(
+        req.query,
+        req.documents,
+        max_text_chars=settings.max_text_chars,
+        max_total_chars=settings.max_rerank_chars,
+    )
+    if reason is not None:
+        raise HTTPException(status_code=413, detail=reason)
     scheduler: Scheduler = _state["scheduler"]  # type: ignore[assignment]
     reranker = await _reranker()
     try:

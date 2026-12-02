@@ -19,6 +19,7 @@ import type { CallerContext } from "./registry";
 /** The caller half of a task-call payload: JSON, so it can sit in a job row. */
 export interface CallerSnapshot {
   caller: string | null;
+  taskCaller?: string;
   authenticated: boolean;
   /** `grantedScopes`, as the array a JSON payload can hold. */
   scopes: string[];
@@ -28,6 +29,7 @@ export interface CallerSnapshot {
   idempotencyKeyHeader?: string;
   persona?: string;
   authVerified?: boolean;
+  authClient?: string;
   claimedProvenance?: ClaimedProvenance;
   toolVisibility?: ToolVisibilityConfig;
   clientInfo?: ClientInfo;
@@ -72,6 +74,7 @@ const BY_DISPATCH = "set by dispatch itself during the worker's own call";
  */
 export const CALLER_CONTEXT_DISPOSITION: Record<keyof CallerContext, Disposition> = {
   caller: carried,
+  taskCaller: carried,
   authenticated: carried,
   grantedScopes: carried,
   vaultId: carried,
@@ -80,6 +83,7 @@ export const CALLER_CONTEXT_DISPOSITION: Record<keyof CallerContext, Disposition
   idempotencyKeyHeader: carried,
   persona: carried,
   authVerified: carried,
+  authClient: carried,
   claimedProvenance: carried,
   toolVisibility: carried,
   clientInfo: carried,
@@ -126,6 +130,7 @@ export const CALLER_CONTEXT_DISPOSITION: Record<keyof CallerContext, Disposition
 export function snapshotCaller(ctx: CallerContext): CallerSnapshot {
   return {
     caller: ctx.caller,
+    ...(ctx.taskCaller !== undefined ? { taskCaller: ctx.taskCaller } : {}),
     authenticated: ctx.authenticated,
     scopes: [...ctx.grantedScopes],
     vaultId: ctx.vaultId,
@@ -136,6 +141,7 @@ export function snapshotCaller(ctx: CallerContext): CallerSnapshot {
       : {}),
     ...(ctx.persona !== undefined ? { persona: ctx.persona } : {}),
     ...(ctx.authVerified !== undefined ? { authVerified: ctx.authVerified } : {}),
+    ...(ctx.authClient !== undefined ? { authClient: ctx.authClient } : {}),
     ...(ctx.claimedProvenance !== undefined ? { claimedProvenance: ctx.claimedProvenance } : {}),
     ...(ctx.toolVisibility !== undefined ? { toolVisibility: ctx.toolVisibility } : {}),
     ...(ctx.clientInfo !== undefined ? { clientInfo: ctx.clientInfo } : {}),
@@ -151,6 +157,7 @@ export function snapshotCaller(ctx: CallerContext): CallerSnapshot {
 export function restoreCaller(s: CallerSnapshot, runtime: WorkerRuntime): CallerContext {
   return {
     caller: s.caller,
+    ...(s.taskCaller !== undefined ? { taskCaller: s.taskCaller } : {}),
     authenticated: s.authenticated === true,
     // EXACTLY the enqueue-time grant. Not the server's, not a superset, not re-read.
     grantedScopes: new Set(s.scopes),
@@ -162,6 +169,7 @@ export function restoreCaller(s: CallerSnapshot, runtime: WorkerRuntime): Caller
       : {}),
     ...(s.persona !== undefined ? { persona: s.persona } : {}),
     ...(s.authVerified !== undefined ? { authVerified: s.authVerified } : {}),
+    ...(s.authClient !== undefined ? { authClient: s.authClient } : {}),
     ...(s.claimedProvenance !== undefined ? { claimedProvenance: s.claimedProvenance } : {}),
     ...(s.toolVisibility !== undefined ? { toolVisibility: s.toolVisibility } : {}),
     ...(s.clientInfo !== undefined ? { clientInfo: s.clientInfo } : {}),

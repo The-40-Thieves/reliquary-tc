@@ -36,6 +36,16 @@ describe("Domain 9: Attachments", () => {
         expect(png?.mime).toBe("image/png");
         expect(png?.reference_count).toBe(1);
       }
+      const filtered = await v.call("list_attachments", {
+        vault: "test",
+        extensions: [".PDF"],
+      });
+      expect(filtered).toMatchObject({
+        ok: true,
+        data: { total_returned: 1, attachments: [{ path: "b.pdf", mime: "application/pdf" }] },
+      });
+      const empty = await v.call("list_attachments", { vault: "test", extensions: [] });
+      expect(empty).toMatchObject({ ok: true, data: { total_returned: 0, attachments: [] } });
     } finally {
       v.cleanup();
     }

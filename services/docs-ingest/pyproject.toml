@@ -9,14 +9,14 @@ description = "Vendor/external-docs ingestion for reliquary-tc: a Docling/crawl4
 requires-python = ">=3.14"
 dependencies = [
     "pydantic>=2.13",
+    "httpx>=0.28.1",
 ]
 
 [project.optional-dependencies]
 # Live parse/extract backends, imported lazily so the router + writer core and its tests need
 # none of them. Docling parses PDFs/Office; LangExtract does the grounded structured extraction.
-# Web pages go to a self-hosted crawl4ai server over plain HTTP (urllib), so there is deliberately
-# no client library here — the previous firecrawl-py backend was a metered hosted API that took
-# every web ingest down with HTTP 402 when credits ran out.
+# Web pages go to a self-hosted crawl4ai server over HTTP, using httpx to enforce a total deadline
+# and stream a bounded response. No hosted crawler SDK or metered service is required.
 # LangExtract's OpenAI provider imports the `openai` package lazily, and it is not a hard
 # dependency of langextract itself -- pull it in via langextract's own `openai` extra so the
 # provider that talks to an OpenAI-compatible gateway such as LiteLLM actually has a client.

@@ -394,7 +394,14 @@ const scenarios: Scenario[] = [
         },
       };
     },
-    expectedTrace: ["input_schema", "acl_resolver", "vault_kind_resolver", "precheck", "episode"],
+    expectedTrace: [
+      "input_schema",
+      "acl_resolver",
+      "vault_kind_resolver",
+      "precheck",
+      "root_resolver",
+      "episode",
+    ],
     expectedOk: true,
   },
   {

@@ -14,6 +14,7 @@
 // "first sync all of a user's historical data by passing no parameters ... then use pageCursor
 // until there are no pages left. Later ... pass updatedAfter as the time you last pulled data."
 import type { CanonicalHighlight, CanonicalHighlightSource } from "./highlight-import";
+import { fetchImportJson, ReadwiseImportBudget } from "./import-http";
 
 const EXPORT_URL = "https://readwise.io/api/v2/export/";
 
@@ -90,23 +91,32 @@ export async function fetchReadwiseHighlights(
 ): Promise<CanonicalHighlightSource[]> {
   const fetchFn = opts.fetchFn ?? fetch;
   const items: CanonicalHighlightSource[] = [];
+  const budget = new ReadwiseImportBudget();
   let pageCursor: string | undefined;
   for (;;) {
     const url = new URL(EXPORT_URL);
     if (opts.updatedAfter) url.searchParams.set("updatedAfter", opts.updatedAfter);
     if (pageCursor) url.searchParams.set("pageCursor", pageCursor);
 
-    const res = await fetchFn(url.toString(), {
-      method: "GET",
-      headers: { Authorization: `Token ${token}` },
+    const { body, bytes } = await fetchImportJson<ReadwiseExportResponse>({
+      url: url.toString(),
+      fetchFn,
+      init: { method: "GET", headers: { Authorization: `Token ${token}` } },
+      ...budget.nextRequest(),
+      httpError: (status) =>
+        new ReadwiseApiError(`Readwise export request failed: ${status}`, status),
     });
-    if (!res.ok) {
-      throw new ReadwiseApiError(
-        `Readwise export request failed: ${res.status} ${res.statusText}`,
-        res.status,
-      );
+    if (
+      !Array.isArray(body.results) ||
+      (body.nextPageCursor != null && typeof body.nextPageCursor !== "string")
+    ) {
+      throw new Error("invalid Readwise export response");
     }
-    const body = (await res.json()) as ReadwiseExportResponse;
+    const records = body.results.reduce((count, book) => {
+      if (!Array.isArray(book.highlights)) throw new Error("invalid Readwise export response");
+      return count + 1 + book.highlights.length;
+    }, 0);
+    budget.acceptPage(bytes, records, body.nextPageCursor);
     for (const book of body.results) {
       if (book.is_deleted) continue;
       const item = mapBook(book);

@@ -14,6 +14,7 @@ import type { WriteTxnHooks } from "../db/txn";
 import type { Database } from "../db/types";
 import type { EmbeddingProvider } from "../embeddings";
 import { createEmbeddingProviderAsync, type EmbeddingsConfigLike } from "../embeddings";
+import { embedderHostView, formatEmbedderHostStartup } from "../embeddings/host/diagnostics";
 import { onBurstEnd } from "../embeddings/host/recycle-policy";
 import { closeOwnedHosts } from "../embeddings/host/registry";
 import {
@@ -187,6 +188,9 @@ export async function wireIndexResources(deps: IndexResourcesDeps): Promise<Inde
     embedderHostOwner,
     ...(deps.excludeFilter !== undefined ? { excludeFilter: deps.excludeFilter } : {}),
   });
+  if (embedderHostOwner !== undefined) {
+    console.error(formatEmbedderHostStartup(embedderHostView(deps.embeddings)));
+  }
   const embedConfig = {
     batchSize: deps.embeddings.batchSize,
     concurrency: deps.embeddings.concurrency,

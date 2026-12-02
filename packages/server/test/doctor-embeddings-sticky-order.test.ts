@@ -23,7 +23,7 @@ describe("doctor CLI wiring: sticky embeddings resolution runs BEFORE derivedTab
   it("applies embeddingsStickyResolution's mutation earlier in run_doctor than the probeDerivedTables(...) call that reads config.embeddings.provider for multiVector", () => {
     const src = readSrc("src/cli/commands/doctor.ts");
 
-    const mutationMarker = 'embeddingsStickyResolution?.source === "kept-from-index"';
+    const mutationMarker = "config.embeddings.provider = embeddingsStickyResolution.provider";
     const mutationAt = src.indexOf(mutationMarker);
     expect(
       mutationAt,

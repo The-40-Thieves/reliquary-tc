@@ -1,7 +1,10 @@
 # reliquary-tc server image (G2.5 §2.4, THE-276). Multi-stage on glibc oven/bun:1.4.4-slim
 # (Debian trixie-slim), pinned to the same Bun version as mise.toml (THE-1118) — a floating
 # `1-slim` tag would silently drift the image's Bun off the pin everything else agrees on;
-# check-bun-version-coherence.mjs enforces both `FROM oven/bun:` lines below stay in sync.
+# Both stages use the same digest of the official multi-architecture image index.
+# check-bun-version-coherence.mjs enforces version and digest coherence.
+# For a Bun update, inspect the intended official tag's manifest, review the amd64/arm64
+# index, and replace both digest pins alongside the version. The gate is offline.
 # glibc base (NOT alpine/musl): the native prebuilds are gnu-only, so a
 # gnu .node can never load against musl. The builder installs deps + builds shared + server; the
 # runtime stage copies ONLY packages/server/dist. The bundle is built --target node with all npm
@@ -22,7 +25,7 @@
 # does a build + `version` smoke + the offline boot smoke.
 
 # ---- builder: install deps, build shared then server (this whole stage is discarded) ----
-FROM oven/bun:1.4.4-slim AS build
+FROM oven/bun:1.4.4-slim@sha256:1846adf22496bd711036aae8be147e57bdebbaea2e5264e3e0b5af1db187d9a4 AS build
 WORKDIR /app
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates \
@@ -96,7 +99,7 @@ RUN bun scripts/write-image-license-file.mjs \
       --tree /out/node_modules --tree packages/embedder-local/node_modules > /out/THIRD-PARTY-LICENSES.txt
 
 # ---- runtime: bun + ca-certs + the server dist only ----
-FROM oven/bun:1.4.4-slim AS runtime
+FROM oven/bun:1.4.4-slim@sha256:1846adf22496bd711036aae8be147e57bdebbaea2e5264e3e0b5af1db187d9a4 AS runtime
 WORKDIR /app
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates \

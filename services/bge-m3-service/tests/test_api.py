@@ -44,7 +44,14 @@ class StubReranker:
         return pairs[:top_n] if top_n else pairs
 
 
-def _settings(token="tok", max_items=256, max_docs=256):
+def _settings(
+    token="tok",
+    max_items=256,
+    max_docs=256,
+    max_text=100000,
+    max_body=16 * 1024 * 1024,
+    max_rerank_chars=2_000_000,
+):
     return Settings(
         model_id="BAAI/bge-m3",
         model_revision="main",
@@ -56,11 +63,13 @@ def _settings(token="tok", max_items=256, max_docs=256):
         max_length=8192,
         max_concurrent=4,
         max_request_items=max_items,
-        max_text_chars=100000,
+        max_text_chars=max_text,
         reranker_model_id="BAAI/bge-reranker-v2-m3",
         reranker_revision="main",
         reranker_max_length=512,
         max_rerank_documents=max_docs,
+        max_request_body_bytes=max_body,
+        max_rerank_chars=max_rerank_chars,
     )
 
 
@@ -228,3 +237,37 @@ def test_rerank_413_too_many_docs(monkeypatch):
             json={"query": "q", "documents": ["a", "b"]},
         )
         assert r.status_code == 413
+
+
+def test_request_body_limit_applies_before_json_parsing(monkeypatch):
+    with _client(monkeypatch, max_body=32) as c:
+        r = c.post(
+            "/v1/encode",
+            headers={"content-type": "application/json"},
+            content=b" " * 33,
+        )
+        assert r.status_code == 413
+        assert r.json()["detail"] == "request body too large"
+
+
+@pytest.mark.parametrize(
+    ("query", "documents", "detail"),
+    [
+        ("abcde", ["a"], "query text too long"),
+        ("a", ["abcde"], "document text too long"),
+        ("abc", ["def", "gh"], "rerank text budget exceeded"),
+    ],
+)
+def test_rerank_budget_refuses_before_model_work(monkeypatch, query, documents, detail):
+    async def unexpected_model():
+        pytest.fail("over-budget text reached the model")
+
+    monkeypatch.setattr(api, "_reranker", unexpected_model)
+    with _client(monkeypatch, max_text=4, max_rerank_chars=8) as c:
+        r = c.post(
+            "/v1/rerank",
+            headers={"authorization": "Bearer tok"},
+            json={"query": query, "documents": documents},
+        )
+        assert r.status_code == 413
+        assert r.json()["detail"] == detail

@@ -26,9 +26,11 @@ export function isCorsPath(path: string): boolean {
  *  unauthenticated. `surface` names the `/mcp/<surface>` route the request came in on. */
 export interface HttpAuthExtra {
   caller?: string | null;
+  taskCaller?: string;
   vault?: string;
   persona?: string;
   verified?: boolean;
+  authClient?: string;
   idempotencyKeyHeader?: string;
   toolVisibility?: unknown;
   surface?: string;
