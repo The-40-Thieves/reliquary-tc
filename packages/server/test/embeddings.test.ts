@@ -323,7 +323,8 @@ describe("postJson failure hints name the right config block", () => {
     } catch (e) {
       const hint = String((e as ReliquaryTcError).details?.hint ?? "");
       expect(hint).toContain("ollama pull bge-m3");
-      expect(hint).toContain("http://127.0.0.1:9");
+      expect(hint).toContain("configured endpoint");
+      expect(JSON.stringify((e as ReliquaryTcError).toJSON())).not.toContain("http://127.0.0.1:9");
       // The model name is interpolated, never a hardcoded default — a fixed model name here would
       // re-privilege one checkpoint the same way the branch privileged one vendor.
       expect(hint).not.toContain("nomic-embed-text");

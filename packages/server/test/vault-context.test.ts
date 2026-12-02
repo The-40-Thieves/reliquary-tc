@@ -114,10 +114,10 @@ function edb0(): Database {
     { version: "20260711_002", sql: episodesSql },
   ]);
   db.prepare(
-    "INSERT INTO agent_episodes (id, ts, session_id, caller, channel, episode_type, tool, status, eligibility, trust, blocked, valid_from) VALUES ('ep-ok', ?, NULL, 'tester', 'dispatch', 'tool_call', 'read_note', 'ok', 'eligible', 0.6, 0, ?)",
+    "INSERT INTO agent_episodes (id, ts, vault_id, session_id, caller, channel, episode_type, tool, status, eligibility, trust, blocked, valid_from) VALUES ('ep-ok', ?, 'main', NULL, 'tester', 'dispatch', 'tool_call', 'read_note', 'ok', 'eligible', 0.6, 0, ?)",
   ).run(NOW, NOW);
   db.prepare(
-    "INSERT INTO agent_episodes (id, ts, session_id, caller, channel, episode_type, tool, status, eligibility, trust, blocked, valid_from) VALUES ('ep-pending', ?, NULL, 'tester', 'dispatch', 'tool_call', 'read_note', 'ok', 'pending', 0.6, 0, ?)",
+    "INSERT INTO agent_episodes (id, ts, vault_id, session_id, caller, channel, episode_type, tool, status, eligibility, trust, blocked, valid_from) VALUES ('ep-pending', ?, 'main', NULL, 'tester', 'dispatch', 'tool_call', 'read_note', 'ok', 'pending', 0.6, 0, ?)",
   ).run(NOW, NOW);
   return db;
 }

@@ -345,6 +345,23 @@ describe("get_metrics", () => {
     expect(hit?.value).toBe(1);
   });
 
+  it("reports the registry-wide gauge only in the unbound operator view", async () => {
+    v = makeM6Vault({ register });
+    const gaugeName = "reliquary_tc_vaults_registered";
+    const bound = { vaultBound: true, grantedScopes: new Set(["admin:metrics"]) };
+    const gauge = (r: ToolResult) =>
+      data<{ metrics: { name: string; value: number }[] }>(r).metrics.find(
+        (m) => m.name === gaugeName,
+      );
+    expect(gauge(await v.call("get_metrics", {}, bound))).toBeUndefined();
+    v.deps.vaultRegistry.register({ id: "beta", path: "/nonexistent/beta-vault" });
+    v.deps.vaultRegistry.register({ id: "gamma", path: "/nonexistent/gamma-vault" });
+    expect(gauge(await v.call("get_metrics", {}, bound))).toBeUndefined();
+    expect(gauge(await v.call("get_metrics", { vault: "test" }, bound))).toBeUndefined();
+    expect(gauge(await v.call("get_metrics", {}))?.value).toBe(3);
+    expect(gauge(await v.call("get_metrics", { vault: "test" }))?.value).toBe(3);
+  });
+
   it("THE-924: a vaultBound caller omitting `vault` is pinned to its own vault, not every vault", async () => {
     v = makeM6Vault({ register, rateLimiter: new RateLimiter() });
     // A second, unrelated vault this caller is not bound to. `vault` is OPTIONAL on this tool, so

@@ -14,9 +14,7 @@ import { type AsOperatorDeps, mountAsOperator } from "../auth/as-operator";
 import { captureClientPeer, createClientIpResolver, type ForwardedHeader } from "../auth/client-ip";
 import { familyRevocationSink } from "../auth/family-revocation-telemetry";
 import { mountJwksRoute } from "../auth/jwks-route";
-import { AuthRejection, type AuthRejectionReason } from "../auth/jwt";
 import { buildJwtVerifier } from "../auth/jwt-boot";
-import { narrowToTokenScopes, resolvePersona } from "../auth/persona";
 import {
   buildProtectedResourceMetadata,
   isPrmConfigured,
@@ -51,6 +49,7 @@ import { anonymousGate, isAnonymousCandidate, mixedModeScopes } from "./anonymou
 import { corsMiddleware, corsOriginSet, type HttpAuthExtra } from "./cors";
 import { mountHealthz } from "./healthz";
 import { isHostAllowed, isOriginAllowed } from "./host-guard";
+import { type AuthRejectionDetail, bearer, resolveAuth } from "./http-auth";
 import { serveListenExtension } from "./http-listen-extensions";
 import { ANONYMOUS_BODY_BOUNDS, AUTHENTICATED_BODY_BOUNDS, readMcpBody } from "./mcp-body";
 import { type ServerHandle, serveHono } from "./serve";
@@ -58,13 +57,7 @@ import { mountVaultSyncWebhook, type VaultSyncWebhookOptions } from "./vault-syn
 
 type AuthConfig = ServerConfig["auth"];
 
-/** THE-520: operator-facing detail about a refused token. Never serialized to a client. */
-export interface AuthRejectionDetail {
-  reason: AuthRejectionReason;
-  /** UNVERIFIED `sub` — the signature may be what failed. For log correlation only. */
-  caller: string | null;
-  expStillFuture: boolean;
-}
+export type { AuthRejectionDetail } from "./http-auth";
 
 /**
  * THE-520: emit a refused token to the operator — one stderr line plus an optional structured sink
@@ -183,107 +176,6 @@ export interface HttpAppOptions {
   experientialLogRetrievals?: boolean;
 }
 
-type AuthOutcome =
-  | {
-      ok: true;
-      caller: string | null;
-      scopes: Set<string>;
-      vault?: string;
-      /** THE-647 item 2: set only when the token's `persona` claim resolved. `scopes`/`vault`
-       *  above are ALREADY the persona's resolved values by this point — never the token's raw
-       *  ones — so every downstream reader can keep using them unconditionally. */
-      persona?: string;
-      toolVisibility?: ToolVisibilityConfig;
-      /** True iff `caller` came from a bearer token the verifier accepted (`jwt`/`oidc`); false in
-       *  `auth.mode: none`, where `caller` is the fixed loopback label. Feeds write provenance. */
-      verified: boolean;
-      /** `auth.anonymousDiscovery: "list"`: a caller with NO token, admitted for discovery only.
-       *  `scopes` are the default OAuth scopes (what the anonymous tools/list is filtered by). */
-      anonymous?: true;
-    }
-  | {
-      ok: false;
-      status: 401 | 500;
-      /** Client-facing message. Deliberately coarse — see `diagnosis` for the operator detail. */
-      reason: string;
-      /** THE-520: operator-only. Never rendered into the response. */
-      diagnosis?: AuthRejectionDetail;
-    };
-
-function bearer(header: string | undefined): string | null {
-  const m = header ? /^Bearer\s+(.+)$/i.exec(header) : null;
-  return m?.[1] ?? null;
-}
-
-// The HTTP edge authenticates only: it verifies the token and derives caller +
-// scopes. Authorization (scope/ACL/HITL) stays in registry.dispatch.
-async function resolveAuth(
-  header: string | undefined,
-  auth: AuthConfig,
-  verifier: TokenVerifier | null,
-  personas: PersonasConfig | undefined,
-): Promise<AuthOutcome> {
-  if (auth.mode === "none") {
-    // Unauthenticated mode is only reachable on a loopback bind: ServerConfigSchema
-    // fail-closes when HTTP is exposed on a non-loopback host with auth.mode "none".
-    return { ok: true, caller: "http-local", scopes: new Set(["*"]), verified: false };
-  }
-  // auth.mode "jwt" or "oidc" — the only other modes the config schema admits. Both resolve through
-  // `verifier`; an oidc server that reaches here without one (never true via `wireTransports`, which
-  // builds it at boot or refuses to start) refuses every request rather than admitting anyone.
-  const token = bearer(header);
-  if (!token) return { ok: false, status: 401, reason: "missing bearer token" };
-  if (!verifier) {
-    return {
-      ok: false,
-      status: 500,
-      reason: `${auth.mode} mode misconfigured: no verifier`,
-    };
-  }
-  try {
-    const id = await verifier.verify(token);
-    // THE-647 item 2: a `persona` claim resolves to an effective scope/vault/toolVisibility
-    // bundle that REPLACES the token's own — never a union with it (an authorization-server token
-    // is the one exception: it narrows, see below). FAILS CLOSED: an unknown
-    // persona name, or a `vault` claim outside that persona's `vaults`, is refused entirely
-    // rather than falling through to the token's raw (wider) grant.
-    if (id.persona !== undefined) {
-      const resolved = resolvePersona(id.persona, id.vault, personas);
-      if (!resolved.ok) {
-        return {
-          ok: false,
-          status: 401,
-          reason: "invalid or expired token",
-          diagnosis: { reason: "persona_denied", caller: id.caller, expStillFuture: false },
-        };
-      }
-      return {
-        ok: true,
-        caller: id.caller,
-        // An authorization-server token narrows its persona to persona ∩ token scope (removal
-        // only); a hand-minted persona token keeps "the persona's scopes replace the token's".
-        scopes:
-          id.keyPurpose === "as"
-            ? narrowToTokenScopes(resolved.resolution.scopes, id.scopes)
-            : resolved.resolution.scopes,
-        vault: resolved.resolution.vaultId,
-        persona: resolved.resolution.persona,
-        toolVisibility: resolved.resolution.toolVisibility,
-        verified: true,
-      };
-    }
-    return { ok: true, caller: id.caller, scopes: id.scopes, vault: id.vault, verified: true };
-  } catch (e) {
-    // The message stays identical for every failure mode: an unauthenticated caller must not be
-    // able to probe which check failed. The typed detail rides alongside for logs/metrics only.
-    const diagnosis =
-      e instanceof AuthRejection
-        ? { reason: e.reason, caller: e.caller, expStillFuture: e.expStillFuture }
-        : { reason: "malformed" as const, caller: null, expStillFuture: false };
-    return { ok: false, status: 401, reason: "invalid or expired token", diagnosis };
-  }
-}
-
 /**
  * Build the Hono app exposing the MCP server over Streamable HTTP at POST /mcp.
  * Each request is stateless: the edge resolves auth, then a fresh MCP server +
@@ -346,6 +238,7 @@ function contextFromAuthInfo(
     const extra = authInfo.extra as HttpAuthExtra | undefined;
     return {
       caller: extra?.caller ?? null,
+      ...(extra?.taskCaller !== undefined ? { taskCaller: extra.taskCaller } : {}),
       transport: "http",
       idempotencyKeyHeader: extra?.idempotencyKeyHeader,
       // An anonymous (discovery-only) caller holds the default scopes for the tools/list filter but is
@@ -353,14 +246,10 @@ function contextFromAuthInfo(
       // the edge's method list could not run one.
       authenticated: authInfo.extra?.anonymous !== true,
       ...(extra?.verified === true ? { authVerified: true } : {}),
-      // VisibilityCaller.grantedScopes is typed Iterable<string> (visibility.ts's own
-      // grantsAll/grantsScope contract); CallerContext wants the concrete Set. Cheap: it's a
-      // freshly-built Set already, this just re-asserts the concrete type.
+      ...(extra?.authClient !== undefined ? { authClient: extra.authClient } : {}),
+      // CallerContext uses a concrete Set, rather than visibility's iterable.
       grantedScopes: new Set(visibility.grantedScopes),
-      // THE-647 item 2: `authInfo.scopes` above ALREADY carries the persona's resolved scopes —
-      // resolveAuth replaced them, never unioned — so this context needs no persona-specific
-      // scope handling. `persona`/`toolVisibility` ride along for tracing and the visibility
-      // composition (mcp/visibility.ts); both undefined for every non-persona caller.
+      // Effective persona scopes are already resolved; carry the persona and visibility mask.
       ...(extra?.persona !== undefined ? { persona: extra.persona } : {}),
       ...(visibility.toolVisibility !== undefined
         ? { toolVisibility: visibility.toolVisibility }
@@ -657,7 +546,7 @@ export function createHttpApp(opts: HttpAppOptions): HttpApp {
     if (opts.jobQueue && c.req.header("mcp-protocol-version") === MODERN_PROTOCOL_VERSION) {
       const taskResponse = await serveTaskExtension(body, opts.jobQueue, {
         vaultId: authz.vault ?? opts.vaultId,
-        caller: authz.caller,
+        caller: authz.taskCaller ?? authz.caller,
       });
       if (taskResponse !== undefined) return c.json(taskResponse);
       // THE-583: the extension's own `subscriptions/listen` stream. Served here for the same reason
@@ -669,7 +558,7 @@ export function createHttpApp(opts: HttpAppOptions): HttpApp {
         return serveTaskSubscription(
           body,
           opts.jobQueue,
-          { vaultId: authz.vault ?? opts.vaultId, caller: authz.caller },
+          { vaultId: authz.vault ?? opts.vaultId, caller: authz.taskCaller ?? authz.caller },
           c.req.raw.signal,
         );
       }
@@ -681,10 +570,12 @@ export function createHttpApp(opts: HttpAppOptions): HttpApp {
       extra: {
         idempotencyKeyHeader: Array.isArray(body) ? undefined : c.req.header("idempotency-key"),
         caller: authz.caller,
+        taskCaller: authz.taskCaller,
         vault: authz.vault,
         persona: authz.persona,
         toolVisibility: authz.toolVisibility,
         verified: authz.verified,
+        authClient: authz.authClient,
         surface: surfaceName,
         ...(authz.anonymous ? { anonymous: true } : {}),
       },

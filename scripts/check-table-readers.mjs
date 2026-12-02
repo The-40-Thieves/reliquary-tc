@@ -28,14 +28,7 @@ const SRC = join(ROOT, "packages/server/src");
  * Tables that production writes and nothing production reads, with the reason each is tolerated.
  * A ticket is not optional here: "we might read it later" is how a table accrues rows for a year.
  */
-export const WRITE_ONLY_ALLOWLIST = new Map([
-  [
-    "retrieval_policy",
-    "THE-538 logs arm/propensity/per-stream weights for OFF-POLICY evaluation. Its consumer is " +
-      "THE-539 (learned fusion weights), ICEBOXED on entry criteria — so this is deliberately " +
-      "collecting training data ahead of a deferred model. Revisit when THE-539 leaves the icebox.",
-  ],
-]);
+export const WRITE_ONLY_ALLOWLIST = new Map();
 
 const listFiles = (dir, ext, out = []) => {
   for (const e of readdirSync(dir)) {

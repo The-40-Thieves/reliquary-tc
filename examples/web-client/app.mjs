@@ -14,6 +14,7 @@ import {
   buildAuthorizeUrl,
   CallbackError,
   checkCallback,
+  parseAuthorizationEndpoint,
   randomToken,
   s256Challenge,
 } from "./oauth.mjs";
@@ -43,6 +44,7 @@ async function signIn(mcpUrl) {
     throw new Error("the server's protected-resource metadata names no authorization server");
   const metadata = await discoverAuthorizationServerMetadata(issuer);
   if (!metadata) throw new Error(`no authorization-server metadata at ${issuer}`);
+  const authorizationEndpoint = parseAuthorizationEndpoint(metadata.authorization_endpoint);
   const redirectUri = pageUrl();
   const clientInformation = await clientFor(mcpUrl, metadata, redirectUri);
   const verifier = randomToken();
@@ -63,7 +65,7 @@ async function signIn(mcpUrl) {
   );
   location.assign(
     buildAuthorizeUrl({
-      authorizationEndpoint: metadata.authorization_endpoint,
+      authorizationEndpoint,
       clientId: clientInformation.client_id,
       redirectUri,
       state,

@@ -1,5 +1,6 @@
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { encodeGitDiagnostic } from "./diagnostics";
 import { atomicWrite } from "./git";
 
 export interface GitSyncConflict {
@@ -68,6 +69,9 @@ export class StatusStore {
   }
 
   private async write(): Promise<void> {
+    if (typeof this.value.lastError === "string") {
+      this.value.lastError = encodeGitDiagnostic(this.value.lastError);
+    }
     await atomicWrite(this.path, `${JSON.stringify(this.value, null, 2)}\n`, 0o600);
   }
 }

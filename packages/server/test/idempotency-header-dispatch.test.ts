@@ -45,16 +45,18 @@ it("replays a header-keyed call", async () => {
 });
 
 it.each(["idempotency_key", "bulk_idempotency_key", "options"])(
-  "matches the %s argument form and a hash stored by an older version",
+  "matches the %s argument form, but withholds an unbound legacy result",
   async (location) => {
     const { db, counter, registry, ctx } = fixture();
     const args =
       location === "options" ? { options: { idempotency_key: "key" } } : { [location]: "key" };
     await registry.dispatch("write", args, ctx);
-    // An older version hashed the arguments WITH the key in them.
-    db.prepare("UPDATE idempotency_keys SET args_hash = ?").run(argsHash("write", args));
     const replay = await registry.dispatch("write", {}, { ...ctx, idempotencyKeyHeader: "key" });
     expect(replay.meta.idempotent_replay).toBe(true);
+    // Older rows hashed the arguments WITH the key and without authorization provenance.
+    db.prepare("UPDATE idempotency_keys SET args_hash = ?").run(argsHash("write", args));
+    const legacy = await registry.dispatch("write", {}, { ...ctx, idempotencyKeyHeader: "key" });
+    expect(legacy).toMatchObject({ ok: false, error: { code: "forbidden" } });
     expect(counter.writes).toBe(1);
     db.close();
   },

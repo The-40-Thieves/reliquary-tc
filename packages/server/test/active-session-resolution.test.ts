@@ -112,6 +112,26 @@ describe("activeSessionFor — lifecycle and shape", () => {
     db.close?.();
   });
 
+  it("resolves the latest open session within the selected vault", () => {
+    const db = freshDb();
+    const main = open(db, { caller: "a", principal: "alice", vaultId: "main" });
+    const notes = open(db, {
+      caller: "a",
+      principal: "alice",
+      vaultId: "notes",
+      startedAt: 5_000,
+    });
+    expect(activeSessionFor(db, "alice", { vaultId: "main" })).toEqual({
+      sessionId: main,
+      vaultId: "main",
+    });
+    expect(activeSessionFor(db, "alice", { vaultId: "notes" })).toEqual({
+      sessionId: notes,
+      vaultId: "notes",
+    });
+    db.close?.();
+  });
+
   it("keeps principals separate", () => {
     const db = freshDb();
     const a = open(db, { caller: "shared-declaration", principal: "alice" });

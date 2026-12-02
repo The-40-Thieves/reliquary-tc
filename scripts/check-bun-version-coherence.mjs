@@ -12,7 +12,7 @@
 // package.json's packageManager, setup-repo's default, every literal `bun-version:` value under
 // .github/workflows and .github/actions (composite actions included — actionlint's own coverage
 // gap for those is check-actions-shellcheck.mjs's territory, not a reason to skip them here), and
-// (THE-1118) every `FROM oven/bun:` tag in the root Dockerfile. `${{ inputs.bun-version }}`-style
+// (THE-1118) every `FROM oven/bun:` tag and digest in the root Dockerfile. Template-style
 // references are not literals and are skipped; they resolve to whatever the caller passed, which
 // is itself a checked literal somewhere else.
 //
@@ -146,6 +146,10 @@ export function bunVersionProblems({
       "found zero `FROM oven/bun:` lines in Dockerfile — the scanner is broken, not the repo clean.",
     );
   } else {
+    if (dockerfileTags.length < 2) {
+      problems.push("expected both build and runtime Bun FROM lines in Dockerfile.");
+    }
+    const digests = new Set();
     for (const occ of dockerfileTags) {
       if (occ.value !== expectedDockerfileTag) {
         problems.push(
@@ -153,7 +157,13 @@ export function bunVersionProblems({
             `"${expectedDockerfileTag}".`,
         );
       }
+      if (!/^sha256:[0-9a-f]{64}$/.test(occ.digest ?? "")) {
+        problems.push(`${occ.file}:${occ.line}: FROM oven/bun requires a SHA-256 digest.`);
+      } else {
+        digests.add(occ.digest);
+      }
     }
+    if (digests.size > 1) problems.push("Dockerfile Bun base stages must use the same digest.");
   }
 
   return problems;
@@ -171,12 +181,10 @@ export function bunVersionProblems({
 //   - a missing tag (`FROM oven/bun`), which Docker resolves to `latest` — captured as the
 //     literal string "latest" below so the caller's expected-tag comparison flags it as drifted,
 //     the same as any other wrong tag.
-// The tag group stops at `@` so a trailing digest (`oven/bun:1.4.2-slim@sha256:...`) does not get
-// folded into the captured value. The digest itself is never compared — this script has no
-// network access to resolve what a digest points at (see the module header's "deliberately NOT a
-// recompile" philosophy), so a digest-pinned line is checked on its tag component only.
+// Capture tag and digest separately. This offline gate checks shape and consistency, not registry
+// provenance: version updates must review the published multi-architecture manifest.
 const DOCKERFILE_FROM_RE =
-  /^\s*FROM\s+(?:--\S+\s+)*(?:(?:index\.)?docker\.io\/)?oven\/bun(?::([^\s@]+))?/i;
+  /^\s*FROM\s+(?:--\S+\s+)*(?:(?:index\.)?docker\.io\/)?oven\/bun(?::([^\s@]+))?(?:@(\S+))?(?=\s|$)/i;
 
 /**
  * Extracts every `FROM oven/bun` line from the root Dockerfile's text (see `DOCKERFILE_FROM_RE`
@@ -191,7 +199,12 @@ export function findDockerfileBunTags(text, filePath) {
     if (/^\s*#/.test(line)) return;
     const m = DOCKERFILE_FROM_RE.exec(line);
     if (!m) return;
-    occurrences.push({ file: filePath, line: i + 1, value: m[1] ?? "latest" });
+    occurrences.push({
+      file: filePath,
+      line: i + 1,
+      value: m[1] ?? "latest",
+      ...(m[2] ? { digest: m[2] } : {}),
+    });
   });
   return occurrences;
 }

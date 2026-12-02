@@ -63,7 +63,13 @@ export const PARITY_SYMBOLS = [
   "isAllowedDownloadHost",
   "hostnameOf",
   "MAX_REDIRECT_HOPS",
+  "DOWNLOAD_HEADERS_MS",
+  "DOWNLOAD_IDLE_MS",
+  "DOWNLOAD_TOTAL_MS",
+  "armDownloadDeadline",
+  "checkedDownloadBytes",
   "fetchFollowingAllowedRedirects",
+  "writeDownloadBody",
   "downloadFile",
   "sleep",
 ];
@@ -79,14 +85,6 @@ export const DOCUMENTED_DELTAS = new Map([
       "extra peak RSS. reranker-local's pinned model is ~23 MB, where the difference is " +
       "immaterial; it was left on readFile rather than churned for no behavioral gain (THE-1122 " +
       "review does not otherwise touch reranker-local — see model-fetch.ts's own header comment).",
-  ],
-  [
-    "downloadFile",
-    "embedder-local honors Writable#write()'s backpressure signal (awaits 'drain' before reading " +
-      "the next response chunk) — at ~547 MB a fast connection writing to a slow disk can " +
-      "otherwise buffer the whole file in memory. Same reasoning and same scope boundary as " +
-      "sha256File above: immaterial at reranker-local's ~23 MB, and this ticket does not " +
-      "otherwise touch that package.",
   ],
 ]);
 

@@ -14,14 +14,58 @@ import {
 } from "./check-bun-version-coherence.mjs";
 
 const PIN = "1.4.0";
+const DIGEST = `sha256:${"a".repeat(64)}`;
 const OK_OCCURRENCES = [
   { file: ".github/workflows/ci-native.yml", line: 49, value: "1.4.0" },
   { file: ".github/workflows/ci-server.yml", line: 195, value: "1.4.0" },
 ];
 const OK_DOCKERFILE_TAGS = [
-  { file: "Dockerfile", line: 15, value: "1.4.0-slim" },
-  { file: "Dockerfile", line: 26, value: "1.4.0-slim" },
+  { file: "Dockerfile", line: 15, value: "1.4.0-slim", digest: DIGEST },
+  { file: "Dockerfile", line: 26, value: "1.4.0-slim", digest: DIGEST },
 ];
+
+test("both Bun base stages require immutable digests", () => {
+  const problems = bunVersionProblems({
+    pin: PIN,
+    packageManager: `bun@${PIN}`,
+    setupRepoDefault: PIN,
+    occurrences: OK_OCCURRENCES,
+    filesScanned: 20,
+    dockerfileTags: findDockerfileBunTags(
+      "FROM oven/bun:1.4.0-slim AS build\nFROM oven/bun:1.4.0-slim AS runtime",
+      "Dockerfile",
+    ),
+  });
+  assert.equal(problems.filter((problem) => problem.includes("digest")).length, 2);
+});
+
+test("Bun base stages must use the same digest", () => {
+  const problems = bunVersionProblems({
+    pin: PIN,
+    packageManager: `bun@${PIN}`,
+    setupRepoDefault: PIN,
+    occurrences: OK_OCCURRENCES,
+    filesScanned: 20,
+    dockerfileTags: OK_DOCKERFILE_TAGS.map((occ, i) => ({
+      ...occ,
+      digest: i === 0 ? DIGEST : `sha256:${"b".repeat(64)}`,
+    })),
+  });
+  assert.match(problems.join("\n"), /same digest/);
+});
+
+test("malformed digest and missing base stage are not accepted", () => {
+  const problems = bunVersionProblems({
+    pin: PIN,
+    packageManager: `bun@${PIN}`,
+    setupRepoDefault: PIN,
+    occurrences: OK_OCCURRENCES,
+    filesScanned: 20,
+    dockerfileTags: findDockerfileBunTags("FROM oven/bun:1.4.0-slim@sha256:abcd", "Dockerfile"),
+  });
+  assert.match(problems.join("\n"), /expected both build and runtime/);
+  assert.match(problems.join("\n"), /requires a SHA-256 digest/);
+});
 
 test("agreeing pin, packageManager, setup-repo default and occurrences pass with no problems", () => {
   const problems = bunVersionProblems({
@@ -152,8 +196,8 @@ test("a drifted Dockerfile FROM tag is reported with its file and line", () => {
     occurrences: OK_OCCURRENCES,
     filesScanned: 20,
     dockerfileTags: [
-      { file: "Dockerfile", line: 15, value: "1-slim" },
-      { file: "Dockerfile", line: 26, value: "1.4.0-slim" },
+      { file: "Dockerfile", line: 15, value: "1-slim", digest: DIGEST },
+      { file: "Dockerfile", line: 26, value: "1.4.0-slim", digest: DIGEST },
     ],
   });
   assert.equal(problems.length, 1);
@@ -171,8 +215,8 @@ test("both drifted Dockerfile FROM tags are each reported", () => {
     occurrences: OK_OCCURRENCES,
     filesScanned: 20,
     dockerfileTags: [
-      { file: "Dockerfile", line: 15, value: "1-slim" },
-      { file: "Dockerfile", line: 26, value: "1-slim" },
+      { file: "Dockerfile", line: 15, value: "1-slim", digest: DIGEST },
+      { file: "Dockerfile", line: 26, value: "1-slim", digest: DIGEST },
     ],
   });
   assert.equal(problems.length, 2);
@@ -309,10 +353,17 @@ test('findDockerfileBunTags resolves a missing tag to the literal "latest" Docke
   assert.deepEqual(occ, [{ file: "Dockerfile", line: 1, value: "latest" }]);
 });
 
-test("findDockerfileBunTags on a digest-pinned line: the digest is stripped, only the tag is captured (documented — digests are never compared, no network access to resolve one)", () => {
+test("findDockerfileBunTags captures tag and digest separately", () => {
   const occ = findDockerfileBunTags(
     "FROM oven/bun:1.4.2-slim@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd\n",
     "Dockerfile",
   );
-  assert.deepEqual(occ, [{ file: "Dockerfile", line: 1, value: "1.4.2-slim" }]);
+  assert.deepEqual(occ, [
+    {
+      file: "Dockerfile",
+      line: 1,
+      value: "1.4.2-slim",
+      digest: "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd",
+    },
+  ]);
 });

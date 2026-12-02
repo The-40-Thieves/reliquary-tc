@@ -93,7 +93,7 @@ describe("a confirmed bridge call whose response is lost keeps its confirmation 
         },
       },
     );
-    expect(r.first).toBe("operation_timeout");
+    expect(r.first).toBe("indeterminate_outcome");
     expect(r).toMatchObject({ second: "elicit_required", fired: 1, spent: true });
   });
 

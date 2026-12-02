@@ -1,11 +1,12 @@
 // WP1.4: extracted from ../config.schema.ts (which stays a compatibility facade re-exporting
-// these same symbol names). Leaf schema — imports Zod only, no shared scalars needed here.
+// these same symbol names). Leaf schema with a shared provider endpoint scalar.
 //
 // Import direction is non-negotiable: this file must never import config.schema.ts,
 // server.schema.ts, or any other schema module. IndexingConfigSchema chains only
 // `.prefault({})` (a default-application combinator, not a `.refine`/`.superRefine`) — there is
 // no cross-domain field read to keep back in config.schema.ts, so the whole schema moves here.
 import { z } from "zod";
+import { ProviderBaseUrlSchema } from "./provider-url.schema";
 
 // THE-1122: `LOCAL_DEFAULT_MODEL` MUST stay in sync with packages/embedder-local/src/model-info.ts's
 // DEFAULT_MODEL_NAME — this file cannot import that optional, non-workspace package (it is
@@ -85,13 +86,9 @@ export const EmbeddingsConfigSchema = z.object({
     .describe(
       "Stored vector width, and the width of the vec0 column. Changing it requires a fresh index — existing vectors are not re-projected. Defaults to 768, nomic-embed-text-v1.5's native width (the \"local\" provider's default model) — set this explicitly to match whatever model you configure (e.g. 384 for the smaller local catalog entries).",
     ),
-  baseUrl: z
-    .string()
-    .url()
-    .optional()
-    .describe(
-      "Provider base URL. Required for self-hosted runners; hosted providers default to their public API.",
-    ),
+  baseUrl: ProviderBaseUrlSchema.optional().describe(
+    "HTTP(S) provider base URL without userinfo, query parameters or fragments. Required for self-hosted runners; hosted providers default to their public API.",
+  ),
   apiKey: z
     .string()
     .optional()
@@ -226,10 +223,9 @@ export const EmbeddingsConfigSchema = z.object({
     .object({
       dense: z
         .object({
-          baseUrl: z
-            .string()
-            .url()
-            .describe("Base URL of the dense (Qwen3 via Rust TEI) embedding service."),
+          baseUrl: ProviderBaseUrlSchema.describe(
+            "HTTP(S) base URL of the dense (Qwen3 via Rust TEI) embedding service, without userinfo, query parameters or fragments.",
+          ),
           model: z
             .string()
             .default("Qwen/Qwen3-Embedding-0.6B")
@@ -248,7 +244,9 @@ export const EmbeddingsConfigSchema = z.object({
         .describe("Dense retrieval half of the model tier. Required when provider is model-tier."),
       full: z
         .object({
-          baseUrl: z.string().url().describe("Base URL of the multi-vector (BGE-M3) service."),
+          baseUrl: ProviderBaseUrlSchema.describe(
+            "HTTP(S) base URL of the multi-vector (BGE-M3) service, without userinfo, query parameters or fragments.",
+          ),
           model: z.string().default("BAAI/bge-m3").describe("Multi-vector model id."),
           revision: z
             .string()

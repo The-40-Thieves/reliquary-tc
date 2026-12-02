@@ -552,6 +552,7 @@ describe("every CallerContext key is accounted for by the offload path", () => {
   it("every carried key survives the JSON round trip of a job payload", () => {
     const sample: Record<string, unknown> = {
       caller: "alice",
+      taskCaller: "internal:oauth-task:fixture",
       authenticated: true,
       grantedScopes: new Set(["read:notes", "admin:vault"]),
       vaultId: "v9",
@@ -560,6 +561,7 @@ describe("every CallerContext key is accounted for by the offload path", () => {
       idempotencyKeyHeader: "key",
       persona: "researcher",
       authVerified: true,
+      authClient: "client-1",
       claimedProvenance: { model: "m" },
       toolVisibility: { ...PERSONA_MASK, hidden: ["x"], allowed: ["a", "b"] },
       clientInfo: { name: "c", version: "1" },

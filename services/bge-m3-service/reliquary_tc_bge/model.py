@@ -35,7 +35,7 @@ class BgeM3Encoder:
         # Resolve the pin to a concrete local snapshot BEFORE loading (THE-1035). FlagEmbedding's
         # BGEM3FlagModel takes no revision parameter at all, so the only way to actually pin what
         # loads - rather than merely report a sha afterwards - is to hand it a path that is already
-        # pinned. "main" (the dev default) still resolves through here, honestly reporting whatever
+        # pinned. An explicitly opted-in mutable dev ref still resolves through here, reporting whatever
         # sha it currently points at instead of the literal string "main".
         snapshot_path, loaded_revision = pinned_snapshot(model_id, revision)
         self._require_multi_vector_heads(snapshot_path)

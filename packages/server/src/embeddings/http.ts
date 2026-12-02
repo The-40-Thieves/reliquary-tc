@@ -59,7 +59,7 @@ export type PostJsonOptions = PostJsonBase &
  *  belongs. `scripts/check-embedding-transport-vendor-neutral.mjs` is the standing gate; it derives
  *  its provider set FROM the registry, so a provider added later is covered without touching it. */
 function providerHint(o: PostJsonOptions): string {
-  const reach = `check that the ${o.provider} endpoint (${o.url}) is reachable`;
+  const reach = `check that the configured ${o.provider} endpoint is reachable`;
   switch (o.credentialSlot) {
     case "embeddings":
       return `${reach} and a key is configured — set embeddings.apiKey, or name an environment variable with embeddings.apiKeyEnv.`;
@@ -99,15 +99,14 @@ export async function postJson<T>(o: PostJsonOptions): Promise<T> {
     else void res.body?.cancel().catch(() => undefined);
   } catch (e) {
     if (e instanceof ProviderBodyTooLargeError)
-      throw err.embeddingProviderError(e.message, { provider: o.provider, url: o.url });
+      throw err.embeddingProviderError(e.message, { provider: o.provider });
     if ((e as Error).name === "AbortError")
-      throw err.operationTimeout("timed out", { provider: o.provider, url: o.url });
+      throw err.operationTimeout("timed out", { provider: o.provider });
     // A plain-http policy refusal is a configuration fact: say which host and why (the message
     // carries the host and address only, never a key, path or query).
     if (e instanceof PlainHttpRefusedError)
       throw err.embeddingProviderError("request refused", {
         provider: o.provider,
-        url: o.url,
         hint: e.message,
         cause_code: e.code,
       });
@@ -116,7 +115,6 @@ export async function postJson<T>(o: PostJsonOptions): Promise<T> {
     const causeCode = extractCauseCode(e);
     throw err.embeddingProviderError("request failed", {
       provider: o.provider,
-      url: o.url,
       hint: providerHint(o),
       ...(causeCode ? { cause_code: causeCode } : {}),
     });
@@ -128,7 +126,6 @@ export async function postJson<T>(o: PostJsonOptions): Promise<T> {
     // request (400/413: batch exceeds the provider context, THE-390) from an outage.
     throw err.embeddingProviderError(`HTTP ${res.status}`, {
       provider: o.provider,
-      url: o.url,
       status: res.status,
       hint: providerHint(o),
     });
@@ -136,10 +133,9 @@ export async function postJson<T>(o: PostJsonOptions): Promise<T> {
     return JSON.parse(text) as T;
   } catch {
     // A 2xx with a malformed / non-JSON body: surface the typed provider error (with
-    // provider/url/hint) instead of leaking a raw SyntaxError to callers.
+    // provider/hint) instead of leaking a raw SyntaxError to callers.
     throw err.embeddingProviderError("invalid JSON in response body", {
       provider: o.provider,
-      url: o.url,
       hint: providerHint(o),
     });
   }

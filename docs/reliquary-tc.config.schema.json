@@ -1121,7 +1121,7 @@
           "maximum": 9007199254740991
         },
         "baseUrl": {
-          "description": "Provider base URL. Required for self-hosted runners; hosted providers default to their public API.",
+          "description": "HTTP(S) provider base URL without userinfo, query parameters or fragments. Required for self-hosted runners; hosted providers default to their public API.",
           "type": "string",
           "format": "uri"
         },
@@ -1233,7 +1233,7 @@
                 "baseUrl": {
                   "type": "string",
                   "format": "uri",
-                  "description": "Base URL of the dense (Qwen3 via Rust TEI) embedding service."
+                  "description": "HTTP(S) base URL of the dense (Qwen3 via Rust TEI) embedding service, without userinfo, query parameters or fragments."
                 },
                 "model": {
                   "default": "Qwen/Qwen3-Embedding-0.6B",
@@ -1262,7 +1262,7 @@
                 "baseUrl": {
                   "type": "string",
                   "format": "uri",
-                  "description": "Base URL of the multi-vector (BGE-M3) service."
+                  "description": "HTTP(S) base URL of the multi-vector (BGE-M3) service, without userinfo, query parameters or fragments."
                 },
                 "model": {
                   "default": "BAAI/bge-m3",
@@ -1347,7 +1347,7 @@
           "minLength": 1
         },
         "baseUrl": {
-          "description": "Endpoint prefix preceding /rerank. Include the dialect version segment: Cohere rerank v2 replaced v1's max_chunks_per_doc with max_tokens_per_doc, and this prefix selects the dialect. Ignored — and refused at boot if set — by model-tier, which sources its endpoint from embeddings.modelTier.full.baseUrl.",
+          "description": "HTTP(S) endpoint prefix preceding /rerank, without userinfo, query parameters or fragments. Include the dialect version segment: Cohere rerank v2 replaced v1's max_chunks_per_doc with max_tokens_per_doc, and this prefix selects the dialect. Ignored — and refused at boot if set — by model-tier, which sources its endpoint from embeddings.modelTier.full.baseUrl.",
           "type": "string",
           "format": "uri"
         },

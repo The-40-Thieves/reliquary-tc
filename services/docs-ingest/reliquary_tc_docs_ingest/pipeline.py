@@ -150,12 +150,10 @@ def _parse_crawl4ai(source: SourceRef) -> ParseResult:
     Apache-2.0 and self-hosted (a server you run yourself), so the same Playwright/Chromium
     render costs nothing per page and cannot be cut off.
 
-    Deliberately spoken to over plain HTTP with urllib rather than through an SDK: this package
-    declares only pydantic as a hard dependency and imports its live backends lazily, so adding a
-    client library for what is one POST would be a real dependency for no benefit.
+    One streaming HTTP request, with a total deadline and bounded response before JSON parsing.
     """
+    import asyncio
     import json
-    import urllib.request
 
     base = _required_env("CRAWL4AI_URL", "your crawl4ai server (http:// or https://)").rstrip("/")
     payload = json.dumps(
@@ -170,14 +168,17 @@ def _parse_crawl4ai(source: SourceRef) -> ParseResult:
         }
     ).encode()
 
-    req = urllib.request.Request(f"{base}/crawl", data=payload)
-    req.add_header("Content-Type", "application/json")
+    headers = {"Content-Type": "application/json"}
     token = config.get("CRAWL4AI_API_TOKEN")
     if token:
-        req.add_unredirected_header("Authorization", f"Bearer {token}")
+        headers["Authorization"] = f"Bearer {token}"
 
-    with transport.open_no_redirect(req, timeout=180) as resp:
-        body = json.loads(resp.read().decode())
+    raw = asyncio.run(
+        transport.post_bounded_response(
+            f"{base}/crawl", payload, headers, max_bytes=16 * 1024 * 1024, timeout=180
+        )
+    )
+    body = json.loads(raw.decode())
 
     results = body.get("results") or []
     if not results or not results[0].get("success", False):

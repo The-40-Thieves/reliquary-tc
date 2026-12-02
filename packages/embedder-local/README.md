@@ -33,11 +33,12 @@ install `@huggingface/transformers`. Instead it exact-pins six optional runtime 
 - `@the-40-thieves/reliquary-tc-embedder-local-win32-arm64`
 
 Each runtime package declares npm `os`/`cpu` filters (and `libc: ["glibc"]` on Linux), so npm
-installs only the host runtime. The generated base also publishes `runtime-pins.json` with the exact
-file sizes and SHA-256 hashes. Installing with `--omit=optional` or `--no-optional` deliberately
-omits the runtime and makes the local embedder unavailable; use Ollama or a hosted provider in that
-case. The committed `package.json` remains the source-build manifest and is not the published
-manifest.
+installs only the host runtime. The generated base publishes `runtime-pins.json` with the exact
+file sizes and SHA-256 hashes, and verifies the runtime files before importing the bundle.
+Integrity failures require reinstalling the pinned package. Installing with `--omit=optional` or
+`--no-optional` deliberately omits the runtime and makes the local embedder unavailable; use Ollama
+or a hosted provider in that case. The committed `package.json` remains the source-build manifest
+and is not the published manifest.
 
 `packages/server` does not declare this package at all; it reaches it via a
 three-route resolution ladder of runtime `import()` calls (see "Resolution ladder" below and
@@ -60,6 +61,11 @@ bun run fetch-model
 
 `bun run fetch-model --check` verifies an existing download without touching the network. `--dir
 <path>` downloads elsewhere; `--model <name>` selects a different catalog entry.
+
+Each file is limited to its pinned byte count, with a 60-second connection/header deadline per
+request, a 60-second body-read idle deadline, and a 30-minute total transfer deadline across
+redirects. Disk writes are awaited; failed staging directories are removed before the single retry.
+Slow connections that cannot finish within these limits can use the verified offline cache.
 
 ## Resolution ladder
 

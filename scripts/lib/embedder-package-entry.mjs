@@ -1,15 +1,18 @@
+import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { verifyRuntimeDirectory } from "./embedder-runtime-integrity.mjs";
 
 const basePackage = "@the-40-thieves/reliquary-tc-embedder-local";
-const runtimePackage = `${basePackage}-${process.platform}-${process.arch}`;
+const hostKey = `${process.platform}-${process.arch}`;
+const runtimePackage = `${basePackage}-${hostKey}`;
 const ortDirKey = Symbol.for("reliquary-tc.ort-dir");
 
-if (globalThis[ortDirKey] === undefined) {
+const preset = globalThis[ortDirKey];
+let runtimeDir = preset;
+if (runtimeDir === undefined) {
   try {
-    globalThis[ortDirKey] = dirname(
-      createRequire(import.meta.url).resolve(`${runtimePackage}/package.json`),
-    );
+    runtimeDir = dirname(createRequire(import.meta.url).resolve(`${runtimePackage}/package.json`));
   } catch (cause) {
     const error = new Error(
       `The required ONNX runtime package ${runtimePackage} is missing. This usually means the install used --omit=optional/--no-optional, or no runtime is published for this platform (for example, musl).`,
@@ -19,6 +22,29 @@ if (globalThis[ortDirKey] === undefined) {
     throw error;
   }
 }
+
+try {
+  const pins = JSON.parse(readFileSync(new URL("./runtime-pins.json", import.meta.url), "utf8"));
+  const pin = pins.packages[hostKey];
+  if (pin?.name !== runtimePackage || typeof pins.version !== "string") {
+    throw new Error("no matching runtime pins for this platform");
+  }
+  runtimeDir = resolve(runtimeDir);
+  const identity = { name: runtimePackage, version: pins.version };
+  verifyRuntimeDirectory(
+    runtimeDir,
+    pin.files,
+    preset === undefined || existsSync(join(runtimeDir, "package.json")) ? identity : undefined,
+  );
+} catch (cause) {
+  const error = new Error(
+    `ONNX runtime integrity verification failed for ${runtimePackage}: ${cause instanceof Error ? cause.message : String(cause)}. Reinstall the pinned embedder package.`,
+    { cause },
+  );
+  error.code = "OBTC_EMBEDDER_RUNTIME_INTEGRITY";
+  throw error;
+}
+globalThis[ortDirKey] = runtimeDir;
 
 const mod = await import("./embedder.mjs");
 

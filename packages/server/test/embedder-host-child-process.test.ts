@@ -65,6 +65,7 @@ describe("child-process EmbedderHost", () => {
   it(
     "retires an idle child when enabled and reloads on demand",
     async () => {
+      const log = vi.spyOn(console, "error").mockImplementation(() => {});
       const host = createChildProcessHost({
         argv: [process.execPath, FIXTURE],
         init: INIT,
@@ -78,13 +79,20 @@ describe("child-process EmbedderHost", () => {
         await until(async () => host.snapshot().pid === undefined);
         expect(host.snapshot().recycles).toBe(1);
         expect(host.snapshot().restarts).toBe(0);
+        expect(log).toHaveBeenCalledWith(
+          expect.stringContaining(`stopped reason=idle child=${pid}`),
+        );
         expect(await host.embed(["bb"])).toEqual([[2, 1, 0]]);
         expect(host.snapshot().pid).not.toBe(pid);
+        expect(log).toHaveBeenCalledWith(
+          expect.stringContaining(`spawned reason=idle child=${host.snapshot().pid}`),
+        );
         expect(host.snapshot().nextIdleRecycleAt).toBe(
           (host.snapshot().lastRecycleAt ?? 0) + 30_000,
         );
       } finally {
         await host.close();
+        log.mockRestore();
       }
     },
     stallTimeout(10_000),
@@ -156,6 +164,29 @@ describe("child-process EmbedderHost", () => {
     expect(host.snapshot().rssBytes).toBeUndefined();
     expect((await host.stats()).rssBytes).toBeUndefined();
     await host.close();
+  });
+
+  it("logs the retired child and its replacement with the recycle reason", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const host = hostWith({});
+    try {
+      await host.embed(["a"]);
+      const before = await host.stats();
+      await host.recycle("reconcile");
+      expect(log).toHaveBeenCalledWith(
+        expect.stringContaining(
+          `stopped reason=reconcile child=${before.pid} last_rss_bytes=${before.rssBytes} rss_after_bytes=0`,
+        ),
+      );
+      await host.embed(["b"]);
+      const after = await host.stats();
+      expect(log).toHaveBeenCalledWith(
+        expect.stringContaining(`spawned reason=reconcile child=${after.pid}`),
+      );
+    } finally {
+      await host.close();
+      log.mockRestore();
+    }
   });
 
   it("a child's RSS is known once it is ready, with no embed burst after the one that started it", async () => {
