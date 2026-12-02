@@ -41,6 +41,7 @@ function reg() {
       startedAt: Date.now(),
       nativeLoaded: false,
       vecEnabled: false,
+      readLinuxMemory: () => ({}),
     }),
   );
   r.register({

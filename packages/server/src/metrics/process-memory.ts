@@ -1,11 +1,18 @@
 // GH #1433: process-wide memory, read from process.memoryUsage() at scrape time. The process is one
-// thing, so there is no vault label; `kind` is a fixed four-value set, never request-derived.
+// thing, so there is no vault label; `kind` is a fixed set, never request-derived.
 import { Gauge, type Registry } from "@prometheus-io/client";
+import { readLinuxMemory } from "../util/linux-memory";
+import { registerCgroupMemoryMetrics } from "./cgroup-memory";
+
+export function registerMemoryMetrics(registers: Registry[]): void {
+  registerProcessMemoryGauge(registers);
+  registerCgroupMemoryMetrics(registers);
+}
 
 export function registerProcessMemoryGauge(registers: Registry[]): Gauge<"kind"> {
   return new Gauge({
     name: "reliquary_tc_process_memory_bytes",
-    help: "Process memory in bytes, by kind: rss (resident set), heap_used (JS heap in use), external (memory bound to JS objects but allocated natively), array_buffers (ArrayBuffer and SharedArrayBuffer backing stores). A sustained rss above the host's budget is the signal, not one sample.",
+    help: "Process memory in bytes, by kind: rss, heap_used, external, array_buffers, swap (Linux VmSwap), footprint (rss + swap). Swap and footprint are absent when unavailable.",
     labelNames: ["kind"],
     registers,
     collect() {
@@ -15,6 +22,11 @@ export function registerProcessMemoryGauge(registers: Registry[]): Gauge<"kind">
       this.set({ kind: "heap_used" }, m.heapUsed);
       this.set({ kind: "external" }, m.external);
       this.set({ kind: "array_buffers" }, m.arrayBuffers);
+      const swap = readLinuxMemory().swapBytes;
+      if (swap !== undefined) {
+        this.set({ kind: "swap" }, swap);
+        this.set({ kind: "footprint" }, m.rss + swap);
+      }
     },
   });
 }

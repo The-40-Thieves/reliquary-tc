@@ -5,6 +5,7 @@ import { MetricsRecorder } from "../src/metrics/registry";
 // 4 gauges" long after the lists below and the size assertion had moved past it — the comment
 // was never the gate, the size assertion is. Now 21 counters, 4 histograms, 16 gauges.
 const COUNTERS = [
+  "reliquary_tc_cgroup_memory_events_total",
   "reliquary_tc_tool_calls_total",
   "reliquary_tc_acl_denied_total",
   "reliquary_tc_hitl_elicited_total",
@@ -125,17 +126,19 @@ const GAUGES = [
   "reliquary_tc_auth_keys",
   // GH #1433: process-wide memory, by kind, read from process.memoryUsage() at scrape time.
   "reliquary_tc_process_memory_bytes",
+  "reliquary_tc_cgroup_memory_bytes",
+  "reliquary_tc_cgroup_memory_pressure_percent",
 ];
 
 describe("MetricsRecorder (G2.4 Prometheus catalog)", () => {
-  it("registers the full catalog: 35 counters, 4 histograms, 19 gauges", async () => {
+  it("registers the complete metrics catalog", async () => {
     const text = await new MetricsRecorder().metrics();
     for (const name of COUNTERS) expect(text).toContain(`# TYPE ${name} counter`);
     for (const name of HISTOGRAMS) expect(text).toContain(`# TYPE ${name} histogram`);
     for (const name of GAUGES) expect(text).toContain(`# TYPE ${name} gauge`);
     // Catalog is complete and exactly the spec'd size (no extra reliquary_tc_* metrics).
     const declared = [...text.matchAll(/^# TYPE (reliquary_tc_\w+) /gm)].map((m) => m[1]);
-    expect(new Set(declared).size).toBe(59);
+    expect(new Set(declared).size).toBe(62);
   });
 
   it("GH #1433: process memory by kind is read at scrape time; rss and heap_used are live", async () => {

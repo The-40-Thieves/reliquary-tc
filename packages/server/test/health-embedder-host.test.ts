@@ -29,6 +29,7 @@ function memoryWith(opts: { budgetMb?: number; child?: EmbedderHostStats }) {
     startedAt: 0,
     nativeLoaded: false,
     vecEnabled: false,
+    readLinuxMemory: () => ({}),
     ...(opts.budgetMb !== undefined ? { memoryBudgetMb: opts.budgetMb } : {}),
     embedderHost: () => opts.child,
   });

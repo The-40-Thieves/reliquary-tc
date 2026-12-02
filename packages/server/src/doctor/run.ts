@@ -3,6 +3,7 @@ import type { BridgeStateReport } from "../bridge";
 import type { CapabilityProfile } from "../capability";
 import type { EmbedderHostView } from "../embeddings/host/diagnostics";
 import { embeddingsProviderNames, rerankerProviderNames } from "../providers/registry";
+import type { LinuxMemory } from "../util/linux-memory";
 import { type AuthAsView, authAsCheck } from "./auth-as";
 import {
   type AuthAudienceView,
@@ -61,6 +62,7 @@ import { type FamilyRevocationsView, familyRevocationsCheck } from "./family-rev
 // THE-1108: sessions.liveness lives in its own module, same reasoning as capture-location above —
 // its own probe shape that no other check needs.
 import { type HitlConfirmationsView, hitlConfirmationsCheck } from "./hitl-confirmations";
+import { memoryPressureCheck } from "./memory-pressure";
 import { type MemoryReadAclView, memoryReadAclCheck } from "./memory-read-acl";
 import { type PlainHttpView, plainHttpCheck } from "./plain-http";
 import { type ProvenanceView, provenanceCheck } from "./provenance";
@@ -99,6 +101,7 @@ export function decodeTokenClaims(token: string): TokenClaims | undefined {
 }
 
 export interface DoctorConfigView {
+  linuxMemory?: LinuxMemory;
   auth: { mode: "none" | "jwt" | "oidc"; tokenTtlSeconds: number; readOnly: boolean };
   /** #16: retrieval-head readiness inputs (config.embeddings + config.retrieval). Optional so a
    *  pure profile-only doctor call omits the check rather than reporting a hollow one. */
@@ -237,6 +240,7 @@ export async function assembleDoctorReport(opts: AssembleOptions): Promise<Docto
   // THE-1122: same reasoning as rerankerBuildable above, for the embeddings slot's "local"
   // provider — now the schema DEFAULT, so "no known build blocker" would be a lie without this.
   if (config.embeddingsBuildable) checks.push(embeddingsBuildableCheck(config.embeddingsBuildable));
+  if (config.linuxMemory) checks.push(memoryPressureCheck(config.linuxMemory));
   if (config.embedderHost) checks.push(embedderHostCheck(config.embedderHost));
   // THE-696: notes_fts soundness. health.fts_enabled reports AVAILABILITY and stayed true while the
   // live index was malformed and silently serving partial answers — the same configured-vs-verified

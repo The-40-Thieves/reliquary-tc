@@ -16,7 +16,7 @@ import { registerEmbedderHostRestarts } from "./embedder-host-counters";
 import { FamilyRevocationCounters } from "./family-revocation-counters";
 import { withLegacyMetricNames } from "./legacy-names";
 import { MaintenanceCounters } from "./maintenance-counters";
-import { registerProcessMemoryGauge } from "./process-memory";
+import { registerMemoryMetrics } from "./process-memory";
 import { ProvenanceCounters } from "./provenance-counters";
 import type { ToolCallObserver, ToolCallStatus } from "./tool-call-observer";
 
@@ -544,7 +544,7 @@ export class MetricsRecorder {
         for (const [state, value] of Object.entries(source())) this.set({ state }, value);
       },
     });
-    registerProcessMemoryGauge(registers);
+    registerMemoryMetrics(registers);
     // THE-507: retrieval-cache effectiveness. The `vault` label holds the cache name
     // ("results"/"vectors") — see GaugeSources. Hit rate is hits/(hits+misses); a rising
     // eviction count against a flat hit count means retrieval.cache.maxEntries is too small,

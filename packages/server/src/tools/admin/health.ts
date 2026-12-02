@@ -8,7 +8,13 @@ import type { AutoFacadeExplanation } from "../../mcp/facade-mode";
 import type { ToolDefinition } from "../../mcp/registry";
 import { type AdvertiseSubset, NON_CORE_TOOL_NAMES } from "../../mcp/tool-profiles";
 import type { FtsStatus } from "../../search/fts-status";
+import type { LinuxMemory } from "../../util/linux-memory";
 import { readUnrestrictedOnEveryVault } from "../../vault/acl-read-filter";
+import {
+  createMemoryPressureView,
+  type MemoryPressureFields,
+  memoryPressureShape,
+} from "./memory-pressure";
 
 const reconcileSource = z.enum(["leader", "self"]);
 type ReconcileSource = z.infer<typeof reconcileSource>;
@@ -304,6 +310,7 @@ const TelemetryHealthOutput = z.object({
 });
 
 const HealthMemoryOutput = z.object({
+  ...memoryPressureShape,
   rss_mb: z.number(),
   external_mb: z.number(),
   budget_mb: z.number().nullable(),
@@ -426,7 +433,7 @@ export interface HealthMemoryBudget {
   memoryBudgetMb?: number;
 }
 
-export interface HealthMemory {
+export interface HealthMemory extends MemoryPressureFields {
   rss_mb: number;
   external_mb: number;
   budget_mb: number | null;
@@ -441,12 +448,17 @@ export interface HealthMemory {
 
 const MIB = 1024 * 1024;
 
-function processMemory(budgetMb: number | undefined, child?: EmbedderHostStats): HealthMemory {
+function processMemory(
+  budgetMb: number | undefined,
+  child: EmbedderHostStats | undefined,
+  pressure: ReturnType<typeof createMemoryPressureView>,
+): HealthMemory {
   const { rss, external } = process.memoryUsage();
   const rssMb = Math.ceil(rss / MIB);
   const childRssKnown = child?.pid === undefined || child.rssBytes !== undefined;
   const childMb = Math.ceil((child?.rssBytes ?? 0) / MIB);
   return {
+    ...pressure(rss, budgetMb, child),
     rss_mb: rssMb,
     external_mb: Math.ceil(external / MIB),
     budget_mb: budgetMb ?? null,
@@ -468,8 +480,9 @@ function memoryBlock(
   authedUnbound: boolean,
   budgetMb: number | undefined,
   child: EmbedderHostStats | undefined,
+  pressure: ReturnType<typeof createMemoryPressureView>,
 ): { memory?: HealthMemory } {
-  return authedUnbound ? { memory: processMemory(budgetMb, child) } : {};
+  return authedUnbound ? { memory: processMemory(budgetMb, child, pressure) } : {};
 }
 
 export function createHealthTool(opts: {
@@ -480,6 +493,7 @@ export function createHealthTool(opts: {
   vecEnabled: boolean;
   memoryBudgetMb?: HealthMemoryBudget["memoryBudgetMb"];
   embedderHost?: () => EmbedderHostStats | undefined;
+  readLinuxMemory?: () => LinuxMemory;
   /** Optional so existing harnesses stay source-compatible; absent -> false. */
   ftsEnabled?: boolean;
   getFtsStatus?: () => FtsStatus;
@@ -537,6 +551,7 @@ export function createHealthTool(opts: {
       }
     | undefined;
 }): ToolDefinition<Record<string, never>, HealthInfo> {
+  const pressure = createMemoryPressureView(opts.readLinuxMemory);
   return {
     name: "server_health",
     domain: "admin",
@@ -562,7 +577,7 @@ export function createHealthTool(opts: {
         version: opts.version,
         native_loaded: opts.nativeLoaded,
         vec_enabled: opts.vecEnabled,
-        ...memoryBlock(authedUnbound, opts.memoryBudgetMb, opts.embedderHost?.()),
+        ...memoryBlock(authedUnbound, opts.memoryBudgetMb, opts.embedderHost?.(), pressure),
         fts_enabled: fts ? fts.state === "available" : (opts.ftsEnabled ?? false),
         ...(fts ? { fts: ftsView(fts, indexDetail) } : {}),
         vault_count: opts.vaults.length,
