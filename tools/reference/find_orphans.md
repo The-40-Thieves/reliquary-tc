@@ -39,7 +39,10 @@ No human confirmation is required to call this tool.
 | `limit` | `integer` |  | `100` | range 1–5000 |
 | `cursor` | `string` |  | — | — |
 | `require_no_outgoing` | `boolean` |  | `false` | — |
-| `group_by` | `enum` |  | — | One of: `"folder"` |
+| `group_by` | `enum` |  | — | Group by top-level folder, optionally splitting date-prefixed filenames from other names. One of: `"folder"`, `"folder_pattern"` |
+| `exclude` | `string[]` |  | — | Candidate paths to exempt (globs). items ≤ 64 |
+| `ignore_link_sources` | `string[]` |  | — | Readable source paths whose links do not rescue orphans (globs). items ≤ 64 |
+| `previous_orphans` | `string[]` |  | — | Complete prior orphan paths from the same scope. Return only paths absent from this supplied baseline. items ≤ 5000 |
 
 ## Output {#output}
 
@@ -58,6 +61,7 @@ No human confirmation is required to call this tool.
 | `orphans` | `string[]` | yes | — |
 | `groups` | `object[]` |  | — |
 | `groups[].folder` | `string` | with parent | — |
+| `groups[].pattern` | `enum` |  | One of: `"date_prefix"`, `"other"` |
 | `groups[].count` | `integer` | with parent | range ≥ -9007199254740991 |
 | `groups[].oldest` | `string \| null` | with parent | — |
 | `groups[].newest` | `string \| null` | with parent | — |

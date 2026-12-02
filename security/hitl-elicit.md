@@ -152,6 +152,24 @@ MCP specification defines them: `decline` is "User explicitly declined the reque
 The single-use elicit-token/CLI mechanism below is what a client with no elicitation
 capability, or one that only ever cancels, falls back to.
 
+For remote chat clients that cannot access the server shell, including ChatGPT sessions
+where a confirmation prompt does not complete, a chat message expressing approval is
+not a protocol confirmation. Stop the gated operation. The user must approve through a
+compatible client or contact the server operator for the existing operator-controlled
+approval process. Repeating the same call without obtaining approval does not resolve
+the refusal. Native ChatGPT approval support has not been verified against a real client.
+For compatibility reports, record the deployed server version, negotiated protocol
+version, transport, advertised elicitation modes, whether a prompt appeared, and
+whether the outcome was acceptance, decline, cancellation or no completed response.
+Report these facts without note contents, credentials, confirmation tokens or request
+state. A refusal alone does not identify which client or transport behavior caused it.
+The refusal's `details.approval_delivery` distinguishes `not_offered` (no prompt
+offered for this request), `cancelled` (client cancellation), `incomplete` (the
+server observed an unfinished confirmation round trip), and `declined` (a negative
+answer). These are diagnostic labels, not approval credentials. An incomplete
+round trip does not identify a particular transport error or prove the prompt
+appeared on the user's screen.
+
 A client that declares a bare `elicitation: {}` capability (no `form`/`url` sub-key)
 is treated as supporting form mode — the 2025 spec's pre-mode default — not as
 declining elicitation; this applies uniformly, on every transport and era.
