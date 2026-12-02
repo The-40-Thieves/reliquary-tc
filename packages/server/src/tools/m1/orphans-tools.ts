@@ -20,6 +20,7 @@ import type { M1Deps } from "./shared";
 const FolderGroups = z.array(
   z.object({
     folder: z.string(),
+    pattern: z.enum(["date_prefix", "other"]).optional(),
     count: z.number().int(),
     oldest: z.string().nullable(),
     newest: z.string().nullable(),
@@ -31,24 +32,40 @@ type FolderGroup = z.infer<typeof FolderGroups>[number];
 /** Orphans grouped by top-level folder, biggest group first. Computed over the whole result, not the
  *  page. ISO 8601 UTC strings compare in time order, so min and max are plain string comparisons.
  *  A step generator (one stat per step) so drainYielding hands the event loop back on large results. */
-export function* groupByFolderSteps(root: string, orphans: string[]): ScanSteps<FolderGroup[]> {
-  const groups = new Map<string, Omit<FolderGroup, "folder">>();
+export function* groupByFolderSteps(
+  root: string,
+  orphans: string[],
+  byPattern = false,
+): ScanSteps<FolderGroup[]> {
+  const groups = new Map<string, FolderGroup>();
   for (const p of orphans) {
     yield;
     const slash = p.indexOf("/");
     const folder = slash < 0 ? "/" : p.slice(0, slash);
+    const stem = p.slice(p.lastIndexOf("/") + 1).replace(/\.md$/i, "");
+    const pattern = /^\d{4}-\d{2}-\d{2}(?:$|[ ._-])/.test(stem) ? "date_prefix" : "other";
+    const key = JSON.stringify(byPattern ? [folder, pattern] : [folder]);
     const mtime = statNote(resolveVaultPath(root, p))?.mtime ?? null;
-    const g = groups.get(folder) ?? { count: 0, oldest: null, newest: null };
+    const g = groups.get(key) ?? {
+      folder,
+      ...(byPattern ? { pattern } : {}),
+      count: 0,
+      oldest: null,
+      newest: null,
+    };
     g.count += 1;
     if (mtime !== null) {
       if (g.oldest === null || mtime < g.oldest) g.oldest = mtime;
       if (g.newest === null || mtime > g.newest) g.newest = mtime;
     }
-    groups.set(folder, g);
+    groups.set(key, g);
   }
-  return [...groups]
-    .map(([folder, g]) => ({ folder, ...g }))
-    .sort((a, b) => b.count - a.count || (a.folder < b.folder ? -1 : a.folder > b.folder ? 1 : 0));
+  return [...groups.values()].sort(
+    (a, b) =>
+      b.count - a.count ||
+      (a.folder < b.folder ? -1 : a.folder > b.folder ? 1 : 0) ||
+      (a.pattern ?? "").localeCompare(b.pattern ?? ""),
+  );
 }
 
 const FindOrphansOutput = z.object({
@@ -76,7 +93,29 @@ export function buildOrphansTools(deps: M1Deps): ToolDefinition[] {
           limit: z.number().int().positive().max(5000).default(DEFAULT_SCAN_LIMIT),
           cursor: z.string().optional(),
           require_no_outgoing: z.boolean().default(false),
-          group_by: z.enum(["folder"]).optional(),
+          group_by: z
+            .enum(["folder", "folder_pattern"])
+            .optional()
+            .describe(
+              "Group by top-level folder, optionally splitting date-prefixed filenames from other names.",
+            ),
+          exclude: z
+            .array(z.string())
+            .max(64)
+            .optional()
+            .describe("Candidate paths to exempt (globs)."),
+          ignore_link_sources: z
+            .array(z.string())
+            .max(64)
+            .optional()
+            .describe("Readable source paths whose links do not rescue orphans (globs)."),
+          previous_orphans: z
+            .array(VaultPath)
+            .max(5000)
+            .optional()
+            .describe(
+              "Complete prior orphan paths from the same scope. Return only paths absent from this supplied baseline.",
+            ),
         })
         .strict(),
       outputSchema: FindOrphansOutput,
@@ -85,7 +124,10 @@ export function buildOrphansTools(deps: M1Deps): ToolDefinition[] {
         const v = deps.vaultRegistry.resolve(input.vault);
         const sub = input.folder ? normalizeVaultPath(input.folder) : undefined;
         const warnings = new ScanWarnings();
-        const orphans = await drainYielding(
+        const baseline = input.previous_orphans
+          ? new Set(input.previous_orphans.map(normalizeVaultPath))
+          : undefined;
+        const scanned = await drainYielding(
           scanOrphansSteps(
             {
               root: v.root,
@@ -97,13 +139,22 @@ export function buildOrphansTools(deps: M1Deps): ToolDefinition[] {
               caseInsensitive: v.caseInsensitive,
             },
             warnings,
-            { folder: sub, requireNoOutgoing: input.require_no_outgoing },
+            {
+              folder: sub,
+              requireNoOutgoing: input.require_no_outgoing,
+              exclude: input.exclude,
+              ignoreLinkSources: input.ignore_link_sources,
+            },
           ),
           ctx.signal,
         );
+        const orphans = baseline ? scanned.filter((p) => !baseline.has(p)) : scanned;
         const groups =
-          input.group_by === "folder"
-            ? await drainYielding(groupByFolderSteps(v.root, orphans), ctx.signal)
+          input.group_by !== undefined
+            ? await drainYielding(
+                groupByFolderSteps(v.root, orphans, input.group_by === "folder_pattern"),
+                ctx.signal,
+              )
             : undefined;
         const skip = offsetOf(input.cursor);
         const page = orphans.slice(skip, skip + input.limit);

@@ -107,6 +107,33 @@ describe("find_orphans", () => {
     }
   });
 
+  it("group_by=folder_pattern splits date-prefixed filenames from other notes", async () => {
+    const v = vaultWithMtimes();
+    try {
+      v.write("daily/index.md", "index");
+      v.write("daily/2026-01-04 summary.md", "daily report");
+      const r = await v.call("find_orphans", {
+        vault: "test",
+        folder: "daily",
+        group_by: "folder_pattern",
+        limit: 1,
+      });
+      expect(r.ok).toBe(true);
+      if (r.ok) {
+        expect(r.data).toMatchObject({
+          total: 5,
+          truncated: true,
+          groups: [
+            { folder: "daily", pattern: "date_prefix", count: 4 },
+            { folder: "daily", pattern: "other", count: 1 },
+          ],
+        });
+      }
+    } finally {
+      v.cleanup();
+    }
+  });
+
   it("group_by=folder with a folder filter groups only the orphans under it", async () => {
     const v = vaultWithMtimes();
     try {
@@ -117,6 +144,90 @@ describe("find_orphans", () => {
       });
       expect(r.ok).toBe(true);
       if (r.ok) expect((r.data as { groups: unknown }).groups).toEqual([DAILY]);
+    } finally {
+      v.cleanup();
+    }
+  });
+
+  it("reports newly orphaned paths against a supplied complete prior result", async () => {
+    const v = makeTestVault({
+      files: {
+        "daily/index.md": "[[daily/2026-01-01]] [[daily/2026-01-02]]",
+        "daily/2026-01-01.md": "old",
+        "daily/2026-01-02.md": "newly unlinked",
+        "daily/loose.md": "already orphaned",
+      },
+    });
+    try {
+      const args = { vault: "test", folder: "daily", group_by: "folder" };
+      const prior = await v.call("find_orphans", args);
+      expect(prior.ok).toBe(true);
+      if (!prior.ok) return;
+      const baseline = (prior.data as { orphans: string[] }).orphans;
+      expect(baseline.sort()).toEqual(["daily/index.md", "daily/loose.md"]);
+      v.write("daily/index.md", "[[daily/2026-01-01]]");
+      v.write("daily/2026-01-03.md", "new file");
+      const input = { ...args, previous_orphans: baseline, limit: 1 };
+      const first = await v.call("find_orphans", input);
+      expect(first.ok).toBe(true);
+      if (!first.ok) return;
+      const d = first.data as { orphans: string[]; total: number; next_cursor: string };
+      expect(d).toMatchObject({
+        total: 2,
+        truncated: true,
+        groups: [{ folder: "daily", count: 2 }],
+      });
+      const second = await v.call("find_orphans", { ...input, cursor: d.next_cursor });
+      expect(second.ok).toBe(true);
+      if (second.ok) {
+        expect([...d.orphans, ...(second.data as { orphans: string[] }).orphans].sort()).toEqual([
+          "daily/2026-01-02.md",
+          "daily/2026-01-03.md",
+        ]);
+      }
+    } finally {
+      v.cleanup();
+    }
+  });
+
+  it("candidate exemptions leave their authored outbound links in the graph", async () => {
+    const v = makeTestVault({
+      files: {
+        "index.md": "[[notes/linked]]",
+        "templates/example.md": "template",
+        "notes/linked.md": "linked",
+        "notes/loose.md": "loose",
+      },
+    });
+    try {
+      const r = await v.call("find_orphans", {
+        vault: "test",
+        exclude: ["index.md", "templates/**"],
+      });
+      expect(r.ok).toBe(true);
+      if (r.ok) expect(r.data).toMatchObject({ total: 1, orphans: ["notes/loose.md"] });
+    } finally {
+      v.cleanup();
+    }
+  });
+
+  it("ignores inbound links from a selected folder without changing outgoing-link classification", async () => {
+    const v = makeTestVault({
+      files: {
+        "archive/old.md": "[[notes/archive-only]]",
+        "index.md": "[[notes/linked]]",
+        "notes/archive-only.md": "content",
+        "notes/linked.md": "content",
+      },
+    });
+    try {
+      const r = await v.call("find_orphans", {
+        vault: "test",
+        ignore_link_sources: ["archive/**"],
+        require_no_outgoing: true,
+      });
+      expect(r.ok).toBe(true);
+      if (r.ok) expect(r.data).toMatchObject({ total: 1, orphans: ["notes/archive-only.md"] });
     } finally {
       v.cleanup();
     }
