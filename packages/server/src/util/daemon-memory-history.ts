@@ -169,7 +169,7 @@ export function startMemoryHistory(
   isLeader: () => boolean,
 ): () => void {
   if (process.platform !== "linux" || !configPath || !validInvocation(process.env.INVOCATION_ID))
-    return () => {};
+    return () => undefined;
   const sample = () => {
     if (!isLeader()) return;
     const memory = readLinuxMemory();
