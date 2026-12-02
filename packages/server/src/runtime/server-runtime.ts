@@ -40,6 +40,7 @@ import {
   requireBoot,
   unwindReversed,
 } from "../util/boot-helpers";
+import { startMemoryHistory } from "../util/daemon-memory-history";
 import { buildMemoryDefenseLookup } from "../util/memory-defense";
 import { emitBootNotices, emitHeadlessStdioNotice } from "./boot-notices";
 import { reprobeVaultIds, wireBridges } from "./bridge-wiring";
@@ -591,6 +592,7 @@ export async function buildServerRuntime(
   let closed = false;
   let stdioServing: StdioServing | undefined;
   let cancelBootWarmup = (): void => {};
+  let stopMemoryHistory = (): void => {};
   const start = async (): Promise<void> => {
     // Stdio is attached first: that starts no work, and the handshake it reports gates the boot
     // pass below. Without stdio nothing reports one, so the cap applies.
@@ -614,6 +616,9 @@ export async function buildServerRuntime(
     morgiana.emit(defaultVaultId, "tc.server.start");
 
     scheduler.start();
+    stopMemoryHistory = startMemoryHistory(config.cacheDir, configPath, () =>
+      leaderElection.isLeader(),
+    );
 
     // Security posture, THE-825 plane opt-in, THE-891 capture, THE-1108 stale-session notices —
     // folded into one call; see boot-notices.ts's header for why they moved out of here.
@@ -662,6 +667,7 @@ export async function buildServerRuntime(
     const drainMs = SHUTDOWN_DRAIN_MS;
     await raceShutdownPhaseOrExit({ scheduler, indexCoordinator, jobRunner, taskRuns, drainMs });
     closeStdioOpened(db, Date.now()); // GH #1457: the stdio session this process opened, if any
+    stopMemoryHistory();
     await leaderElection.close(); // F3: release the lock LAST, once every writer above has stopped
     morgiana.emit(defaultVaultId, "tc.server.shutdown");
     // Every opened resource below gets a best-effort, independently-guarded close — one failing

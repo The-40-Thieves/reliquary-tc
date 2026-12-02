@@ -219,7 +219,17 @@ MemorySwapMax=256M
 These values are illustrative, not universal defaults. The cgroup also includes other processes and
 page cache. Inspect the cgroup files `memory.events`, `memory.peak` and the health/Prometheus samples over representative <!-- config-path:ignore -->
 traffic. Doctor's memory-pressure check evaluates its own cgroup and any kernel-recorded lifetime
-peak, not a separately launched daemon or a persisted peak from a destroyed cgroup.
+peak. On Linux under systemd, the cache leader also records its process VmHWM every 30 seconds
+and on graceful shutdown, when the config file and service cgroup identify the same instance.
+The cache retains two invocation samples, not an unbounded log. The previous invocation's
+observed peak is a lower bound after an unclean exit, not a kernel lifetime peak.
+
+Run doctor within the same service scope and with the same config (for example as a systemd
+`ExecStartPre` check) to compare that previous invocation's observed peak against the current
+limit. An ordinary shell outside the unit cannot make that comparison. Missing samples,
+unsupported platforms, and a different service sharing the cache are reported as unavailable.
+The cache retains history for only the most recently sampled service, and the persisted
+diagnostic is not returned through vault tools.
 
 ## Hosted and self-hosted providers
 
