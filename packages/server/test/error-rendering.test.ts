@@ -32,17 +32,17 @@ import {
 } from "@the-40-thieves/reliquary-tc-shared";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { FolderAcl } from "../src/acl";
 import { type CliCommand, parseCliArgs } from "../src/cli/args";
 import { planElicitMint } from "../src/cli/commands/elicit-mint";
 import { provisionCacheDb } from "../src/db/provision";
 import type { Database } from "../src/db/types";
+import { withRoundOutcome } from "../src/mcp/elicit-form";
 import { formatErrorDetail } from "../src/mcp/error-rendering";
 import { type CallerContext, type ToolDefinition, ToolRegistry } from "../src/mcp/registry";
 import { createMcpServer } from "../src/mcp/server";
-import { startHttp } from "../src/transports/http";
 import { requireConfirmation } from "../src/vault/hitl";
 import { openMemoryDb } from "./helpers";
+import { ARGS, bootHitl, callApprovalOffer, hsConfig, signHs } from "./hitl-wire-helpers";
 import { stallTimeout } from "./stall-timeouts";
 
 function freshDb(): Database {
@@ -52,6 +52,27 @@ function freshDb(): Database {
 }
 
 describe("formatErrorDetail: elicit_required (THE-1082, GH #945)", () => {
+  it.each([undefined, "cancelled"] as const)(
+    "gives a shell-less client actionable recovery after %s",
+    (outcome) => {
+      const refusal = withRoundOutcome(
+        {
+          code: "elicit_required",
+          message: "human confirmation required",
+          retryable: false,
+          details: { args_hash: "abc123", tool: "write_note", vault: "v1" },
+        },
+        outcome,
+      );
+      for (const message of [formatErrorDetail(refusal), refusal.recovery]) {
+        expect(message).toContain("Chat approval alone does not satisfy this gate.");
+        expect(message).toContain("If this client has no server shell access");
+        expect(message).toContain("contact the server operator");
+        expect(message).toContain("Do not retry until approval is obtained.");
+      }
+      expect(refusal.details?.reason).toBe("approval_not_obtained");
+    },
+  );
   it("full details (hash + tool + vault): the exact reliquary-tc elicit invocation, no --config", () => {
     const detail = formatErrorDetail({
       code: "elicit_required",
@@ -385,7 +406,8 @@ describe("errorToResult (mcp/server.ts): both throw sites render a complete CLI 
       expect(text).toContain("--tool conditional_write");
       expect(text).toContain("--vault v1");
       expect(text).toContain("reliquary-tc elicit");
-      expect(text).toContain("retry the same call with elicit_token:");
+      expect(text).toContain("Retry the same call only with a valid elicit_token.");
+      expect(text).toContain("contact the server operator");
     } finally {
       await client.close();
       await server.close();
@@ -546,90 +568,50 @@ describe.skipIf(process.platform === "win32")(
   },
 );
 
-describe("the modern SEP-2260 inputRequired path is unaffected (regression guard)", () => {
-  const MODERN = "2026-07-28";
-  const SECRET = "test-only-secret-not-a-real-credential-0123456789";
-
-  async function boot() {
-    const db = openMemoryDb();
-    provisionCacheDb(db);
-    const registry = new ToolRegistry({ rootResolver: () => undefined });
-    registry.register(conditionalTool("conditional_write"));
-    const auth: ServerConfig["auth"] = ServerConfigSchema.parse({
-      vaults: [{ id: "v1", path: "/tmp/v1" }],
-      auth: { mode: "jwt", jwtSecret: SECRET, audience: "http://test", tokenTtlSeconds: 3600 },
-    }).auth;
-    return startHttp({
-      name: "reliquary-tc",
-      version: "0.0.0-test",
-      registry,
-      auth,
-      db,
-      vaultId: "v1",
-      acl: new FolderAcl({ readOnly: false, defaultScopes: [], rules: [] }),
-      host: "127.0.0.1",
-      port: 0,
-    });
-  }
-
-  async function token(): Promise<string> {
-    const { SignJWT } = await import("jose");
-    const now = Math.floor(Date.now() / 1000);
-    return new SignJWT({
-      sub: "agent-1",
-      scopes: ["*"],
-      aud: "http://test",
-      iat: now,
-      exp: now + 600,
-    })
-      .setProtectedHeader({ alg: "HS256", typ: "JWT" })
-      .sign(new TextEncoder().encode(SECRET));
-  }
-
-  it("a modern, elicitation-capable client gets inputRequired, never the rendered text", {
-    timeout: stallTimeout(25_000),
-  }, async () => {
-    const h = await boot();
-    const jwt = await token();
-    try {
-      const res = await fetch(`http://127.0.0.1:${h.port}/mcp`, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          accept: "application/json, text/event-stream",
-          authorization: `Bearer ${jwt}`,
-          "mcp-protocol-version": MODERN,
-          "mcp-method": "tools/call",
-          "mcp-name": "conditional_write",
-        },
-        body: JSON.stringify({
-          jsonrpc: "2.0",
-          id: 1,
-          method: "tools/call",
-          params: {
-            name: "conditional_write",
-            arguments: { vault: "v1", path: "a.md" },
-            _meta: {
-              "io.modelcontextprotocol/protocolVersion": MODERN,
-              "io.modelcontextprotocol/clientInfo": {
-                name: "elicit-render-test",
-                version: "1.0.0",
-              },
-              "io.modelcontextprotocol/clientCapabilities": { elicitation: { form: {} } },
-            },
-          },
-        }),
+describe("modern HTTP approval delivery (regression guard)", () => {
+  it.each([
+    { facade: false, canElicit: true },
+    { facade: false, canElicit: false },
+    { facade: true, canElicit: true },
+    { facade: true, canElicit: false },
+  ])(
+    "facade=$facade form capability=$canElicit",
+    {
+      timeout: stallTimeout(25_000),
+    },
+    async ({ facade, canElicit }) => {
+      const tool = conditionalTool("conditional_write");
+      const h = await bootHitl({
+        auth: hsConfig(),
+        tool,
+        facadeMode: facade ? "triad" : "flat",
       });
-      const text = await res.text();
-      const line = text.split("\n").find((l) => l.startsWith("data: "));
-      const body = JSON.parse(line ? line.slice(6) : text || "{}");
-      expect(body.result?.resultType).toBe("input_required");
-      expect(typeof body.result?.requestState).toBe("string");
-      // Never the errorToResult text shape this PR added — the inputRequired branch in
-      // dispatchToResult returns before errorToResult is ever called.
-      expect(JSON.stringify(body.result)).not.toContain("reliquary-tc elicit");
-    } finally {
-      await h.close();
-    }
-  });
+      try {
+        const body = await callApprovalOffer(
+          h.port,
+          await signHs(),
+          facade ? "call_capability" : tool.name,
+          facade ? { name: tool.name, args: ARGS } : ARGS,
+          canElicit,
+        );
+        if (canElicit) {
+          expect(body.result?.resultType).toBe("input_required");
+          expect(typeof body.result?.requestState).toBe("string");
+          expect(JSON.stringify(body.result)).not.toContain("reliquary-tc elicit");
+        } else {
+          expect(body.result?.isError).toBe(true);
+          expect(body.result?.structuredContent).toMatchObject({
+            code: "elicit_required",
+            details: { reason: "approval_not_obtained", approval_delivery: "not_offered" },
+          });
+          expect(textOf(body.result)).toContain(
+            "No confirmation prompt was offered for this request.",
+          );
+          expect(textOf(body.result)).toContain("contact the server operator");
+        }
+      } finally {
+        await h.close();
+      }
+    },
+  );
 });

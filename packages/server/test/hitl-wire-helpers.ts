@@ -7,7 +7,7 @@ import { z } from "zod";
 import { FolderAcl } from "../src/acl";
 import type { TokenVerifier } from "../src/auth/verifier";
 import { provisionCacheDb } from "../src/db/provision";
-import { ToolRegistry } from "../src/mcp/registry";
+import { type ToolDefinition, ToolRegistry } from "../src/mcp/registry";
 import { startHttp } from "../src/transports/http";
 import { openMemoryDb } from "./helpers";
 
@@ -69,29 +69,37 @@ export const stubVerifier: TokenVerifier = {
   verify: async () => ({ caller: "agent-1", scopes: new Set(["*"]) }),
 };
 
-export async function bootHitl(opts: {
-  auth: ServerConfig["auth"];
-  /** The server's cache directory. Absent: an embedder that supplies none. */
-  cacheDir?: string;
-  verifier?: TokenVerifier;
-}) {
-  const db = openMemoryDb();
-  provisionCacheDb(db);
-  const effect = { applied: 0 };
-  const registry = new ToolRegistry({ rootResolver: () => undefined });
-  // `destructive: true` is what arms the dispatch HITL gate.
-  registry.register({
+export function dangerTool(handler: () => { wrote: boolean }): ToolDefinition {
+  return {
     name: "danger_write",
     description: "test-only destructive tool",
     inputSchema: z.object({ vault: z.string(), path: z.string() }),
     requiredScopes: [],
     destructive: true,
     confirmationTargets: "none",
-    handler: () => {
-      effect.applied += 1;
-      return { wrote: true };
-    },
-  } as never);
+    handler,
+  } as ToolDefinition;
+}
+
+export async function bootHitl(opts: {
+  auth: ServerConfig["auth"];
+  /** The server's cache directory. Absent: an embedder that supplies none. */
+  cacheDir?: string;
+  verifier?: TokenVerifier;
+  tool?: ToolDefinition;
+  facadeMode?: "flat" | "triad";
+}) {
+  const db = openMemoryDb();
+  provisionCacheDb(db);
+  const effect = { applied: 0 };
+  const registry = new ToolRegistry({ rootResolver: () => undefined });
+  const recordWrite = () => {
+    effect.applied += 1;
+    return { wrote: true };
+  };
+  // `destructive: true` is what arms the dispatch HITL gate.
+  registry.register(opts.tool ?? dangerTool(recordWrite));
+  const acl = new FolderAcl({ readOnly: false, defaultScopes: [], rules: [] });
   const h = await startHttp({
     name: "reliquary-tc",
     version: "0.0.0-test",
@@ -99,9 +107,10 @@ export async function bootHitl(opts: {
     auth: opts.auth,
     db,
     vaultId: "v1",
-    acl: new FolderAcl({ readOnly: false, defaultScopes: [], rules: [] }),
+    acl,
     host: "127.0.0.1",
     port: 0,
+    ...(opts.facadeMode ? { facadeMode: opts.facadeMode } : {}),
     ...(opts.cacheDir !== undefined ? { cacheDir: opts.cacheDir } : {}),
     ...(opts.verifier ? { verifier: opts.verifier } : {}),
   } as Parameters<typeof startHttp>[0]);
@@ -116,36 +125,61 @@ export async function callDanger(
   requestState?: string,
   args: Record<string, unknown> = ARGS,
 ): Promise<any> {
+  return callHitl(port, jwt, "danger_write", args, META, requestState);
+}
+
+export function callApprovalOffer(
+  port: number,
+  jwt: string,
+  name: string,
+  args: Record<string, unknown>,
+  canElicit: boolean,
+): Promise<any> {
+  return callHitl(port, jwt, name, args, {
+    ...META,
+    "io.modelcontextprotocol/clientCapabilities": canElicit ? { elicitation: { form: {} } } : {},
+  });
+}
+
+async function callHitl(
+  port: number,
+  jwt: string,
+  name: string,
+  args: Record<string, unknown>,
+  meta: Record<string, unknown>,
+  requestState?: string,
+): Promise<any> {
+  const method = "tools/call";
+  const headers = {
+    "content-type": "application/json",
+    accept: "application/json, text/event-stream",
+    authorization: `Bearer ${jwt}`,
+    "mcp-protocol-version": MODERN,
+    "mcp-method": method,
+    "mcp-name": name,
+  };
+  const params = {
+    name,
+    arguments: args,
+    _meta: meta,
+    ...(requestState
+      ? {
+          requestState,
+          inputResponses: { confirm: { action: "accept", content: { approve: true } } },
+        }
+      : {}),
+  };
   const res = await fetch(`http://127.0.0.1:${port}/mcp`, {
     method: "POST",
-    headers: {
-      "content-type": "application/json",
-      accept: "application/json, text/event-stream",
-      authorization: `Bearer ${jwt}`,
-      "mcp-protocol-version": MODERN,
-      "mcp-method": "tools/call",
-      "mcp-name": "danger_write",
-    },
-    body: JSON.stringify({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "tools/call",
-      params: {
-        name: "danger_write",
-        arguments: args,
-        _meta: META,
-        ...(requestState
-          ? {
-              requestState,
-              inputResponses: { confirm: { action: "accept", content: { approve: true } } },
-            }
-          : {}),
-      },
-    }),
+    headers,
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
   });
   const text = await res.text();
-  const line = text.split("\n").find((l) => l.startsWith("data: "));
-  return JSON.parse(line ? line.slice(6) : text || "{}");
+  const data = text
+    .split("\n")
+    .find((line) => line.startsWith("data: "))
+    ?.slice(6);
+  return JSON.parse(data ?? (text || "{}"));
 }
 
 /** The first round: the offered `requestState`. Fails the test loudly when none is offered. */

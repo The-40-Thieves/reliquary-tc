@@ -169,6 +169,9 @@ describe.each(CASES)("elicitation answers on $tool", (c) => {
       const sc = structured(res);
       expect(sc.code).toBe("elicit_required");
       expect((sc.details as { reason?: string }).reason).toBe("approval_not_obtained");
+      expect(sc.details).toMatchObject({ approval_delivery: "cancelled" });
+      expect(text).toContain("The client cancelled the confirmation prompt.");
+      expect(String(sc.recovery)).toContain("The client cancelled the confirmation prompt.");
       expect(String(sc.recovery)).toContain("reliquary-tc elicit");
       expect(String(sc.recovery)).not.toMatch(/declined|do not mint/i);
     } finally {
@@ -191,6 +194,7 @@ describe.each(CASES)("elicitation answers on $tool", (c) => {
       expect(text).not.toContain("confirm with:");
       const sc = structured(res);
       expect((sc.details as { reason?: string }).reason).toBe("approval_declined");
+      expect(sc.details).toMatchObject({ approval_delivery: "declined" });
       expect(String(sc.recovery)).toMatch(/do not mint/i);
       expect(String(sc.recovery)).not.toContain("reliquary-tc elicit");
     } finally {
@@ -233,6 +237,9 @@ describe.each(CASES)("elicitation answers on $tool", (c) => {
       expect(recovery).not.toContain("<args_hash>");
       expect(recovery).toContain(`\`${line}\``);
       expect((structured(res).details as { reason?: string }).reason).toBe("approval_not_obtained");
+      expect(structured(res).details).toMatchObject({ approval_delivery: "not_offered" });
+      expect(text).toContain("No confirmation prompt was offered for this request.");
+      expect(recovery).toContain("No confirmation prompt was offered for this request.");
     } finally {
       await b.close();
     }
@@ -351,6 +358,9 @@ describe.each(CASES)("a failed confirm leg inside the SDK shim on $tool", (c) =>
         const sc = structured(res);
         expect(sc.code).toBe("elicit_required");
         expect((sc.details as { reason?: string }).reason).toBe("approval_not_obtained");
+        expect(sc.details).toMatchObject({ approval_delivery: "incomplete" });
+        expect(text).toContain("The confirmation round trip did not complete.");
+        expect(String(sc.recovery)).toContain("The confirmation round trip did not complete.");
         expect(String(sc.recovery)).toContain("reliquary-tc elicit");
       } finally {
         await b.close();
