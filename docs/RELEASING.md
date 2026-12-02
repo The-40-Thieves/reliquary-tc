@@ -127,14 +127,14 @@ out-of-cadence alike, and still fails the same way on an undocumented user-visib
 
 5. **Verify the assets** — the Release is already PUBLISHED, not a draft: `draft-release` creates it as
    a draft, `check-release-assets.sh` confirms every artifact and all 29 cosign bundles are attached
-   (the native bundles are checked against the signature manifest `sign-artifacts` writes), and only
+   (each signed payload has a checksum and matching bundle), and only
    then does its last step publish it. So there is no publish step for you to perform, and a RED
    `draft-release` job leaves an unpublished draft (re-run the job; it reuses the draft) rather than a
    half-built public release. This step is verification only:
 
    ```sh
    npm view reliquary-tc version                 # 11 packages must all be at the new version
-   gh release view v<x.y.z> --json assets       # 51 assets: 5 binaries, each with its sourcemap and
+   gh release view v<x.y.z> --json assets       # 59 assets: 8 native prebuilds, 5 binaries with sourcemaps and
                                                 # its -licenses.txt, plugin zip, legacy notice zip,
                                                 # .mcpb, SHASUMS256.txt, 3 loose BRAT files, and 29
                                                 # .sigstore.json bundles (one per signed file)
@@ -145,9 +145,9 @@ out-of-cadence alike, and still fails the same way on an undocumented user-visib
 
    - **A RED publish job can still have shipped almost everything.** One cut went 18/19 with npm
      and ghcr both fine and a single asset missing. Read WHICH jobs failed; do not re-run blind.
-   - **`sha256sum -c SHASUMS256.txt` verifies NOTHING against downloaded assets** and still exits 0.
-     The manifest carries build-time paths (`./mcpb/reliquary-tc.mcpb`), which match no downloaded
-     file, so `-c` reports "no file was verified" rather than a mismatch. Compare a hash directly.
+   - **Verify checksums from the downloaded asset directory.** New manifests use asset basenames,
+     so `sha256sum -c SHASUMS256.txt` checks all signed payloads when all assets are downloaded.
+     Older releases use build-time paths; compare hashes directly for those releases.
    - **Spot-check one signature** (the release job already verifies all of them before attaching, so
      this proves the *published* bundle, not the build). The full command, the pinned identity and
      the native-prebuild variant are in `SECURITY.md` → *Verifying release artifacts*:
@@ -261,7 +261,7 @@ out-of-cadence alike, and still fails the same way on an undocumented user-visib
   before building, and it needs a tag whose source already contains the image's native/sqlite-vec
   staging (an older tag fails the boot smoke and is never promoted: cut a patch release instead).
   Consumer verification is documented in `SECURITY.md`.
-- **Published GitHub Release** (`v<x.y.z>`) — binaries, plugin zips, `.mcpb`, `SHASUMS256.txt`, and the `.sigstore.json` bundles (created as a draft, validated, then published).
+- **Published GitHub Release** (`v<x.y.z>`) — native prebuilds, standalone binaries with sourcemaps and licences, plugin zips and loose plugin files, `.mcpb`, `SHASUMS256.txt`, and matching `.sigstore.json` bundles (created as a draft, validated, then published).
 - **Un-prefixed plugin release** (`<x.y.z>`) — `mirror-plugin-release` mirrors the three
   loose companion-plugin assets (`main.js`, `manifest.json`, `styles.css`) from the `v<x.y.z>`
   release onto a second, `--latest=false` release tagged with the bare version — the tag

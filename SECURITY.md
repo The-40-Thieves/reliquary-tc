@@ -169,7 +169,8 @@ rotate. The signed set is:
   three loose plugin files (`main.js`, `manifest.json`, `styles.css`);
 - the `.mcpb` bundle (`reliquary-tc.mcpb`);
 - the eight native prebuilds (`reliquary-tc-native.<triple>.node`), which ship through npm inside the
-  `@the-40-thieves/reliquary-tc-native-<triple>` platform packages rather than as release files;
+  `@the-40-thieves/reliquary-tc-native-<triple>` platform packages and are attached to new releases
+  alongside their signatures (historical releases may contain only the bundles);
 - the container image `ghcr.io/the-40-thieves/reliquary-tc`, by digest (see below).
 
 Each one has a `<file>.sigstore.json` bundle (signature, certificate and transparency-log proof in one
@@ -201,8 +202,9 @@ cosign verify-blob \
   reliquary-tc-bun-linux-x64
 ```
 
-A native prebuild is verified against the `.node` inside its npm package, which is byte-for-byte the file that
-was signed:
+A native prebuild can be verified against the `.node` inside its npm package, which is byte-for-byte
+the file that was signed. This also verifies the installed distribution and works for old releases
+that do not attach the native payload:
 
 ```sh
 npm pack @the-40-thieves/reliquary-tc-native-linux-x64-gnu@<x.y.z>
