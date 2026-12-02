@@ -20,6 +20,7 @@ import {
 import { authJwksViews } from "../../doctor/auth-jwks";
 import { familyRevocationsView } from "../../doctor/family-revocations";
 import { HITL_DOCTOR_WINDOW_DAYS, probeHitlConfirmations } from "../../doctor/hitl-confirmations";
+import { memoryPressureView } from "../../doctor/memory-pressure";
 import { probeNoteSummariesScale } from "../../doctor/note-summary-scale";
 import { plainHttpEndpoints } from "../../doctor/plain-http";
 import { publicUrlViewOf } from "../../doctor/public-url-http";
@@ -43,7 +44,6 @@ import {
 import type { NotesFtsIntegrity } from "../../search/fts";
 import { createQueryEncoder } from "../../search/query-encoder";
 import { redactEndpoint } from "../../telemetry/redact-endpoint";
-import { readLinuxMemory } from "../../util/linux-memory";
 import { nativeVaultIo } from "../../vault/notes-io";
 import { type Cmd, resolveOrUsageExitWithProvenance } from "../shared";
 import { aclDoctorViews } from "./doctor-acl-views";
@@ -707,7 +707,7 @@ export async function run_doctor(cmd: Cmd<"doctor">): Promise<void> {
         ...embeddingsDoctorProbes,
         probeRequested: cmd.probe === true,
       },
-      linuxMemory: readLinuxMemory(),
+      ...memoryPressureView(config.cacheDir, configFilePath),
       embedderHost: embedderHostView(config.embeddings),
     },
     profile,
