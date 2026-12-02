@@ -1314,6 +1314,13 @@
             "child-process"
           ]
         },
+        "idleRecycleSeconds": {
+          "default": 0,
+          "description": "Local child-process host only. Zero disables idle recycling (default). A positive interval retires the child after that many seconds without an embed arrival, once its queue is empty and the 30-second recycle debounce permits it. The next embed reloads lazily.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483
+        },
         "onProviderChange": {
           "default": "keep",
           "description": "When embeddings.provider is NOT set and this vault's cache already holds active embeddings from a different provider than the current default, \"keep\" (default) continues using that existing provider/model instead of silently switching and forcing a full re-embed (GH #995). \"switch\" adopts the current default (\"local\") outright, same as a fresh install. An explicit embeddings.provider always wins over this key — setting embeddings.provider: \"local\" explicitly is itself the opt-in to switch.",

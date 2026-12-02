@@ -43,11 +43,12 @@ describe("embeddings.host selection", () => {
       close: async () => {},
     });
     const provider = buildLocalEmbeddingProvider(
-      { ...BASE, host: "child-process" } as EmbeddingsConfigLike,
+      { ...BASE, host: "child-process", idleRecycleSeconds: 300 } as EmbeddingsConfigLike,
       { cacheDir: "/cache-dir" },
     );
     expect(mocks.createChildProcessHost).toHaveBeenCalledTimes(1);
     expect(mocks.createChildProcessHost.mock.calls[0]?.[0]).toMatchObject({
+      idleRecycleSeconds: 300,
       init: {
         model: "bge-small-en-v1.5",
         quantized: true,

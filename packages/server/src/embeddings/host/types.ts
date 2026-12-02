@@ -3,7 +3,7 @@
 
 export type EmbedderHostKind = "in-process" | "child-process";
 
-export type EmbedderRecycleReason = "reconcile" | "budget" | "manual";
+export type EmbedderRecycleReason = "reconcile" | "budget" | "manual" | "idle";
 
 export type EmbedderHostState = "idle" | "loading" | "ready" | "draining" | "failed";
 
@@ -16,6 +16,10 @@ export interface EmbedderHostStats {
   pid?: number;
   /** Requests queued or in flight: a host with work pending is not recycled (recycle-policy.ts). */
   queued?: number;
+  lastEmbedAt?: number;
+  idleMs?: number;
+  nextIdleRecycleAt?: number;
+  lastRecycleAt?: number;
 }
 
 export interface EmbedderHost {

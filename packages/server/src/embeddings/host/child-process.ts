@@ -15,6 +15,7 @@ import {
   type ParentMessage,
   parseMessage,
 } from "./protocol";
+import { countIdleRecycle, RECYCLE_DEBOUNCE_MS } from "./recycle-timing";
 import { isCliEntryMarked } from "./spawn-argv";
 import type {
   EmbedderHost,
@@ -45,6 +46,7 @@ export interface ChildProcessHostOptions {
   shutdownGraceMs?: number;
   /** embeddings.timeoutMs: the deadline for one embed or stats request, and for the ready message. */
   timeoutMs?: number;
+  idleRecycleSeconds?: number;
 }
 
 type ChildProc = ChildProcessByStdio<Writable, Readable, null>;
@@ -99,6 +101,57 @@ export function createChildProcessHost(opts: ChildProcessHostOptions): EmbedderH
   // The child's last reported RSS (from a stats reply), so snapshot() can report it without IPC.
   let lastRssBytes: number | undefined;
   let nextSpawnReason: Running["spawnReason"] = "initial";
+  let lastEmbedAt: number | undefined;
+  let lastRecycleAt: number | undefined;
+  let idleTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const clearIdleTimer = (): void => {
+    if (idleTimer) clearTimeout(idleTimer);
+    idleTimer = undefined;
+  };
+
+  const idleDeadline = (): number | undefined => {
+    if (
+      !opts.idleRecycleSeconds ||
+      lastEmbedAt === undefined ||
+      closed ||
+      draining ||
+      !child?.ready ||
+      inFlight ||
+      queue.length > 0
+    )
+      return undefined;
+    return Math.max(
+      lastEmbedAt + opts.idleRecycleSeconds * 1000,
+      (lastRecycleAt ?? -Infinity) + RECYCLE_DEBOUNCE_MS,
+    );
+  };
+
+  const armIdleTimer = (): void => {
+    clearIdleTimer();
+    const deadline = idleDeadline();
+    if (deadline === undefined) return;
+    // Limit the timer delay to Node's supported range. Recheck on every wake.
+    idleTimer = setTimeout(
+      () => {
+        idleTimer = undefined;
+        const due = idleDeadline();
+        if (due === undefined) return;
+        if (now() < due) {
+          armIdleTimer();
+          return;
+        }
+        lastRecycleAt = now();
+        recycles += 1;
+        if (child) child.stopReason = "idle";
+        countIdleRecycle();
+        console.error(`embedder host recycled: reason=idle pid=${child?.pid}`);
+        void drain();
+      },
+      Math.min(2_147_483_647, Math.max(0, deadline - now())),
+    );
+    idleTimer.unref();
+  };
 
   const circuitError = () =>
     err.embeddingProviderError("embedder host circuit is open after repeated child deaths", {
@@ -172,12 +225,14 @@ export function createChildProcessHost(opts: ChildProcessHostOptions): EmbedderH
   // Sends the head of the queue to the child, spawning one lazily. Nothing runs while draining: the
   // queue waits for the drain to finish, then the next child serves it.
   const pump = (): void => {
+    clearIdleTimer();
     if (draining) {
       stopIfIdle();
       return;
     }
     if (inFlight || queue.length === 0) {
       if (!inFlight && child) setHeld(child, false);
+      armIdleTimer();
       return;
     }
     if (closed) {
@@ -221,6 +276,7 @@ export function createChildProcessHost(opts: ChildProcessHostOptions): EmbedderH
       job.reject(circuitError());
       return;
     }
+    if (job.request.t === "embed") lastEmbedAt = now();
     queue.push(job);
     pump();
   };
@@ -326,6 +382,7 @@ export function createChildProcessHost(opts: ChildProcessHostOptions): EmbedderH
     if (running.killTimer) clearTimeout(running.killTimer);
     clearDeadline(running);
     if (child === running) {
+      clearIdleTimer();
       const reason = running.stopping ? (running.stopReason ?? "close") : "crash";
       nextSpawnReason = reason;
       console.error(
@@ -393,6 +450,13 @@ export function createChildProcessHost(opts: ChildProcessHostOptions): EmbedderH
     pid: child?.pid,
     rssBytes: lastRssBytes,
     queued: queue.length + (inFlight ? 1 : 0),
+    lastEmbedAt,
+    idleMs:
+      lastEmbedAt === undefined || inFlight || queue.length
+        ? undefined
+        : Math.max(0, now() - lastEmbedAt),
+    nextIdleRecycleAt: idleDeadline(),
+    lastRecycleAt,
   });
 
   const drain = (): Promise<void> =>
@@ -401,6 +465,7 @@ export function createChildProcessHost(opts: ChildProcessHostOptions): EmbedderH
         resolve();
         return;
       }
+      clearIdleTimer();
       draining = true;
       state = "draining";
       drainWaiters.push(resolve);
@@ -422,6 +487,7 @@ export function createChildProcessHost(opts: ChildProcessHostOptions): EmbedderH
         });
       }),
     recycle: async (reason: EmbedderRecycleReason) => {
+      if (child && reason !== "manual") lastRecycleAt = now();
       recycles += 1;
       if (child && !draining) child.stopReason = reason;
       await drain();
@@ -448,6 +514,7 @@ export function createChildProcessHost(opts: ChildProcessHostOptions): EmbedderH
     snapshot: () => snapshot(),
     close: async () => {
       closed = true;
+      clearIdleTimer();
       if (child && !draining) child.stopReason = "close";
       rejectQueued(closedError());
       // The grace timer starts now, even with a request in flight: a child that cannot finish within it

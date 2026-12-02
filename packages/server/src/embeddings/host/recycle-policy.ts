@@ -6,13 +6,15 @@
 // shrink a parent that is over the budget by itself, so that case never recycles. Only child-process
 // hosts with a running child are recycled, each host at most once per RECYCLE_DEBOUNCE_MS, and each
 // recycle logs one stderr line.
+
+import { idleRecycleTotal, RECYCLE_DEBOUNCE_MS } from "./recycle-timing";
 import { allLiveHosts } from "./registry";
 import type { EmbedderHost } from "./types";
 
 export type BurstEnd = "full-reconcile" | "write-drain";
 
 /** At most one recycle per host inside this window. */
-export const RECYCLE_DEBOUNCE_MS = 30_000;
+export { RECYCLE_DEBOUNCE_MS };
 
 const MIB = 1024 * 1024;
 
@@ -20,8 +22,8 @@ const lastRecycleAt = new WeakMap<EmbedderHost, number>();
 const totals = { reconcile: 0, budget: 0 };
 
 /** Recycles performed by the policy, by reason, for the restart counter (metrics/embedder-host-counters.ts). */
-export function embedderRecycleTotals(): Readonly<typeof totals> {
-  return { ...totals };
+export function embedderRecycleTotals(): Readonly<typeof totals & { idle: number }> {
+  return { ...totals, idle: idleRecycleTotal() };
 }
 
 export interface BurstEndOpts {
@@ -40,7 +42,7 @@ export async function onBurstEnd(kind: BurstEnd, opts: BurstEndOpts = {}): Promi
       if (host.kind !== "child-process") continue;
       const stats = await host.stats();
       // No child running: nothing to drain, and no child RSS to count against the budget.
-      if (stats.pid === undefined) continue;
+      if (stats.pid === undefined || stats.state !== "ready") continue;
       // A request queued or in flight is not interrupted: the next burst end with an empty queue acts.
       if ((stats.queued ?? 0) > 0) continue;
       const parentRss = process.memoryUsage().rss;
@@ -55,8 +57,8 @@ export async function onBurstEnd(kind: BurstEnd, opts: BurstEndOpts = {}): Promi
         kind === "full-reconcile" ? (opts.embeddedChunks ?? 0) > 0 || overBudget : overBudget;
       if (!worthRecycling) continue;
       const now = Date.now();
-      const last = lastRecycleAt.get(host);
-      if (last !== undefined && now - last < RECYCLE_DEBOUNCE_MS) continue;
+      const last = Math.max(lastRecycleAt.get(host) ?? -Infinity, stats.lastRecycleAt ?? -Infinity);
+      if (now - last < RECYCLE_DEBOUNCE_MS) continue;
       lastRecycleAt.set(host, now);
       const reason = kind === "full-reconcile" ? "reconcile" : "budget";
       totals[reason] += 1;
