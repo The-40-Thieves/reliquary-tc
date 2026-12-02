@@ -9,6 +9,7 @@
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { IdleSession } from "./idle-session.js";
 import {
   assertVerified,
   fetchAndVerifyModel,
@@ -39,10 +40,13 @@ export interface EmbeddingProvider {
   readonly provider: string;
   readonly model: string;
   readonly dimensions: number;
+  readonly idleReleaseSeconds?: number;
   embed(texts: string[], opts?: EmbedOptions): Promise<number[][]>;
 }
 
 export interface CreateEmbeddingProviderOpts {
+  /** Opt-in session release after all embeddings using this session have been idle. */
+  idleReleaseSeconds?: number;
   /** Catalog name — see model-info.ts's MODEL_CATALOG. Undefined -> DEFAULT_MODEL_NAME. */
   model?: string;
   /** Transformers.js dtype selection: true (default) -> the pinned q8 ONNX export, false -> the
@@ -98,6 +102,7 @@ export function configureTransformersEnvForOnnxBackend(
 }
 
 export interface Session {
+  dispose?: () => Promise<void>;
   extractor: (
     texts: string[],
     opts: { pooling: "mean" | "cls"; normalize: boolean },
@@ -145,6 +150,38 @@ export function embedPipelineOptions(
   };
 }
 
+async function createSession(
+  info: EmbeddingModelInfo,
+  modelsRoot: string,
+  quantized: boolean,
+  threads: number | undefined,
+): Promise<Session> {
+  const spec = specFromModelInfo(info, quantized);
+  // THE-1122 (mirrors THE-944): fetch-and-verify BEFORE importing @huggingface/transformers,
+  // not after — a failed download/checksum must never reach the runtime import at all.
+  const modelDir = await fetchAndVerifyModel(modelsRoot, spec);
+  // Re-verify the FINAL directory immediately before use — closes the TOCTOU window between
+  // fetchAndVerifyModel's own check and the pipeline() call below.
+  await assertVerified(modelDir, spec);
+  // A LITERAL specifier, so a bundler can follow it: scripts/lib/embedder-bundle.mjs bundles this
+  // package for the .mcpb and the standalone binaries, neither of which has a node_modules.
+  // Intel macOS has no onnxruntime-node binding, so transformers' own import would throw: prime
+  // the WASM backend first (see onnx-wasm-fallback.ts). A no-op on every other platform.
+  const backend = await ensureOnnxBackend();
+  const { pipeline, env } = (await import("@huggingface/transformers")) as TransformersModule;
+  configureTransformersEnvForOnnxBackend(env, backend);
+  env.allowRemoteModels = false;
+  // `modelDir` is passed as `path_or_repo_id` directly, NOT env.localModelPath + a bare model
+  // id — same reasoning as reranker-local's index.ts: Transformers.js treats a multi-slash
+  // path_or_repo_id as a literal directory, which is what keeps this REVISION-scoped.
+  const extractor = await pipeline(
+    "feature-extraction",
+    modelDir,
+    embedPipelineOptions(info, quantized, threads),
+  );
+  return { extractor, dispose: async () => extractor.dispose() };
+}
+
 async function loadSession(
   info: EmbeddingModelInfo,
   modelsRoot: string,
@@ -154,36 +191,38 @@ async function loadSession(
   const key = sessionKey({ modelsRoot, info, quantized, threads });
   let pending = sessions.get(key);
   if (!pending) {
-    pending = (async (): Promise<Session> => {
-      const spec = specFromModelInfo(info, quantized);
-      // THE-1122 (mirrors THE-944): fetch-and-verify BEFORE importing @huggingface/transformers,
-      // not after — a failed download/checksum must never reach the runtime import at all.
-      const modelDir = await fetchAndVerifyModel(modelsRoot, spec);
-      // Re-verify the FINAL directory immediately before use — closes the TOCTOU window between
-      // fetchAndVerifyModel's own check and the pipeline() call below.
-      await assertVerified(modelDir, spec);
-      // A LITERAL specifier, so a bundler can follow it: scripts/lib/embedder-bundle.mjs bundles this
-      // package for the .mcpb and the standalone binaries, neither of which has a node_modules.
-      // Intel macOS has no onnxruntime-node binding, so transformers' own import would throw: prime
-      // the WASM backend first (see onnx-wasm-fallback.ts). A no-op on every other platform.
-      const backend = await ensureOnnxBackend();
-      const { pipeline, env } = (await import("@huggingface/transformers")) as TransformersModule;
-      configureTransformersEnvForOnnxBackend(env, backend);
-      env.allowRemoteModels = false;
-      // `modelDir` is passed as `path_or_repo_id` directly, NOT env.localModelPath + a bare model
-      // id — same reasoning as reranker-local's index.ts: Transformers.js treats a multi-slash
-      // path_or_repo_id as a literal directory, which is what keeps this REVISION-scoped.
-      const extractor = await pipeline(
-        "feature-extraction",
-        modelDir,
-        embedPipelineOptions(info, quantized, threads),
-      );
-      return { extractor };
-    })();
+    pending = createSession(info, modelsRoot, quantized, threads);
     sessions.set(key, pending);
     pending.catch(() => sessions.delete(key));
   }
   return pending;
+}
+
+type SessionLoader = typeof loadSession;
+// Default-off callers never share a releasable session. All opt-in callers with
+// the same model options and idle interval share one lease counter and timer.
+const idleSessions = new WeakMap<SessionLoader, Map<string, IdleSession<Session>>>();
+
+function idleSession(
+  loader: SessionLoader,
+  info: EmbeddingModelInfo,
+  modelsRoot: string,
+  quantized: boolean,
+  threads: number | undefined,
+  seconds: number,
+): IdleSession<Session> {
+  let pool = idleSessions.get(loader);
+  if (!pool) {
+    pool = new Map();
+    idleSessions.set(loader, pool);
+  }
+  const key = JSON.stringify([modelsRoot, info.name, quantized, threads, seconds]);
+  let session = pool.get(key);
+  if (!session) {
+    session = new IdleSession(() => loader(info, modelsRoot, quantized, threads), seconds * 1000);
+    pool.set(key, session);
+  }
+  return session;
 }
 
 /** The one export packages/server/src/providers/registry.ts's `local` embeddings entry calls,
@@ -215,35 +254,53 @@ export function createEmbeddingProvider(
   const quantized = opts.quantized ?? true;
   const modelsRoot = opts.modelsRoot ?? defaultModelsDir();
   const threads = opts.threads;
+  const seconds = opts.idleReleaseSeconds ?? 0;
+  if (!Number.isInteger(seconds) || seconds < 0 || seconds > 2_147_483)
+    throw new Error("embedder-local: idleReleaseSeconds must be an integer between 0 and 2147483");
+  const lease = seconds
+    ? idleSession(
+        loadSessionFn === loadSession ? createSession : loadSessionFn,
+        info,
+        modelsRoot,
+        quantized,
+        threads,
+        seconds,
+      )
+    : undefined;
   return {
     id: `local:${info.name}:${quantized ? "q8" : "fp32"}`,
     provider: "local",
     model: info.name,
     dimensions: info.dimensions,
+    ...(lease ? { idleReleaseSeconds: seconds } : {}),
     async embed(texts: string[]): Promise<number[][]> {
       if (texts.length === 0) return [];
-      const { extractor } = await loadSessionFn(info, modelsRoot, quantized, threads);
-      // THE-1122 review: pooling comes from the CATALOG ENTRY, not a hardcoded "mean" — a first
-      // measurement applied mean pooling uniformly, which is wrong for bge-small-en-v1.5 (CLS).
-      // See model-info.ts's EmbeddingModelInfo.pooling doc comment.
-      const output = await extractor(texts, { pooling: info.pooling, normalize: true });
-      // GH #1433: tolist() COPIES the vectors out, but the tensor's native ORT buffer is released
-      // only by dispose() — otherwise not until Bun's GC next runs, and Bun's GC is driven by JS
-      // HEAP pressure while this garbage is almost all native, so it runs late. Freeing per request
-      // keeps a long-lived server near its loaded size instead of holding a burst's peak for the
-      // life of the process. Optional-called because a stubbed or older tensor may not carry
-      // dispose(), and a memory optimisation must never be what stops embedding working.
-      try {
-        const vectors = output.tolist() as number[][];
-        if (vectors.length !== texts.length) {
-          throw new Error(
-            `embedder-local: expected ${texts.length} vectors, got ${vectors.length} from "${info.name}"`,
-          );
+      const run = async ({ extractor }: Session): Promise<number[][]> => {
+        // THE-1122 review: pooling comes from the CATALOG ENTRY, not a hardcoded "mean" — a first
+        // measurement applied mean pooling uniformly, which is wrong for bge-small-en-v1.5 (CLS).
+        // See model-info.ts's EmbeddingModelInfo.pooling doc comment.
+        const output = await extractor(texts, { pooling: info.pooling, normalize: true });
+        // GH #1433: tolist() COPIES the vectors out, but the tensor's native ORT buffer is released
+        // only by dispose() — otherwise not until Bun's GC next runs, and Bun's GC is driven by JS
+        // HEAP pressure while this garbage is almost all native, so it runs late. Freeing per request
+        // keeps a long-lived server near its loaded size instead of holding a burst's peak for the
+        // life of the process. Optional-called because a stubbed or older tensor may not carry
+        // dispose(), and a memory optimisation must never be what stops embedding working.
+        try {
+          const vectors = output.tolist() as number[][];
+          if (vectors.length !== texts.length) {
+            throw new Error(
+              `embedder-local: expected ${texts.length} vectors, got ${vectors.length} from "${info.name}"`,
+            );
+          }
+          return vectors;
+        } finally {
+          output?.dispose?.();
         }
-        return vectors;
-      } finally {
-        output?.dispose?.();
-      }
+      };
+      return lease
+        ? lease.use(run)
+        : run(await loadSessionFn(info, modelsRoot, quantized, threads));
     },
   };
 }

@@ -5,6 +5,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { EmbeddingsConfigSchema } from "@the-40-thieves/reliquary-tc-shared";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ createChildProcessHost: vi.fn() }));
@@ -28,6 +29,12 @@ beforeEach(() => {
 });
 
 describe("embeddings.host selection", () => {
+  it("defaults idle release off and accepts only bounded nonnegative integers", () => {
+    expect(EmbeddingsConfigSchema.parse({}).idleReleaseSeconds).toBe(0);
+    expect(EmbeddingsConfigSchema.parse({ idleReleaseSeconds: 300 }).idleReleaseSeconds).toBe(300);
+    for (const invalid of [-1, 1.5, 2_147_484])
+      expect(EmbeddingsConfigSchema.safeParse({ idleReleaseSeconds: invalid }).success).toBe(false);
+  });
   it("the default (in-process) never builds a child host", () => {
     buildLocalEmbeddingProvider(BASE, { cacheDir: "/nonexistent-cache-dir" });
     expect(mocks.createChildProcessHost).not.toHaveBeenCalled();

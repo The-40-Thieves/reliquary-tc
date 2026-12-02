@@ -5,6 +5,10 @@ import { describe, expect, it, vi } from "vitest";
 import { createInProcessHost, type LoadedEmbedder } from "../src/embeddings/host/in-process";
 import { closeOwnedHosts, registerHost } from "../src/embeddings/host/registry";
 import type { EmbedderHost } from "../src/embeddings/host/types";
+import {
+  type LocalEmbedderCreateOpts,
+  loadLocalEmbedderProvider,
+} from "../src/providers/local-embedder-registry";
 import { buildLocalEmbeddingProvider } from "../src/providers/registry";
 import type { EmbeddingsConfigLike } from "../src/providers/types";
 
@@ -161,6 +165,57 @@ describe("EmbedderHost registry", () => {
 });
 
 describe("buildLocalEmbeddingProvider through the host seam", () => {
+  it("warns when an older local package ignores a requested release interval", async () => {
+    const warning = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const provider = buildLocalEmbeddingProvider(
+        { provider: "local", model: "stub", dimensions: 1, idleReleaseSeconds: 300 },
+        { cacheDir: "/tmp/embedder-host-idle" },
+        async () => ({
+          ok: true,
+          mod: {
+            createEmbeddingProvider: () => ({
+              id: "stub",
+              model: "stub",
+              dimensions: 1,
+              embed: async () => [[1]],
+            }),
+          },
+          attempts: [],
+          inSourceCheckout: false,
+        }),
+      );
+      expect(await provider.embed(["a"])).toEqual([[1]]);
+      expect(warning).toHaveBeenCalledWith(
+        expect.stringContaining("does not support the configured idleReleaseSeconds"),
+      );
+    } finally {
+      warning.mockRestore();
+    }
+  });
+  it("threads the opt-in idle interval into the resolved in-process package", async () => {
+    const createEmbeddingProvider = vi.fn(() => ({
+      id: "local:stub",
+      model: "bge-small-en-v1.5",
+      dimensions: 384,
+      idleReleaseSeconds: 300,
+      embed: async () => [[1]],
+    }));
+    const provider = buildLocalEmbeddingProvider(
+      { provider: "local", model: "bge-small-en-v1.5", dimensions: 384, idleReleaseSeconds: 300 },
+      { cacheDir: "/tmp/embedder-host-idle" },
+      async () => ({
+        ok: true,
+        mod: { createEmbeddingProvider },
+        attempts: [],
+        inSourceCheckout: false,
+      }),
+    );
+    expect(await provider.embed(["a"])).toEqual([[1]]);
+    expect(createEmbeddingProvider).toHaveBeenCalledWith(
+      expect.objectContaining({ idleReleaseSeconds: 300 }),
+    );
+  });
   it("keeps the provider id, provider, model and dimensions exactly as before", () => {
     const c: EmbeddingsConfigLike = {
       provider: "local",
@@ -205,5 +260,43 @@ describe("buildLocalEmbeddingProvider through the host seam", () => {
     await provider.embed(["b"]);
     await provider.embed(["c"]);
     expect(resolves).toBe(1);
+  });
+});
+
+describe("local embedder loader interval support", () => {
+  it.each([
+    { requested: undefined, supported: undefined, refuse: false },
+    { requested: 300, supported: 300, refuse: false },
+    { requested: 300, supported: undefined, refuse: true },
+  ])("requested=$requested supported=$supported", async ({ requested, supported, refuse }) => {
+    const stub = {
+      id: "stub",
+      model: "stub",
+      dimensions: 1,
+      idleReleaseSeconds: supported,
+      embed: async () => [[1]],
+    };
+    const createEmbeddingProvider = vi.fn((_opts: LocalEmbedderCreateOpts) => stub);
+    const pending = loadLocalEmbedderProvider(
+      {
+        model: "stub",
+        quantized: true,
+        cacheDir: "/cache",
+        modelsRoot: "/models",
+        idleReleaseSeconds: requested,
+      },
+      async () => ({
+        ok: true,
+        mod: { createEmbeddingProvider },
+        attempts: [],
+        inSourceCheckout: false,
+      }),
+    );
+    if (refuse) await expect(pending).rejects.toThrow("does not support idleReleaseSeconds");
+    else await expect(pending).resolves.toBe(stub);
+    const options = createEmbeddingProvider.mock.calls[0];
+    expect(options).toHaveLength(1);
+    if (requested === undefined) expect(options?.[0]).not.toHaveProperty("idleReleaseSeconds");
+    else expect(options?.[0]).toHaveProperty("idleReleaseSeconds", requested);
   });
 });
