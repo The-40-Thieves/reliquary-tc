@@ -7,6 +7,24 @@
  *  gets single-quoted below rather than risk missing a metacharacter. */
 const SAFE_BARE_ARG = /^[A-Za-z0-9_.:@/-]+$/;
 
+export const REMOTE_APPROVAL_GUIDANCE =
+  "Chat approval alone does not satisfy this gate. If this client has no server shell access, " +
+  "ask the user to use a client with supported approval prompts or contact the server operator. " +
+  "Do not retry until approval is obtained.";
+
+export function approvalDeliveryMessage(delivery: unknown): string | undefined {
+  switch (delivery) {
+    case "not_offered":
+      return "No confirmation prompt was offered for this request.";
+    case "cancelled":
+      return "The client cancelled the confirmation prompt.";
+    case "incomplete":
+      return "The confirmation round trip did not complete.";
+    default:
+      return undefined;
+  }
+}
+
 /** THE-1082 fix round 2 (Codex cross-vendor review): shell-quote a value before it goes into the
  *  rendered command line. Neither `tool` nor `vault` is guaranteed shell-safe text: `ctx.vaultId`
  *  (`CallerContext`, `mcp/registry/types.ts`) is a plain `string`, sourced from the vault's

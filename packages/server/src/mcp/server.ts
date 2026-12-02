@@ -446,7 +446,7 @@ export function createMcpServer(opts: McpServerOptions): Server {
   });
 
   // legacy-era shim: see LEGACY_SHIMS.md
-  server.onConfirmLegFailure = (error) => errorToResult(withRoundOutcome(error, "cancelled"));
+  server.onConfirmLegFailure = (error) => errorToResult(withRoundOutcome(error, "incomplete"));
   // THE-583: tell the client when the byte governor TRUNCATED its answer. This was previously
   // visible only in `meta` (and in server-side metrics), so a caller could act on a silently
   // shortened result believing it complete — the failure mode the governor exists to bound, moved
@@ -535,7 +535,7 @@ export function createMcpServer(opts: McpServerOptions): Server {
         );
         if (offer !== undefined) return offer;
       }
-      // The one mapping for every gated tool (withRoundOutcome); no round at all counts as a cancel.
+      // The one mapping for every gated tool; no offer retains the approval_not_obtained refusal.
       if (result.error.code === "elicit_required") {
         return errorToResult(withRoundOutcome(result.error, roundOutcome));
       }

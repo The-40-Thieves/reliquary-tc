@@ -25,7 +25,11 @@ import { type ErrorJSON, err, type MorgianaEventData } from "@the-40-thieves/rel
 import type { ElicitCodec, ElicitRequestState } from "../elicit-request-state";
 import { type HitlSource, recordHitlOffer } from "../hitl-telemetry";
 import { callerHash } from "../throttle";
-import { mintCommandFromDetails } from "./elicit-command";
+import {
+  approvalDeliveryMessage,
+  mintCommandFromDetails,
+  REMOTE_APPROVAL_GUIDANCE,
+} from "./elicit-command";
 // THE-1106 fix round 1 (check:duplicate-exports): reuse tasks.ts's copy rather than declaring a
 // second one — this module and tasks.ts independently needed the SAME SEP-2575 fact.
 import type { CallerContext } from "./registry";
@@ -334,15 +338,18 @@ export function offeredElicitError(result: unknown): ErrorJSON | undefined {
  *  error-rendering.ts's text, and `message`/`recovery` so the structured channel agrees with it.
  *  `declined` is a hard stop (no retry, no token); `cancelled` means approval was NOT obtained —
  *  nobody refused, so the out-of-band `reliquary-tc elicit` route stays open (the write is still
- *  refused until a token is redeemed). `undefined` (no round happened) stamps the cancel reason. */
+ *  refused until a token is redeemed). `undefined` (no offer) and `incomplete` (the shim did not
+ *  finish) retain the same refusal reason but distinguish delivery for diagnosis, never for gates. */
 export function withRoundOutcome(
   error: ErrorJSON,
-  outcome: ConfirmRoundOutcome | undefined,
+  outcome: ConfirmRoundOutcome | "incomplete" | undefined,
 ): ErrorJSON {
   // The same concrete command the text channel renders (vault and caller included), so a model
   // that follows `recovery` mints a token this very call can redeem.
   const command = mintCommandFromDetails(error.details);
-  // No round at all (a client that cannot elicit): approval was not obtained either. The message
+  const delivery = outcome ?? "not_offered";
+  const deliveryMessage = approvalDeliveryMessage(delivery);
+  // No offer for this request: approval was not obtained either. The message
   // stays (error-rendering.ts keys its text on it); `recovery` swaps the stock `--hash <args_hash>`
   // placeholder for the concrete command, since a mint without `--caller` defaults to `stdio` and
   // redemption refuses a token minted for a different caller.
@@ -351,10 +358,10 @@ export function withRoundOutcome(
       ...error,
       ...(command
         ? {
-            recovery: `A human must approve this call and this client cannot show a confirmation prompt, so nothing was changed. Ask the user; if they approve, mint a single-use token with \`${command}\` and resend with elicit_token. Never reuse an old token.`,
+            recovery: `A human must approve this call, so nothing was changed. ${deliveryMessage} ${REMOTE_APPROVAL_GUIDANCE} An authorized operator can mint a single-use token with \`${command}\` after explicit human approval. Resend with elicit_token only after obtaining the token. Never reuse an old token.`,
           }
         : {}),
-      details: { ...error.details, reason: "approval_not_obtained" },
+      details: { ...error.details, reason: "approval_not_obtained", approval_delivery: delivery },
     };
   }
   const declined = outcome === "declined";
@@ -363,10 +370,15 @@ export function withRoundOutcome(
     message: declined ? error.message : "human approval not obtained",
     recovery: declined
       ? "The user declined this change. Do not retry it and do not mint a token."
-      : "Approval was not obtained: no answer to the confirmation prompt came back (it was dismissed, could not be shown, or did not complete), and nothing was changed. Ask the user; if they approve, mint a single-use token with " +
+      : "Approval was not obtained, and nothing was changed. " +
+        `${deliveryMessage} ${REMOTE_APPROVAL_GUIDANCE} An authorized operator can mint a single-use token after explicit human approval with ` +
         (command ? `\`${command}\`` : "`reliquary-tc elicit --hash <args_hash> --tool <name>`") +
         " and resend with elicit_token. Never reuse an old token.",
-    details: { ...error.details, reason: declined ? "approval_declined" : "approval_not_obtained" },
+    details: {
+      ...error.details,
+      reason: declined ? "approval_declined" : "approval_not_obtained",
+      approval_delivery: delivery,
+    },
   };
 }
 

@@ -4,7 +4,12 @@
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import type { ErrorJSON } from "@the-40-thieves/reliquary-tc-shared";
 import { z } from "zod";
-import { mintCommandFromDetails, shellQuote } from "./elicit-command";
+import {
+  approvalDeliveryMessage,
+  mintCommandFromDetails,
+  REMOTE_APPROVAL_GUIDANCE,
+  shellQuote,
+} from "./elicit-command";
 import { sanitizeDisplayText } from "./elicit-form";
 
 // THE-823: real MCP clients drop `structuredContent` on an isError result and render the text block
@@ -150,9 +155,10 @@ function renderElicitInstruction(details: Record<string, unknown> | undefined): 
     ? "Mint the token only after the user explicitly says yes."
     : "Do not mint the token without their explicit yes.";
   const notObtained = cancelled
-    ? "Approval was not obtained: no answer to the confirmation prompt came back (it was " +
-      "dismissed, could not be shown, or did not complete), so nothing was changed. This is not " +
-      "a refusal.\n"
+    ? "Approval was not obtained, so nothing was changed. This is not a refusal. " +
+      (approvalDeliveryMessage(details?.approval_delivery) ??
+        "No completed answer to the confirmation prompt came back.") +
+      "\n"
     : "";
   if (typeof tool !== "string") {
     return (
@@ -173,8 +179,11 @@ function renderElicitInstruction(details: Record<string, unknown> | undefined): 
   return (
     notObtained +
     `This call needs the user's approval. Ask the user now whether to allow ${safeTool}${target}. ` +
-    "If they approve, run the command below and retry the same call with elicit_token: <token>. " +
+    (cancelled
+      ? "If they approve, an authorized server operator can run the command below. Retry the same call only with a valid elicit_token. "
+      : "If they approve, run the command below and retry the same call with elicit_token: <token>. ") +
     `${mintCondition}\n` +
+    (cancelled ? `${REMOTE_APPROVAL_GUIDANCE}\n` : "") +
     `confirm with: ${mintCommandFromDetails(details)}\n` +
     "(reads RELIQUARY_TC_CONFIG if set; otherwise add --config <path> or a vault/config path " +
     "positional argument)"
