@@ -226,7 +226,11 @@ out-of-cadence alike, and still fails the same way on an undocumented user-visib
 - **npm** — three umbrella packages (`reliquary-tc`, `@the-40-thieves/reliquary-tc-shared`,
   `@the-40-thieves/reliquary-tc-native`) plus **eight** platform sub-packages
   (`@the-40-thieves/reliquary-tc-native-{linux-x64-gnu,linux-x64-musl,linux-arm64-gnu,linux-arm64-musl,darwin-x64,darwin-arm64,win32-x64-msvc,win32-arm64-msvc}`),
-  published with npm provenance.
+  published with npm provenance. After publishing the platform packages, the workflow waits for
+  the exact versions' registry provenance metadata before publishing the umbrellas. Missing
+  metadata fails the release rather than promoting an unattested dependency set. This is a
+  metadata presence check, not a cryptographic attestation verification; old published versions
+  cannot acquire missing provenance retroactively.
 - **MCP Registry entry** — `server.json` published to
   `registry.modelcontextprotocol.io` via `mcp-publisher`, after every npm package it references
   resolves live on npmjs. See *MCP Registry publish* below.
