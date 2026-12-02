@@ -3,7 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { memoryPressureCheck } from "../src/doctor/memory-pressure";
-import { readPriorMemoryPeak, recordMemoryPeak } from "../src/util/daemon-memory-history";
+import {
+  readPriorMemoryPeak,
+  recordMemoryPeak,
+  startMemoryHistory,
+} from "../src/util/daemon-memory-history";
 
 const scope = "a".repeat(64);
 const first = "1".repeat(32);
@@ -22,6 +26,10 @@ afterEach(() => {
 });
 
 describe("daemon memory history", () => {
+  it("has no cleanup handle without an explicit service configuration", () => {
+    expect(startMemoryHistory(directory(), undefined, () => true)).toBeUndefined();
+  });
+
   it("keeps the greatest sampled process peak in an invocation, separate from the prior one", () => {
     const dir = directory();
     recordMemoryPeak(dir, scope, first, 400, 10);

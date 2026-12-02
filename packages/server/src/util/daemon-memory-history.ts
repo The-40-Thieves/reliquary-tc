@@ -167,9 +167,9 @@ export function startMemoryHistory(
   cacheDir: string,
   configPath: string | undefined,
   isLeader: () => boolean,
-): () => void {
+): (() => void) | undefined {
   if (process.platform !== "linux" || !configPath || !validInvocation(process.env.INVOCATION_ID))
-    return () => undefined;
+    return undefined;
   const sample = () => {
     if (!isLeader()) return;
     const memory = readLinuxMemory();
