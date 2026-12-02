@@ -52,6 +52,7 @@ No human confirmation is required to call this tool.
 | `conventions.required` | `object` |  | — |
 | `conventions.values` | `Record<string, object>` | with parent | — |
 | `conventions.severity` | `Record<string, object>` |  | — |
+| `conventions.placement` | `object` |  | — |
 | `conventions.searchable` | `object` |  | — |
 | `conventions.type_key` | `object` |  | — |
 | `conventions.types` | `Record<string, object>` | with parent | — |

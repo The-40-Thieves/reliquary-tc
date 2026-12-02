@@ -53,8 +53,10 @@ No human confirmation is required to call this tool.
 | `vault` | `string` | yes | — |
 | `total` | `number` | yes | — |
 | `truncated` | `boolean` | yes | — |
+| `page_truncated` | `boolean` | yes | — |
 | `cycles` | `string[][]` | yes | — |
 | `skipped_longer` | `integer` | yes | range ≥ -9007199254740991 |
+| `skipped_longer_truncated` | `boolean` | yes | — |
 | `skipped_shorter` | `integer` | yes | range ≥ -9007199254740991 |
 
 ## Related tools {#related-tools}
