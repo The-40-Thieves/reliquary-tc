@@ -72,8 +72,10 @@ function noteProposal(
   const fix =
     warnings.length === 1 && warnings[0] ? fixOf(vault, path, warnings[0], fm) : undefined;
   const blocking = warnings.filter((w) => w.level === "block").length;
-  const fixFirst =
-    "Fix the frontmatter to match the folder's conventions (get_conventions lists them), then re-run lint_wiki.";
+  const misplaced = warnings.some((w) => w.code === "placement_not_allowed");
+  const fixFirst = misplaced
+    ? "Review the destination folder's conventions and move the note to an allowed folder, then re-run lint_wiki."
+    : "Fix the frontmatter to match the folder's conventions (get_conventions lists them), then re-run lint_wiki.";
   return {
     kind: "conventions",
     subject: path,
@@ -82,7 +84,7 @@ function noteProposal(
       blocking > 0
         ? `${fixFirst} Edits that keep these violations still pass; an edit that adds a violation marked block, including a different disallowed value, is refused (convention_blocked).`
         : fixFirst,
-    tool: fix?.tool ?? "update_frontmatter",
+    tool: fix?.tool ?? (misplaced ? "move_note" : "update_frontmatter"),
     ...(fix ? { tool_args: fix.tool_args } : {}),
     evidence: { warnings: kept, ...(warnings_omitted ? { warnings_omitted } : {}) },
   };

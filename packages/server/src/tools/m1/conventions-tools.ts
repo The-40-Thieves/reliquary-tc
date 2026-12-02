@@ -2,7 +2,12 @@
 // SCHEMA.md layers on its ancestor chain that carry a `conventions:` block, root first, and the merged
 // rules they set, each with the layer it came from. A layer the caller cannot read is left out, never
 // reported as denied. start_session reuses the root layer through rootConventionsFor.
-import { grantsAll, VaultId, VaultPath } from "@the-40-thieves/reliquary-tc-shared";
+import {
+  grantsAll,
+  ReliquaryTcError,
+  VaultId,
+  VaultPath,
+} from "@the-40-thieves/reliquary-tc-shared";
 import { z } from "zod";
 import { type ConventionsScope, resolveConventions } from "../../conventions/resolve";
 import {
@@ -11,6 +16,7 @@ import {
   type SourcedSeverity,
   type SourcedValues,
 } from "../../conventions/schema";
+import { pagingOf } from "../../mcp/byte-page";
 import type { CallerContext, ToolDefinition } from "../../mcp/registry";
 import { ResponseFormatInput, resolveResponseFormat } from "../../util/response-format";
 import { normalizeVaultPath } from "../../vault/paths";
@@ -57,6 +63,12 @@ const Rules = z.object({
 
 /** The merged rules. `source` is present in the detailed form only; concise keeps the values. */
 export const EffectiveConventionsOutput = Rules.extend({
+  placement: z
+    .object({
+      types: z.record(z.string(), SourcedList),
+      severity: SourcedLevel.optional(),
+    })
+    .optional(),
   searchable: SourcedList.optional(),
   type_key: z.object({ value: z.string(), source: z.string().optional() }).optional(),
   types: z.record(z.string(), Rules),
@@ -75,8 +87,32 @@ const GetConventionsOutput = z.object({
 });
 
 /** The effective rules in the wire shape. `withSource` false drops every `source` (concise). */
-function effectiveOf(eff: EffectiveConventions, withSource: boolean) {
+function effectiveOf(eff: EffectiveConventions, withSource: boolean, budget = Infinity) {
   const list = (s: SourcedValues) => (withSource ? s : { values: s.values });
+  let listBytes = 0;
+  // Charge list entries across all inherited rules before materializing the response.
+  // The envelope and other fields are still checked by the registry's exact byte governor.
+  const lists = (values: Record<string, SourcedValues>) => {
+    const out: Record<string, ReturnType<typeof list>> = Object.create(null);
+    for (const key in values) {
+      if (!Object.hasOwn(values, key)) continue;
+      const sourced = values[key];
+      if (sourced === undefined) continue;
+      const value = list(sourced);
+      if (Number.isFinite(budget)) {
+        listBytes +=
+          Buffer.byteLength(JSON.stringify(key)) + 1 + Buffer.byteLength(JSON.stringify(value));
+        if (listBytes > budget)
+          throw new ReliquaryTcError(
+            "overflow",
+            "effective convention lists exceed response budget",
+            { limit: budget },
+          );
+      }
+      out[key] = value;
+    }
+    return out;
+  };
   const level = (s: SourcedSeverity) => (withSource ? s : { value: s.value });
   const rules = (
     values: Record<string, SourcedValues>,
@@ -84,13 +120,22 @@ function effectiveOf(eff: EffectiveConventions, withSource: boolean) {
     severity: Record<string, SourcedSeverity>,
   ) => ({
     ...(required ? { required: list(required) } : {}),
-    values: Object.fromEntries(Object.entries(values).map(([k, s]) => [k, list(s)])),
+    values: lists(values),
     // Only when set, so a vault with no severity keeps today's exact output.
     ...(Object.keys(severity).length > 0
       ? { severity: Object.fromEntries(Object.entries(severity).map(([k, s]) => [k, level(s)])) }
       : {}),
   });
+  const placement = lists(eff.placement ?? {});
   return {
+    ...(Object.keys(placement).length > 0
+      ? {
+          placement: {
+            types: placement,
+            ...(eff.placementSeverity ? { severity: level(eff.placementSeverity) } : {}),
+          },
+        }
+      : {}),
     ...(eff.searchable ? { searchable: list(eff.searchable) } : {}),
     ...(eff.typeKeySource !== ""
       ? {
@@ -142,7 +187,7 @@ export function buildConventionsTools(deps: M1Deps): ToolDefinition[] {
           vault: v.id,
           path: rel,
           ...(concise ? {} : { layers: eff.layers }),
-          effective: effectiveOf(eff, !concise),
+          effective: effectiveOf(eff, !concise, pagingOf(deps.paging).budgetBytes()),
           ...(eff.layers.length === 0
             ? {
                 hint: "No conventions apply here. To add them, put a conventions: block (version: 1) in a SCHEMA.md at the vault root or in this folder.",

@@ -200,6 +200,14 @@ function setSeverity(
 
 function mergeLayer(eff: EffectiveConventions, layer: ConventionsLayer): void {
   const source = layer.path;
+  if (layer.placement) {
+    eff.placement ??= Object.create(null) as Record<string, SourcedValues>;
+    for (const [type, folders] of Object.entries(layer.placement))
+      setLeaf(eff.placement, type, folders, source);
+  }
+  if (layer.placementSeverity === null) delete eff.placementSeverity;
+  else if (layer.placementSeverity !== undefined)
+    eff.placementSeverity = { value: layer.placementSeverity, source };
   if (layer.searchable !== undefined) eff.searchable = { values: layer.searchable, source };
   if (layer.typeKey !== undefined) {
     eff.typeKey = layer.typeKey;

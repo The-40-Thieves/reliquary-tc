@@ -57,6 +57,21 @@ const one = (d: Record<string, any>, kind: string, subject: string): Record<stri
 };
 
 describe("lint_wiki conventions", () => {
+  it("proposes reviewing a misplaced note's destination rather than changing frontmatter", async () => {
+    const d = await lint(
+      fixture({
+        "wiki/SCHEMA.md": layer("  placement:\n    types: { meeting: wiki/meetings/ }"),
+        "wiki/Meeting.md": "---\ntype: meeting\n---\nNotes",
+        "wiki/meetings/Good.md": "---\ntype: meeting\n---\nNotes",
+      }),
+      { checks: ["conventions"] },
+    );
+    const p = one(d, "conventions", "wiki/Meeting.md");
+    expect(p.tool).toBe("move_note");
+    expect(p.tool_args).toBeUndefined();
+    expect(p.evidence.warnings[0].code).toBe("placement_not_allowed");
+    expect(ofKind(d, "conventions")).toHaveLength(1);
+  });
   it("warns about globally searchable fields without a SCHEMA layer", async () => {
     h = makeWikiHarness({
       searchableFields: ["summary"],

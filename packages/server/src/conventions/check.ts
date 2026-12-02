@@ -96,6 +96,7 @@ function pageType(raw: unknown): { type?: string; several: boolean } {
  *  that sets only severity is not a rule: it changes how a violation is levelled, never whether one exists. */
 export function judges(eff: EffectiveConventions, path: string): boolean {
   const hasRules =
+    Object.keys(eff.placement ?? {}).length > 0 ||
     (eff.searchable?.values.length ?? 0) > 0 ||
     eff.required !== undefined ||
     Object.keys(eff.values).length > 0 ||
@@ -103,6 +104,28 @@ export function judges(eff: EffectiveConventions, path: string): boolean {
       (t) => t.required !== undefined || Object.keys(t.values).length > 0,
     );
   return hasRules && !skipped(eff, path);
+}
+
+function placementWarning(
+  eff: EffectiveConventions,
+  path: string,
+  type: string | undefined,
+): ConventionWarning | undefined {
+  const rule = type !== undefined ? eff.placement?.[type] : undefined;
+  if (!rule) return undefined;
+  const ci = classificationFold(eff.caseInsensitive);
+  const folded = foldPath(path, ci);
+  if (rule.values.some((folder) => folded.startsWith(`${foldPath(folder, ci)}/`))) return undefined;
+  return {
+    path,
+    code: "placement_not_allowed",
+    property: "placement",
+    type,
+    message: `Notes of type "${type}" belong under: ${rule.values.join(", ")}`,
+    allowed: rule.values.slice(0, MAX_SCAN_WARNINGS),
+    source: rule.source,
+    level: eff.placementSeverity?.value ?? "warn",
+  };
 }
 
 /** Warnings for one note. An effective set with no rules, or a skipped path, yields none. */
@@ -122,6 +145,8 @@ export function checkNote(
     out.push({ path, level: severityOf(eff, typeRules, w.property ?? ""), ...w });
   };
   const typeLabel = type !== undefined ? { type } : {};
+  const placement = placementWarning(eff, path, type);
+  if (placement) out.push(placement);
   if (eff.searchable) {
     for (const field of eff.searchable.values) {
       if (!fmHas(fm, field))
