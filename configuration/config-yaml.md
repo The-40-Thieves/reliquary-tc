@@ -67,6 +67,7 @@ until this generator existed, by which point five entire defaulted blocks had go
     "documentPrefix": "",
     "quantized": true,
     "host": "in-process",
+    "idleRecycleSeconds": 0,
     "onProviderChange": "keep"
   },
   "network": {

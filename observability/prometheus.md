@@ -4,7 +4,7 @@ description: The metrics catalog and the optional, auth-gated /metrics scrape en
 ---
 
 {/* BEGIN GENERATED: metrics-catalog */}
-reliquary-tc maintains a Prometheus catalog of **36 counters, 4 histograms, 19 gauges**. The recorder is always live so the `get_metrics` tool and the optional `/metrics` scrape endpoint share the same in-memory state. Every catalog name below is registered so `/metrics` is catalog-complete even before a metric has live traffic to report.
+reliquary-tc maintains a Prometheus catalog of **37 counters, 4 histograms, 21 gauges**. The recorder is always live so the `get_metrics` tool and the optional `/metrics` scrape endpoint share the same in-memory state. Every catalog name below is registered so `/metrics` is catalog-complete even before a metric has live traffic to report.
 
 ### Counters {#counters}
 
@@ -16,8 +16,9 @@ reliquary-tc maintains a Prometheus catalog of **36 counters, 4 histograms, 19 g
 | `reliquary_tc_audit_write_failed_total` | `tool`, `vault` | Security-audit event writes that failed, by vault and tool. Audit is fail-open by design (a failed write must never break dispatch), so this counter is the only signal that the audit trail has gone lossy. |
 | `reliquary_tc_auth_family_revocations_total` | `reason` | OAuth grant-family revocations by the bundled authorization server, by reason. authorization_code_reuse, refresh_token_reuse and refresh_token_foreign mean a presented credential was a replay (or minted under a replaced server secret) and its whole family was revoked on sight (RFC 9700 section 4.14): any growth is worth investigating, since one leaked credential is a one-request kill switch on the client's session. revoked_by_client (RFC 7009) and authorization_code_failed are the benign counterparts. |
 | `reliquary_tc_auth_rejections_total` | `reason` | Refused tokens at the HTTP edge, by rejection reason. |
+| `reliquary_tc_cgroup_memory_events_total` | `event` | Kernel cgroup v2 cumulative memory events by kind. |
 | `reliquary_tc_embed_batch_rejections_total` | `vault` | Embed requests the provider rejected for exceeding its context (HTTP 400/413), then bisected + retried, by vault. Each is an extra round-trip; a persistent count means embeddings.maxBatchTokens is too high. |
-| `reliquary_tc_embedder_host_recycles_total` | `reason` | Embedder child processes the burst-end recycle policy drained, by reason (reconcile = a finished index pass that embedded chunks, budget = parent + child RSS over embeddings.memoryBudgetMb at a write-queue drain while the parent alone is under it). Cumulative. A crash-restart is not counted here. |
+| `reliquary_tc_embedder_host_recycles_total` | `reason` | Embedder child processes the recycle policy drained, by reason (reconcile = finished index pass, budget = RSS budget at write-queue drain, idle = configured idle interval). Cumulative. A crash-restart is not counted here. |
 | `reliquary_tc_governor_truncations_total` | `tool`, `vault` | Response-byte governor truncations/refusals, by vault and tool. |
 | `reliquary_tc_hitl_elicited_total` | `tool`, `vault` | HITL elicit confirmations required, by vault and tool. |
 | `reliquary_tc_idempotency_cache_skipped_total` | `tool`, `vault` | Idempotency results skipped over the byte cap, by vault and tool. |
@@ -64,13 +65,15 @@ reliquary-tc maintains a Prometheus catalog of **36 counters, 4 histograms, 19 g
 | `reliquary_tc_auth_keys` | `state` | Auth registry signing keys by lifecycle state (active, retiring, retired). retiring counts only keys whose grace window is still open; an elapsed window counts as retired before the reaper persists it. active should be exactly 1 once the registry is initialised. |
 | `reliquary_tc_background_embed_paused` | `vault` | 1 while the boot/promotion/periodic reconcile's embed pass is paused waiting for the server to go idle (indexing.backgroundEmbed mode "idle"), 0 otherwise. |
 | `reliquary_tc_capture_queue_depth` | `vault` | Pending capture-queue items, by vault. |
+| `reliquary_tc_cgroup_memory_bytes` | `kind` | Current cgroup v2 memory usage and finite limits in bytes; missing or unlimited values are absent. |
+| `reliquary_tc_cgroup_memory_pressure_percent` | `kind` | Cgroup v2 memory pressure, some avg10 percentage. |
 | `reliquary_tc_elicit_tokens_pending` | `vault` | Unconsumed elicit tokens, by vault. |
 | `reliquary_tc_http_construct_seconds` | `vault` | Seconds spent constructing the HTTP app/transport at boot, by subsystem. One sample per process. |
 | `reliquary_tc_idempotency_cache_bytes` | `vault` | Idempotency cache size in bytes, by vault. |
 | `reliquary_tc_index_active` | `vault` | Index operations currently executing, by vault. |
 | `reliquary_tc_index_coalesced_total` | `vault` | Index writes avoided by per-(vault,path) coalescing — a pending op replaced by a newer one before it ran. Cumulative. A RISE IS GOOD (work not done); a flat line under a bursty writer means coalescing stopped working. |
 | `reliquary_tc_index_queue_depth` | `vault` | Paths with index work outstanding on the in-process coordinator chain, by subsystem. NOT the durable capture queue (see reliquary_tc_capture_queue_depth). |
-| `reliquary_tc_process_memory_bytes` | `kind` | Process memory in bytes, by kind: rss (resident set), heap_used (JS heap in use), external (memory bound to JS objects but allocated natively), array_buffers (ArrayBuffer and SharedArrayBuffer backing stores). A sustained rss above the host's budget is the signal, not one sample. |
+| `reliquary_tc_process_memory_bytes` | `kind` | Process memory in bytes, by kind: rss, heap_used, external, array_buffers, swap (Linux VmSwap), footprint (rss + swap). Swap and footprint are absent when unavailable. |
 | `reliquary_tc_query_cache_evictions_total` | `vault` | Entries dropped from the retrieval query cache because it was full (LRU), by cache name. Rising against a flat hit count means retrieval.cache.maxEntries is too small. Cumulative. |
 | `reliquary_tc_query_cache_expirations_total` | `vault` | Entries found but past their TTL, by cache name — a miss that also proves the TTL is doing work, and distinguishes 'too small' from 'too short'. Cumulative. |
 | `reliquary_tc_query_cache_hits_total` | `vault` | Retrieval query-cache hits, by cache name. Cumulative. |

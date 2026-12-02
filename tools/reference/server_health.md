@@ -44,6 +44,12 @@ This tool takes no parameters.
 | `native_loaded` | `boolean` | yes | — |
 | `vec_enabled` | `boolean` | yes | — |
 | `memory` | `object` |  | — |
+| `memory.swap_mb` | `number` |  | — |
+| `memory.footprint_mb` | `number` |  | — |
+| `memory.peak_rss_mb` | `number` |  | — |
+| `memory.over_budget_with_swap` | `boolean \| null` |  | — |
+| `memory.cgroup` | `object` |  | — |
+| `memory.warnings` | `string[]` |  | — |
 | `memory.rss_mb` | `number` | with parent | — |
 | `memory.external_mb` | `number` | with parent | — |
 | `memory.budget_mb` | `number \| null` | with parent | — |
@@ -62,14 +68,8 @@ This tool takes no parameters.
 | `uptime_ms` | `number` | yes | — |
 | `index` | `object` |  | — |
 | `index.reconcile` | `enum` | with parent | One of: `"pending"`, `"ok"`, `"degraded"` |
-| `index.reconcile_at` | `number \| null` | with parent | — |
-| `index.write_failures` | `number` | with parent | — |
-| `index.frontmatter_failures` | `number` |  | — |
-| `index.notes_ready` | `boolean` |  | — |
-| `index.reconcile_source` | `enum` |  | One of: `"leader"`, `"self"` |
-| `index.detail` | `object` |  | — |
 
-_35 more field(s) not shown; `describe_capability` returns the full output schema._
+_41 more field(s) not shown; `describe_capability` returns the full output schema._
 
 ## Related tools {#related-tools}
 
