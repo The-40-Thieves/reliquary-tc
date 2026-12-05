@@ -9,6 +9,7 @@ import {
 } from "@the-40-thieves/reliquary-tc-shared";
 import type { z } from "zod";
 import type { FolderAcl } from "../../../acl";
+import type { ReviewCallerIdentity } from "../../../auth/as-review-identity";
 import {
   reviewerReadPolicyMatches,
   singleReviewerDesignation,
@@ -264,6 +265,63 @@ export function isWriteNoteReviewCandidate(
   );
 }
 
+type RetainedReviewRequest = Readonly<{
+  currentCaller: () => ReviewCallerIdentity | undefined;
+  caller: Readonly<ReviewCallerIdentity>;
+}>;
+
+function retainReviewCaller(
+  ctx: CallerContext,
+  plan: ObservedWritePlan,
+): RetainedReviewRequest | undefined {
+  const { v, rel } = plan;
+  const currentCaller = ctx.reviewCaller;
+  if (!currentCaller) return undefined;
+  const caller = currentCaller();
+  if (
+    !caller ||
+    caller.callerSub !== ctx.caller ||
+    caller.clientId !== ctx.authClient ||
+    caller.vault !== v.id ||
+    !callerMayReadNote(ctx, v.root, rel)
+  )
+    return undefined;
+  const retainedCaller = Object.freeze({
+    callerSub: caller.callerSub,
+    clientId: caller.clientId,
+    grantId: caller.grantId,
+    vault: caller.vault,
+    resource: caller.resource,
+  });
+  return { currentCaller, caller: retainedCaller };
+}
+
+function captureReviewPreparation(
+  plan: ObservedWritePlan & { prevHash: string },
+  retained: RetainedReviewRequest,
+  designation: NonNullable<ReturnType<typeof singleReviewerDesignation>>,
+  reviewerIsCurrent: (now: number) => boolean,
+): PreparedWriteNoteReview | undefined {
+  const { v, rel, prevHash, scan } = plan;
+  const effect = captureExactNoteReplacement({
+    vaultId: v.id,
+    root: v.root,
+    rel,
+    content: scan.content,
+    expectedBefore: prevHash,
+  });
+  if (!effect) return undefined;
+  return Object.freeze({
+    currentCaller: retained.currentCaller,
+    reviewerIsCurrent,
+    caller: retained.caller,
+    designationId: designation.id,
+    operatorSub: designation.operatorSub,
+    operationFingerprint: plan.operationFingerprint,
+    effect,
+  });
+}
+
 /** Private preparation after normal write dispatch and planning. Not a decision,
  * an authenticated browser session, or permission to execute the operation. */
 export function prepareWriteNoteReview(
@@ -277,36 +335,19 @@ export function prepareWriteNoteReview(
   },
 ): PreparedWriteNoteReview | undefined {
   if (!isWriteNoteReviewCandidate(plan, ctx)) return undefined;
-  const { v, rel, prevHash, scan } = plan;
   try {
-    const currentCaller = ctx.reviewCaller;
-    if (!currentCaller) return undefined;
-    const caller = currentCaller();
-    if (
-      !caller ||
-      caller.callerSub !== ctx.caller ||
-      caller.clientId !== ctx.authClient ||
-      caller.vault !== v.id ||
-      !callerMayReadNote(ctx, v.root, rel)
-    )
-      return undefined;
-    const retainedCaller = Object.freeze({
-      callerSub: caller.callerSub,
-      clientId: caller.clientId,
-      grantId: caller.grantId,
-      vault: caller.vault,
-      resource: caller.resource,
-    });
-    const designation = singleReviewerDesignation(policy.db, retainedCaller);
+    const retained = retainReviewCaller(ctx, plan);
+    if (!retained) return undefined;
+    const designation = singleReviewerDesignation(policy.db, retained.caller);
     if (!designation) return undefined;
     const reviewerIsCurrent = reviewerPolicyLookup(
       policy.db,
       {
         designationId: designation.id,
         operatorSub: designation.operatorSub,
-        caller: retainedCaller,
-        root: v.root,
-        path: rel,
+        caller: retained.caller,
+        root: plan.v.root,
+        path: plan.rel,
         issuer: policy.as.issuer,
       },
       policy.currentVaultPolicy,
@@ -315,23 +356,7 @@ export function prepareWriteNoteReview(
       ctx.persona,
     );
     if (!reviewerIsCurrent((ctx.now ?? Date.now)())) return undefined;
-    const effect = captureExactNoteReplacement({
-      vaultId: v.id,
-      root: v.root,
-      rel,
-      content: scan.content,
-      expectedBefore: prevHash,
-    });
-    if (!effect) return undefined;
-    return Object.freeze({
-      currentCaller,
-      reviewerIsCurrent,
-      caller: retainedCaller,
-      designationId: designation.id,
-      operatorSub: designation.operatorSub,
-      operationFingerprint: plan.operationFingerprint,
-      effect,
-    });
+    return captureReviewPreparation(plan, retained, designation, reviewerIsCurrent);
   } catch {
     return undefined;
   }

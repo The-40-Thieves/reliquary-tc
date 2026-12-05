@@ -10,6 +10,26 @@ const volumeMounts = [
   { target: "/data/cache", rw: true, error: "private state must be one writable named volume" },
 ];
 
+function attachmentProblems({ c, attachments, vault, cache, parent }) {
+  const problems = [];
+  if (!attachments?.some((a) => a.id === c?.id))
+    problems.push("volume attachment information is incomplete");
+  if (
+    attachments?.some(
+      (a) => a.id !== c?.id && a.mounts?.some((m) => m.Name === vault?.Name && m.RW),
+    )
+  )
+    problems.push("another container has a writable attachment");
+  if (
+    attachments?.some(
+      (a) =>
+        a.id !== c?.id && a.mounts?.some((m) => m.Name === cache?.Name || m.Name === parent?.Name),
+    )
+  )
+    problems.push("another container has a private state attachment");
+  return problems;
+}
+
 export function checkManagedDeployment({ container: c, volumes, attachments }) {
   const problems = [];
   if (!c?.running) problems.push("service is not running");
@@ -65,21 +85,7 @@ export function checkManagedDeployment({ container: c, volumes, attachments }) {
     })
   )
     problems.push("volume is not an ordinary local volume");
-  if (!attachments?.some((a) => a.id === c?.id))
-    problems.push("volume attachment information is incomplete");
-  if (
-    attachments?.some(
-      (a) => a.id !== c?.id && a.mounts?.some((m) => m.Name === vault?.Name && m.RW),
-    )
-  )
-    problems.push("another container has a writable attachment");
-  if (
-    attachments?.some(
-      (a) =>
-        a.id !== c?.id && a.mounts?.some((m) => m.Name === cache?.Name || m.Name === parent?.Name),
-    )
-  )
-    problems.push("another container has a private state attachment");
+  problems.push(...attachmentProblems({ c, attachments, vault, cache, parent }));
   return problems;
 }
 
