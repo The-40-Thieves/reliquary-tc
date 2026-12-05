@@ -210,7 +210,7 @@ it("requires unambiguous reviewer administration arguments", () => {
     ["add", "g"],
     ["add", "g", "--user", "operator"],
     ["add", "g", "--user", "operator", "--user", "other"],
-    ["list", "--confgi", "work.json"],
+    ["list", "--unknown-config", "work.json"],
     ["list", "--unsupported"],
     ["revoke"],
     ["revoke", "one", "two"],
