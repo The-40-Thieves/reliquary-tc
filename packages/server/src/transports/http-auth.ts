@@ -118,7 +118,7 @@ function reviewVerifierPolicy(auth: AuthConfig): string {
  * settings require a new verifier rather than reinterpreting a verified identity. */
 export function createReviewIdentitySource(opts: {
   auth: AuthConfig;
-  personas?: PersonasConfig | undefined;
+  personas?: PersonasConfig;
   oauthDb?: Database | undefined;
   authRegistry?: AuthRegistry | undefined;
 }) {

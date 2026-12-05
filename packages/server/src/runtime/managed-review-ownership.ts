@@ -63,10 +63,9 @@ export function acquireManagedReviewOwnership(
     const vault = config.vaults[0]?.path;
     const cache = config.cacheDir;
     if (!vault) throw new Error("invalid managed mounts");
-    const current = captureManagedDirectoryIdentity(
-      vault,
-      cache,
-      nativeIo.managedVaultLeaseMatches,
+    const native = nativeIo;
+    const current = captureManagedDirectoryIdentity(vault, cache, (path) =>
+      native.managedVaultLeaseMatches?.(path) ?? false,
     );
     nativeIo.holdManagedVaultLease(vault);
     if (!current()) throw new Error("invalid managed mounts");

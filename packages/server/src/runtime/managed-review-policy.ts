@@ -24,6 +24,19 @@ function compiledPolicyOf(config: ServerConfig): string {
   ]);
 }
 
+type ResolvedVault = ReturnType<VaultRegistry["resolve"]>;
+
+function refusesVault(vault: ResolvedVault, rel: string): boolean {
+  return (
+    !vault.rootCanonical ||
+    vault.kind !== "private" ||
+    vault.caseInsensitive !== false ||
+    !hasManagedReviewOwnership(vault.root) ||
+    normalizeVaultPath(rel) !== rel ||
+    !/\.md$/i.test(rel)
+  );
+}
+
 /** Private inspection of the same sources used by ordinary dispatch. No
  * root fallback, new ACL, tool invocation or permission to write. */
 export function createManagedReviewPolicyResolver(deps: {
@@ -48,15 +61,7 @@ export function createManagedReviewPolicyResolver(deps: {
       )
         return undefined;
       const vault = vaultRegistry.resolve(vaultId);
-      if (
-        !vault.rootCanonical ||
-        vault.kind !== "private" ||
-        vault.caseInsensitive !== false ||
-        !hasManagedReviewOwnership(vault.root) ||
-        normalizeVaultPath(rel) !== rel ||
-        !/\.md$/i.test(rel)
-      )
-        return undefined;
+      if (refusesVault(vault, rel)) return undefined;
       // The first release has no proof for pinned folder aliases. Decline them
       // rather than running a background check under a different path frame.
       const resolved = withFolderPins(vaultRegistry.folderPins, () =>
