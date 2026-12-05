@@ -378,6 +378,14 @@ Usage:
                                           Remove a DCR client and revoke all its grants, refresh
                                           tokens and live access tokens. Refuses static and
                                           metadata-document clients. Works while DCR is disabled.
+  reliquary-tc auth as reviewers list [--config <path>] [--all] [--json]
+                                          List recorded reviewer designations; --all includes revoked.
+  reliquary-tc auth as reviewers add <grant id> --user <name> --read-grant <grant id> [--config <path>] [--json]
+                                          Record a reviewer designation for an existing vault-bound grant.
+                                          The read grant must be distinct, read:notes only, without a persona.
+                                          Does not grant note access or enable browser approval.
+  reliquary-tc auth as reviewers revoke <designation id> [--config <path>] [--json]
+                                          Revoke the designation while retaining its administrative history.
   reliquary-tc elicit [path] --hash <args_hash> --tool <name> [--vault <id>] [--caller <id>]
                         [--state-fp <fp>] [--json]
                                           Mint a single-use HITL confirmation token bound to the

@@ -1,0 +1,217 @@
+import { expect, it, vi } from "vitest";
+import {
+  claimOperator,
+  createSession,
+  deleteSession,
+  lookupSession,
+} from "../src/auth/as-operator-store";
+import { relyingPartyOf } from "../src/auth/as-passkey";
+import { addCredential, removeCredential, takeChallenge } from "../src/auth/as-passkey-store";
+import { createReviewPasskeyOptions } from "../src/auth/review-passkey-options";
+import { PendingReviewStore } from "../src/auth/review-pending";
+import { provisionOauthDb } from "../src/db/provision";
+import type { Database } from "../src/db/types";
+import { openMemoryDb } from "./helpers";
+
+// Isolate lifecycle unit fixtures; managed-review-effect.test.ts covers the real baseline check.
+vi.mock("../src/vault/review-baseline", () => ({ managedReviewBaselineMatches: () => true }));
+
+const NOW = 1_800_000_000_000;
+
+function operatorFixture(db: Database) {
+  provisionOauthDb(db);
+  const user = claimOperator(db, { username: "operator", passwordHash: "fixture", now: NOW });
+  if (!user.ok) throw new Error("fixture account unavailable");
+  const id = createSession(db, user.sub, NOW);
+  const session = lookupSession(db, id, NOW);
+  if (!session) throw new Error("fixture session unavailable");
+  const rp = relyingPartyOf("https://example.invalid");
+  return { user, id, session, rp };
+}
+
+function enrollFixture(db: Database, { user, session }: ReturnType<typeof operatorFixture>) {
+  expect(
+    addCredential(db, {
+      credentialId: "dGVzdC1jcmVkZW50aWFs",
+      sub: user.sub,
+      publicKey: "fixture-public-key",
+      signCount: 0,
+      transports: [],
+      deviceType: "singleDevice",
+      backedUp: false,
+      createdAt: NOW,
+      session,
+    }),
+  ).toEqual({ ok: true });
+}
+
+function preparedFixture(operatorSub: string, callerSub: string) {
+  const caller = {
+    callerSub,
+    clientId: "agent",
+    grantId: "grant",
+    vault: "main",
+    resource: "https://example.invalid/mcp",
+  };
+  return {
+    caller,
+    currentCaller: () => caller,
+    reviewerIsCurrent: () => true,
+    operationFingerprint: "0".repeat(64),
+    designationId: "designation",
+    operatorSub,
+    effect: {
+      vaultId: "main",
+      root: "/data/vault",
+      rel: "agenda.md",
+      before: "Before",
+      after: "After",
+    },
+  };
+}
+
+it.each(["invalidated", "cancelled"])(
+  "offers a fresh user-verified ceremony only to the current designated session (%s)",
+  async (terminal) => {
+    const db = openMemoryDb();
+    try {
+      const fixture = operatorFixture(db);
+      const { user, id, session, rp } = fixture;
+      const options = () =>
+        createReviewPasskeyOptions(db, rp, session, user.sub, NOW + 60_000, () => NOW);
+      expect(await options()).toBeUndefined();
+      enrollFixture(db, fixture);
+      const first = (await options())?.options;
+      const second = (await options())?.options;
+      expect(first).toMatchObject({
+        rpId: rp.rpID,
+        userVerification: "required",
+        timeout: 60_000,
+        allowCredentials: [{ id: "dGVzdC1jcmVkZW50aWFs", type: "public-key" }],
+      });
+      expect(second?.challenge).toBeDefined();
+      expect(second?.challenge).not.toBe(first?.challenge);
+      expect(
+        takeChallenge(db, {
+          challenge: first?.challenge ?? "",
+          purpose: "login",
+          now: NOW,
+        }),
+      ).toBeUndefined();
+      expect(
+        await createReviewPasskeyOptions(db, rp, session, "other", NOW + 60_000, () => NOW),
+      ).toBeUndefined();
+      expect(
+        await createReviewPasskeyOptions(db, rp, session, user.sub, NOW, () => NOW),
+      ).toBeUndefined();
+      expect(
+        await createReviewPasskeyOptions(db, rp, session, user.sub, NOW + 900_000, () => NOW),
+      ).toMatchObject({ options: { timeout: 120_000 } });
+      let reads = 0;
+      expect(
+        await createReviewPasskeyOptions(db, rp, session, user.sub, NOW + 60_000, () =>
+          reads++ === 0 ? NOW : NOW + 60_000,
+        ),
+      ).toBeUndefined();
+      const store = new PendingReviewStore(db);
+      const prepared = preparedFixture(user.sub, user.sub);
+      const reviewId = store.add(prepared, NOW);
+      if (!reviewId) throw new Error("fixture review unavailable");
+      const request = (time: number) =>
+        store.beginVerification(reviewId, session, "decline", rp, () => time);
+      expect(await request(NOW)).toBeUndefined();
+      expect(store.present(reviewId, session, NOW)).toMatchObject({
+        vaultId: "main",
+        path: "agenda.md",
+        expiresAt: NOW + 900_000,
+        before: { kind: "text", text: "Before" },
+        after: { kind: "text", text: "After" },
+      });
+      const secondSession = lookupSession(db, createSession(db, user.sub, NOW), NOW);
+      if (!secondSession) throw new Error("fixture session unavailable");
+      expect(store.present(reviewId, secondSession, NOW)).toBeUndefined();
+      expect(store.present(reviewId, session, NOW)).toMatchObject({ expiresAt: NOW + 900_000 });
+      const issued = await request(NOW);
+      expect(issued?.challenge).toBeDefined();
+      expect(await request(NOW)).toBeUndefined();
+      expect(await request(NOW + 119_999)).toBeUndefined();
+      const [renewed, overlapping] = await Promise.all([
+        request(NOW + 120_000),
+        request(NOW + 120_000),
+      ]);
+      expect(overlapping).toBeUndefined();
+      expect(renewed?.challenge).toBeDefined();
+      expect(renewed?.challenge).not.toBe(issued?.challenge);
+      let clock = NOW + 240_000;
+      const inFlight = store.beginVerification(reviewId, session, "decline", rp, () => clock);
+      clock++;
+      if (terminal === "cancelled") {
+        expect(store.cancel(reviewId, prepared.currentCaller, clock)).toBe(true);
+      } else {
+        expect(store.invalidateDesignation("designation", clock)).toBe(1);
+      }
+      expect(await inFlight).toBeUndefined();
+      expect(await request(clock)).toBeUndefined();
+      expect(store.present(reviewId, session, clock)).toBeUndefined();
+      expect(db.prepare("SELECT event FROM review_audit ORDER BY id").all()).toEqual([
+        { event: "requested" },
+        { event: terminal },
+      ]);
+      const enrollMetadata = (index: number) =>
+        addCredential(db, {
+          credentialId: Buffer.from(`fixture-${index}`).toString("base64url"),
+          sub: user.sub,
+          publicKey: "fixture-public-key",
+          signCount: 0,
+          transports: [],
+          deviceType: "singleDevice",
+          backedUp: false,
+          createdAt: NOW,
+          session,
+        });
+      for (let i = 0; i < 31; i++) expect(enrollMetadata(i)).toEqual({ ok: true });
+      expect((await options())?.options.allowCredentials).toHaveLength(32);
+      expect(enrollMetadata(31)).toEqual({ ok: true });
+      expect(await options()).toBeUndefined();
+      expect(removeCredential(db, user.sub, Buffer.from("fixture-31").toString("base64url"))).toBe(
+        true,
+      );
+      expect(await options()).toBeDefined();
+      deleteSession(db, id);
+      expect(await options()).toBeUndefined();
+    } finally {
+      db.close();
+    }
+  },
+);
+
+it("discards the session-bound review on logout after the ceremony deadline", async () => {
+  const db = openMemoryDb();
+  try {
+    const fixture = operatorFixture(db);
+    const { user, id, session, rp } = fixture;
+    enrollFixture(db, fixture);
+    const store = new PendingReviewStore(db);
+    const prepared = preparedFixture(user.sub, "requester");
+    const reviewId = store.add(prepared, NOW);
+    expect(store.add({ ...prepared, designationId: "unbound" }, NOW)).toBeDefined();
+    if (!reviewId) throw new Error("fixture review unavailable");
+    expect(store.present(reviewId, session, NOW)).toBeDefined();
+    expect(
+      await store.beginVerification(reviewId, session, "decline", rp, () => NOW),
+    ).toBeDefined();
+    expect(store.expire(NOW + 120_000)).toBe(0);
+    deleteSession(db, id);
+    expect(store.expire(NOW + 120_001)).toBe(1);
+    expect(store.expire(NOW + 120_002)).toBe(0);
+    expect(store.expire(NOW + 900_000)).toBe(1);
+    expect(db.prepare("SELECT designation_id, event FROM review_audit ORDER BY id").all()).toEqual([
+      { designation_id: "designation", event: "requested" },
+      { designation_id: "unbound", event: "requested" },
+      { designation_id: "designation", event: "invalidated" },
+      { designation_id: "unbound", event: "expired" },
+    ]);
+  } finally {
+    db.close();
+  }
+});

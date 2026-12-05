@@ -602,12 +602,19 @@ describe("modern HTTP approval delivery (regression guard)", () => {
           expect(body.result?.isError).toBe(true);
           expect(body.result?.structuredContent).toMatchObject({
             code: "elicit_required",
-            details: { reason: "approval_not_obtained", approval_delivery: "not_offered" },
+            details: {
+              reason: "approval_not_obtained",
+              approval_delivery: "not_offered",
+              approval_unavailable: "form_not_declared",
+            },
           });
           expect(textOf(body.result)).toContain(
             "No confirmation prompt was offered for this request.",
           );
           expect(textOf(body.result)).toContain("contact the server operator");
+          expect(textOf(body.result)).toContain(
+            "Form elicitation support was not established for this request.",
+          );
         }
       } finally {
         await h.close();

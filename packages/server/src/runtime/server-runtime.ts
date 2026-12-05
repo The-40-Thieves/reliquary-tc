@@ -46,6 +46,8 @@ import { emitBootNotices, emitHeadlessStdioNotice } from "./boot-notices";
 import { reprobeVaultIds, wireBridges } from "./bridge-wiring";
 import { createExclusionReloader } from "./exclusion-reload";
 import { wireIndexCoordinator } from "./indexing-wiring";
+import { assertManagedReviewConfig } from "./managed-review-config";
+import { acquireManagedReviewOwnership } from "./managed-review-ownership";
 import { createObservability } from "./observability";
 import {
   createJobQueue,
@@ -94,6 +96,9 @@ export async function buildServerRuntime(
    *  never nag by accident; cli.ts's `run_serve` passes the real computed value. */
   planeEnabledExplicit = true,
 ): Promise<ServerRuntime> {
+  const managedReviewMode = process.env.RELIQUARY_TC_MANAGED_REVIEW_DEPLOYMENT;
+  assertManagedReviewConfig(config, managedReviewMode);
+  acquireManagedReviewOwnership(config, managedReviewMode);
   if (config.vaults.length === 0) throw new Error("config.vaults must contain at least one vault");
   // Trust root for a `module` provider's modulePath: cwd in a container is arbitrary, so a
   // relative modulePath resolves against the config FILE's directory instead, refused entirely
@@ -483,6 +488,8 @@ export async function buildServerRuntime(
 
     const transports = await wireTransports({
       config,
+      managedReviewDeployment: managedReviewMode === "1",
+      memoryDefenseForM1,
       version: VERSION,
       registry,
       vaultRegistry,
@@ -527,6 +534,7 @@ export async function buildServerRuntime(
     const scheduler = wireScheduler({
       config,
       db,
+      managedReviewDeployment: managedReviewMode === "1",
       bridgeReprobe: {
         capabilities: bridges.capabilities,
         reprobe: bridges.reprobeVault,

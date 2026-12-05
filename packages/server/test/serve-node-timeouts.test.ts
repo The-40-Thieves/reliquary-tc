@@ -9,6 +9,20 @@ import { BUN_IDLE_TIMEOUT_SECONDS, NODE_SERVER_OPTIONS, serveHono } from "../src
 import { stallTimeout } from "./stall-timeouts";
 
 describe("Node server options", () => {
+  it("rejects a second listener on an occupied port without stopping the first", async () => {
+    const app = new Hono();
+    app.get("/", (c) => c.text("ready"));
+    const handle = await serveHono(app, { host: "127.0.0.1", port: 0 });
+    try {
+      await expect(serveHono(app, { host: "127.0.0.1", port: handle.port })).rejects.toMatchObject({
+        code: "EADDRINUSE",
+      });
+      expect(await (await fetch(`http://127.0.0.1:${handle.port}/`)).text()).toBe("ready");
+    } finally {
+      await handle.close();
+    }
+  }, 3_000);
+
   it("request timeout matches the Bun idle ceiling, with a headers timeout and a 1 s checking interval", () => {
     expect(NODE_SERVER_OPTIONS.requestTimeout).toBe(BUN_IDLE_TIMEOUT_SECONDS * 1000);
     expect(NODE_SERVER_OPTIONS.headersTimeout).toBe(60_000);

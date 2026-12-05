@@ -1,11 +1,16 @@
-import type {
-  PersonasConfig,
-  ServerConfig,
-  ToolVisibilityConfig,
+import {
+  grantsAll,
+  type PersonasConfig,
+  type ServerConfig,
+  type ToolVisibilityConfig,
 } from "@the-40-thieves/reliquary-tc-shared";
+import { resolveAsReviewCaller } from "../auth/as-review-caller";
+import type { ReviewCallerIdentity } from "../auth/as-review-identity";
 import { AuthRejection, type AuthRejectionReason } from "../auth/jwt";
-import { narrowToTokenScopes, resolvePersona } from "../auth/persona";
+import { asPersonaGrantMatches, narrowToTokenScopes, resolvePersona } from "../auth/persona";
+import type { AuthRegistry } from "../auth/registry";
 import type { TokenVerifier, VerifiedIdentity } from "../auth/verifier";
+import type { Database } from "../db/types";
 import { oauthTaskCaller } from "../mcp/task-owner-identity";
 
 type AuthConfig = ServerConfig["auth"];
@@ -24,6 +29,7 @@ type AuthOutcome =
       caller: string | null;
       taskCaller?: string;
       authClient?: string;
+      reviewCaller?: () => ReviewCallerIdentity | undefined;
       scopes: Set<string>;
       vault?: string;
       /** THE-647 item 2: set only when the token's `persona` claim resolved. `scopes`/`vault`
@@ -96,6 +102,93 @@ function resolveVerifiedAuth(
   };
 }
 
+function reviewVerifierPolicy(auth: AuthConfig): string {
+  return JSON.stringify([
+    auth.mode,
+    auth.as?.enabled,
+    auth.as?.issuer,
+    auth.resource,
+    auth.tokenTtlSeconds,
+    auth.requireJti,
+    auth.algorithms,
+  ]);
+}
+
+/** Private correlation uses the listener's current policy. Changes to verifier
+ * settings require a new verifier rather than reinterpreting a verified identity. */
+export function createReviewIdentitySource(opts: {
+  auth: AuthConfig;
+  personas?: PersonasConfig | undefined;
+  oauthDb?: Database | undefined;
+  authRegistry?: AuthRegistry | undefined;
+}) {
+  if (!opts.oauthDb || !opts.authRegistry) return undefined;
+  const verifiedPolicy = reviewVerifierPolicy(opts.auth);
+  return {
+    db: opts.oauthDb,
+    registry: opts.authRegistry,
+    current: () => {
+      const as = opts.auth.as;
+      if (!as?.enabled || reviewVerifierPolicy(opts.auth) !== verifiedPolicy) return undefined;
+      return { as, personas: opts.personas };
+    },
+  };
+}
+
+type ReviewIdentitySource = NonNullable<ReturnType<typeof createReviewIdentitySource>>;
+
+function reviewCallerLookup(
+  source: ReviewIdentitySource,
+  verified: VerifiedIdentity,
+  vault: string | undefined,
+  scopes: ReadonlySet<string>,
+): () => ReviewCallerIdentity | undefined {
+  const identity: VerifiedIdentity = {
+    caller: verified.caller,
+    clientId: verified.clientId,
+    jti: verified.jti,
+    vault: verified.vault,
+    persona: verified.persona,
+    keyPurpose: verified.keyPurpose,
+    asResource: verified.asResource,
+    asKeyId: verified.asKeyId,
+    asValidUntil: verified.asValidUntil,
+    scopes: new Set(verified.scopes),
+  };
+  const effectiveScopes = new Set(scopes);
+  return () => {
+    try {
+      const current = source.current();
+      if (
+        !current ||
+        (identity.persona !== undefined &&
+          !asPersonaGrantMatches(
+            identity.persona,
+            identity.vault,
+            current.personas,
+            identity.scopes,
+            {
+              vaultId: vault,
+              scopes: effectiveScopes,
+            },
+          ))
+      )
+        return undefined;
+      return resolveAsReviewCaller(
+        source.db,
+        source.registry,
+        identity,
+        vault,
+        [...effectiveScopes],
+        current.as,
+        Date.now(),
+      );
+    } catch {
+      return undefined;
+    }
+  };
+}
+
 // The HTTP edge authenticates only: it verifies the token and derives caller +
 // scopes. Authorization (scope/ACL/HITL) stays in registry.dispatch.
 export async function resolveAuth(
@@ -103,6 +196,7 @@ export async function resolveAuth(
   auth: AuthConfig,
   verifier: TokenVerifier | null,
   personas: PersonasConfig | undefined,
+  reviewIdentity?: ReviewIdentitySource,
 ): Promise<AuthOutcome> {
   if (auth.mode === "none") {
     // Unauthenticated mode is only reachable on a loopback bind: ServerConfigSchema
@@ -122,7 +216,18 @@ export async function resolveAuth(
     };
   }
   try {
-    return resolveVerifiedAuth(await verifier.verify(token), personas);
+    const verified = await verifier.verify(token);
+    const outcome = resolveVerifiedAuth(verified, personas);
+    const as = auth.as;
+    if (outcome.ok && reviewIdentity && verified.keyPurpose === "as" && as?.enabled) {
+      outcome.reviewCaller = reviewCallerLookup(
+        reviewIdentity,
+        verified,
+        outcome.vault,
+        outcome.scopes,
+      );
+    }
+    return outcome;
   } catch (e) {
     // The message stays identical for every failure mode: an unauthenticated caller must not be
     // able to probe which check failed. The typed detail rides alongside for logs/metrics only.
@@ -132,4 +237,22 @@ export async function resolveAuth(
         : { reason: "malformed" as const, caller: null, expStillFuture: false };
     return { ok: false, status: 401, reason: "invalid or expired token", diagnosis };
   }
+}
+
+/** Read-only review status uses the same bearer verifier and current AS correlation. */
+export async function resolveReviewRequester(
+  header: string | undefined,
+  auth: AuthConfig,
+  verifier: TokenVerifier | null,
+  personas: PersonasConfig | undefined,
+  reviewIdentity: ReviewIdentitySource | undefined,
+) {
+  const result = await resolveAuth(header, auth, verifier, personas, reviewIdentity);
+  if (
+    !result.ok ||
+    !result.verified ||
+    !grantsAll([...result.scopes], ["read:notes", "write:notes"])
+  )
+    return undefined;
+  return result.reviewCaller;
 }

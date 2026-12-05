@@ -44,6 +44,7 @@ import { registerWikiPagesSweep } from "./wiki-pages-sweep";
 export interface SchedulerWiringDeps {
   config: ServerConfig;
   db: Database;
+  managedReviewDeployment?: boolean;
   /** The CANONICAL vault roots (server-runtime.ts's call site maps each vault's `root` through
    *  vaultRegistry.resolve(v.id).root, THE-1081 review round 2), not raw config.vaults — trace
    *  dirs are per-vault (maintenance sweep) and this flows straight into
@@ -159,6 +160,7 @@ export function wireScheduler(deps: SchedulerWiringDeps): Scheduler {
     vaults: deps.vaults,
     ...(deps.folderPins !== undefined ? { folderPins: deps.folderPins } : {}),
     defaultTraceFolder: DEFAULT_TRACE_FOLDER,
+    includeLegacyVaultTraces: deps.managedReviewDeployment !== true,
     // THE-610 arm 2: only when the membrane is actually open.
     ...(deps.experientialOpen ? { edb: deps.experientialDb } : {}),
     morgiana: deps.morgiana,

@@ -28,6 +28,7 @@ import { existsSync, rmdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { err, ReliquaryTcError } from "@the-40-thieves/reliquary-tc-shared";
 import { casConflict } from "./cas";
+import { requireManagedWriteOwnership } from "./managed-write-ownership";
 import { nativeIo, nativeOpen, refuseJsThroughPin } from "./native-io";
 import {
   hardDelete,
@@ -86,6 +87,7 @@ export interface BatchHooks {
  *  native walk, through the pinned directory under a pinned folder. Without that primitive a path
  *  through a pinned folder is refused (vault/native-io.ts). */
 function removeEmptyDir(abs: string): void {
+  requireManagedWriteOwnership();
   if (nativeIo?.pinnedDirs && nativeIo.safeRmdir) {
     const { path, pinned } = nativeOpen(abs);
     nativeIo.safeRmdir(path, pinned);
@@ -272,6 +274,7 @@ interface Staged {
 }
 
 export function applyWriteBatch(writes: readonly BatchWrite[], hooks: BatchHooks = {}): void {
+  requireManagedWriteOwnership();
   const staged: Staged[] = [];
   const abandon = (): void => {
     for (const s of staged) s.staged.discard();

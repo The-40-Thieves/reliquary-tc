@@ -200,9 +200,11 @@ export function sessionIsCurrent(db: Database, session: SessionGuard, now: numbe
       .prepare(
         `SELECT 1 AS present FROM sessions s JOIN users u ON u.sub = s.sub
           WHERE s.id_hash = ? AND s.sub = ? AND s.credential_gen = ? AND s.expires_at > ?
+            AND s.last_seen_at > ?
             AND u.credential_gen = s.credential_gen AND u.disabled_at IS NULL`,
       )
-      .get(session.idHash, session.sub, session.credentialGen, now) !== undefined
+      .get(session.idHash, session.sub, session.credentialGen, now, now - SESSION_IDLE_MS) !==
+    undefined
   );
 }
 

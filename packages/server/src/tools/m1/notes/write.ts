@@ -10,7 +10,7 @@
 // patchByPreamble and their shared PatchResult/removedSpan/escapeRegExp) used to be
 // private to this file — nothing else in the notes domain called them. read_note's section read
 // needs the same resolution, so they moved to ./anchors.ts; read.ts imports from there too.
-import { err } from "@the-40-thieves/reliquary-tc-shared";
+import { err, ReliquaryTcError } from "@the-40-thieves/reliquary-tc-shared";
 import { noteQualityWarningFor } from "../../../experiential/note-quality";
 import { assessPoison } from "../../../experiential/poison";
 import type { ToolDefinition } from "../../../mcp/registry";
@@ -24,12 +24,9 @@ import { requireConfirmation } from "../../../vault/hitl";
 import { noteExists, readNote, writeNoteAtomic } from "../../../vault/notes-io";
 import { contentHash, normalizeVaultPath, resolveVaultPath } from "../../../vault/paths";
 import { persistGovernedNote } from "../../../vault/persist-note";
+import { inspectNoteReviewText, MAX_REVIEW_TEXT_BYTES } from "../../../vault/review-text";
 import { captureSnapshot } from "../../../vault/snapshots";
 import { preflightNoteWrite } from "../../../vault/write-gate";
-import {
-  createModeConflictError,
-  overwriteModeMissingError,
-} from "../../../vault/write-mode-errors";
 import { defineTool } from "../define";
 import type { M1Deps } from "../shared";
 import type { PatchResult, ResolvedAnchor } from "./anchors";
@@ -55,6 +52,11 @@ import {
   WriteInput,
   WriteNoteOutput,
 } from "./schemas";
+import {
+  observeWriteNoteConfirmation,
+  planWriteNote,
+  type WriteNoteConfirmationObserver,
+} from "./write-plan";
 
 /** Anchor helpers stay context-free and detailed for read_note. This is patch_note's single
  *  boundary: a caller who cannot read the target gets the same refusal for every resolution
@@ -74,7 +76,10 @@ const CAS_REQUIRED_APPEND =
 
 // ── tools ────────────────────────────────────────────────────────────────────
 
-export function createWriteNoteTool(deps: M1Deps): ToolDefinition {
+export function createWriteNoteTool(
+  deps: M1Deps,
+  onConfirmationRequired?: WriteNoteConfirmationObserver,
+): ToolDefinition {
   return defineTool({
     name: "write_note",
     domain: "notes",
@@ -91,82 +96,44 @@ export function createWriteNoteTool(deps: M1Deps): ToolDefinition {
     // annotation from advertising destructive: false for a tool that CAN demand confirmation.
     conditionallyDestructive: true,
     handler: (input, ctx) => {
-      const v = deps.vaultRegistry.resolve(input.vault);
-      const rel = normalizeVaultPath(input.path);
-      const abs = resolveVaultPath(v.root, rel);
-      enforcePathAcl(ctx.acl, "write", rel, v.root, ctx.grantedScopes);
-      const ex = noteExists(abs);
-      if (ex.exists && ex.type === "folder")
-        throw err.invalidInput("path is a folder", { path: rel });
-
-      // THE-639: agent-synthesised content is a derived inference, not authored/copied text — it
-      // must clear the same poison scan as import-channel episodes before anything mutates. High
-      // risk mirrors poison.ts's "born ineligible, never auto-raised" contract: refused outright,
-      // no partial-write path. Runs before every mode/CAS/confirmation check below since none of
-      // those mutate either — nothing durable happens ahead of this.
-      const poisonAssessment =
-        input.provenance === "agent_synthesis" ? assessPoison(input.content) : null;
-      if (poisonAssessment?.risk === "high")
-        throw err.contentRejected(
-          "agent_synthesis content failed the poison scan (risk: high) and was not written",
-          { path: rel, signals: poisonAssessment.signals },
-        );
-
-      if (input.mode === "create" && ex.exists) throw createModeConflictError(rel);
-      if (input.mode === "overwrite" && !ex.exists) throw overwriteModeMissingError(rel);
-      // Gate CAS on whether the op actually overwrites existing content — not the literal
-      // mode string. `upsert` on an existing note takes the same clobber path as `overwrite`
-      // (reports mode_used:"overwrite" below), so it must satisfy requireCas too.
-      const willOverwrite = input.mode === "overwrite" || (input.mode === "upsert" && ex.exists);
-      if (deps.requireCas && willOverwrite && input.prev_hash === undefined)
-        throw err.invalidInput(
-          "prev_hash is required to overwrite an existing note when writes.requireCas is enabled; read the note first",
-          { path: rel },
-        );
-
-      let prevHash: string | null = null;
-      let prevEmpty = true;
-      if (ex.exists) {
-        const cur = readNote(abs);
-        prevHash = cur.hash;
-        prevEmpty = cur.raw.length === 0;
-        checkCas({
-          ctx,
-          root: v.root,
-          rel: rel,
-          prevHash: input.prev_hash,
-          currentHash: cur.hash,
-          message: "note changed since prev_hash",
+      const plan = planWriteNote(deps, input, ctx);
+      const { v, rel, ex, prevHash, mayRead, needsConfirm, scan, poisonAssessment } = plan;
+      const proposedContentBytes = Buffer.byteLength(scan.content, "utf8");
+      const reviewText =
+        needsConfirm && proposedContentBytes <= MAX_REVIEW_TEXT_BYTES
+          ? inspectNoteReviewText(Buffer.from(scan.content, "utf8"))
+          : undefined;
+      try {
+        requireConfirmation(ctx, "write_note", input, needsConfirm, {
+          path: rel,
+          mode: input.mode,
+          proposed_content_bytes: proposedContentBytes,
+          ...(reviewText?.kind === "text"
+            ? {
+                proposed_content_final_line_ending: reviewText.summary.finalLineEnding,
+                proposed_content_display_flags: {
+                  ...reviewText.summary.displayFlags,
+                  hasBom: reviewText.summary.hasBom,
+                },
+              }
+            : {}),
+          // A hash of the note is a guessing oracle for a caller that may write but not read it.
+          ...(mayRead ? { prev_hash: prevHash } : {}),
         });
+      } catch (error) {
+        if (
+          onConfirmationRequired &&
+          error instanceof ReliquaryTcError &&
+          error.code === "elicit_required"
+        ) {
+          try {
+            observeWriteNoteConfirmation(onConfirmationRequired, plan, input, ctx);
+          } catch {
+            // Private preparation failure must not alter the native refusal.
+          }
+        }
+        throw error;
       }
-
-      const mayRead = callerMayReadNote(ctx, v.root, rel);
-      // A caller who may not read the note cannot tell an empty note from a full one, so it always
-      // confirms an overwrite of an existing note.
-      const needsConfirm = ex.exists && (!prevEmpty || !mayRead);
-      // GH #994 follow-up: scan the note's FINAL body before it reaches disk — the same guard
-      // the structured M5/M8 writers already run on their own fields. See
-      // memory-defense.ts's enforceMemoryDefenseOnNoteWrite for why this is vault-wide rather
-      // than restricted to the configured memory folder.
-      const mdConfig = deps.memoryDefense?.(v.id) ?? MEMORY_DEFENSE_OFF;
-      // provenance.stamp.frontmatter (off by default): a note this call CREATES carries a compact
-      // provenance key; an overwrite never does. Stamped before the scan so the scan, the
-      // recorded `after` digest and the returned content_hash all describe the bytes on disk.
-      const body = ex.exists
-        ? input.content
-        : (deps.provenanceStamp?.stampNewNote(input.content, v.id, ctx) ?? input.content);
-      const scan = enforceMemoryDefenseOnNoteWrite(mdConfig, rel, body, {
-        metrics: deps.metrics,
-      });
-
-      preflightNoteWrite(abs, scan.content);
-
-      requireConfirmation(ctx, "write_note", input, needsConfirm, {
-        path: rel,
-        mode: input.mode,
-        // A hash of the note is a guessing oracle for a caller that may write but not read it.
-        ...(mayRead ? { prev_hash: prevHash } : {}),
-      });
 
       persistGovernedNote(
         ctx.db,
@@ -183,6 +150,7 @@ export function createWriteNoteTool(deps: M1Deps): ToolDefinition {
           content: scan.content,
           op: "write_note",
           createDirs: input.options.create_dirs,
+          ...(mayRead ? { expectedBefore: prevHash } : {}),
         },
       );
       return shapeWriteAck(
@@ -194,7 +162,7 @@ export function createWriteNoteTool(deps: M1Deps): ToolDefinition {
             mode_used: ex.exists ? ("overwrite" as const) : ("create" as const),
             content_hash: contentHash(scan.content),
             prev_hash: prevHash,
-            bytes_written: Buffer.byteLength(scan.content, "utf8"),
+            bytes_written: proposedContentBytes,
             // THE-643 item 1: never recomputed here — a point read of whatever the offline/scheduled
             // note-quality pass last wrote. null (not deps.edb) means "rollup never ran for this note".
             quality_warning: deps.edb ? noteQualityWarningFor(deps.edb, v.id, rel) : null,

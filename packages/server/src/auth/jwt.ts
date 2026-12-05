@@ -126,6 +126,9 @@ export interface JwtIdentity {
   keyPurpose?: "as";
   /** `as` tokens only: the OAuth client the token was issued to (`client_id`). */
   clientId?: string;
+  asResource?: string;
+  asKeyId?: string;
+  asValidUntil?: number;
 }
 
 /** Options every verify path shares. `isRevoked` is consulted with the token's `jti` AFTER the

@@ -61,7 +61,7 @@ describe("oauth.db migration chain", () => {
     db.prepare(
       "INSERT INTO oauth_clients (client_id, kind, metadata_json, created_at) VALUES ('c', 'dcr', '{}', 1)",
     ).run();
-    expect(provisionOauthDb(db)).toEqual(["20261108_957"]);
+    expect(provisionOauthDb(db)).toEqual(["20261108_957", "20261203_958", "20261203_959"]);
     expect(db.prepare("SELECT handle_hash FROM auth_requests").all()).toEqual([
       { handle_hash: "t" },
     ]);
@@ -92,6 +92,8 @@ describe("oauth.db migration chain", () => {
         "oauth_clients",
         "refresh_tokens",
         "revocation_outbox",
+        "review_audit",
+        "reviewer_designations",
         "schema_migrations",
         "sessions",
         "setup_state",

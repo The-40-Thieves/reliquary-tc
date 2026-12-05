@@ -14,7 +14,14 @@ import { err } from "@the-40-thieves/reliquary-tc-shared";
 import { type PinnedDir, pinnedOpenPath, vaultDetailPath } from "./folder-links";
 
 export interface NativeVaultIo {
+  holdManagedVaultLease?(abs: string): void;
+  managedVaultLeaseMatches?(abs: string): boolean;
   safeReadNote(abs: string, pinned?: PinnedDir): Buffer;
+  safeReadNoteBounded?(
+    abs: string,
+    maxBytes: number,
+    pinned?: PinnedDir,
+  ): Buffer | null | undefined;
   /** The write primitives take the pinned directory `abs` runs through (`pinnedWrites`). */
   safeWriteNoteAtomic(
     abs: string,
@@ -70,7 +77,16 @@ function loadNativeIo(): NativeVaultIo | null {
       typeof mod.safeWriteNoteAtomic === "function"
     ) {
       return {
+        ...(typeof mod.holdManagedVaultLease === "function"
+          ? { holdManagedVaultLease: mod.holdManagedVaultLease }
+          : {}),
+        ...(typeof mod.managedVaultLeaseMatches === "function"
+          ? { managedVaultLeaseMatches: mod.managedVaultLeaseMatches }
+          : {}),
         safeReadNote: mod.safeReadNote,
+        ...(typeof mod.safeReadNoteBounded === "function"
+          ? { safeReadNoteBounded: mod.safeReadNoteBounded }
+          : {}),
         safeWriteNoteAtomic: mod.safeWriteNoteAtomic,
         pinnedDirs: mod.SAFE_IO_PINNED_DIR === true,
         pinnedWrites: mod.SAFE_IO_PINNED_WRITE === true,

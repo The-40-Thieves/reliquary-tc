@@ -264,12 +264,17 @@ describe("replay_drift: 2026-era requestState (stdio form round trip / SDK shim)
         codec,
         "delete_note",
         need.error as never,
-        { vaultId: VAULT, caller: CALLER },
+        { vaultId: "session-vault", caller: CALLER },
         undefined,
-      )) as unknown as { requestState: string };
+      )) as unknown as {
+        requestState: string;
+        inputRequests: { confirm: { params: { message: string } } };
+      };
       const state = await codec.verify(offer.requestState);
       expect(typeof state.stateFp).toBe("string");
       expect(state.stateFp).toBe(detailsOf(need).state_fp);
+      expect(offer.inputRequests.confirm.params.message).toContain(`vault: "${VAULT}"`);
+      expect(offer.inputRequests.confirm.params.message).not.toContain("session-vault");
     } finally {
       b.cleanup();
     }

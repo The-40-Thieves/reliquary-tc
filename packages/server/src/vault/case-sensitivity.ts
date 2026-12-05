@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import { type BigIntStats, lstatSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { type AclCaseMatch, CASE_INSENSITIVE_FS } from "../acl";
+import { requireManagedWriteOwnership } from "./managed-write-ownership";
 import { resolveVaultPath } from "./paths";
 
 /** `vaults[].caseSensitive`: "auto" (or absent) probes the vault root; true = the filesystem
@@ -73,6 +74,7 @@ function probeDir(root: string): boolean | null {
   }
   let wrote = false;
   try {
+    requireManagedWriteOwnership();
     // eslint-disable-next-line security/detect-non-literal-fs-filename -- probe comes from resolveVaultPath (contained in the vault root); wx never overwrites.
     writeFileSync(probe, "", { flag: "wx", mode: 0o600 });
     wrote = true;

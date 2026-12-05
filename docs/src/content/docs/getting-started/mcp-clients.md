@@ -1,9 +1,9 @@
 ---
 title: MCP client compatibility
-description: Which MCP clients connect to reliquary-tc, over which transports, and what each one actually sees. Measured rows only — untested cells say so.
+description: MCP client connectivity and approval compatibility, separating measurements, reports and untested behavior.
 ---
 
-**This table is incomplete on purpose.** Every filled cell was observed against a running server;
+**The connection matrix is incomplete on purpose.** Every measured cell was observed against a running server;
 every unfilled one says `UNTESTED` rather than guessing. A compatibility matrix whose blanks are
 inferred is worth less than no matrix, because a reader cannot tell which cells were measured.
 
@@ -229,6 +229,122 @@ within milliseconds:
 Measured in the write-ergonomics study with Claude Code 2.1.285 and Codex 0.159.2: both advertised
 elicitation and answered within milliseconds without a human. The facade mode does not change this; it
 applies in `triad`, `domain` and `flat` alike.
+
+## Interactive approval over HTTP
+
+Connecting, signing in and reading notes do not establish that a client can deliver a human
+approval. Approval support depends on the protocol and capabilities, not the AI vendor or the
+facade mode. The server's supported routes and their requirements are described in
+[Human-in-the-loop elicitation](/security/hitl-elicit/).
+
+### Server compatibility
+
+The following is a server-behavior matrix, not a live vendor-client measurement.
+
+| HTTP protocol era | Client capability | Expected server behavior |
+|---|---|---|
+| Modern (2026-07-28) | Form elicitation supported | Native confirmation round trip; the gated operation requires a completed affirmative confirmation |
+| Modern (2026-07-28) | No elicitation or URL-only elicitation | No supported form round trip; the gated operation remains refused |
+| Legacy (2025 era) | Any elicitation capability | No native approval round trip over HTTP; the legacy shim is stdio-only |
+
+The server's automated compatibility tests cover the modern HTTP round trip and refusal
+behavior, as well as the difference between HTTP and the legacy stdio shim. They do not
+establish that a particular client displays a prompt or completes the round trip.
+
+The [current MCP revision](https://modelcontextprotocol.io/specification/versioning)
+is 2026-07-28. Vendor support is changing: [Claude Code's runtime documentation](https://code.claude.com/docs/en/mcp#mcp-client-runtimes)
+describes modern protocol support, while the [released Codex 0.173.0 source](https://github.com/openai/codex/blob/rust-v0.173.0/codex-rs/features/src/lib.rs)
+still marks its modern protocol feature under development and disabled by default.
+Neither source establishes a successful interactive approval on this server.
+The [SDK migration guide](https://ts.sdk.modelcontextprotocol.io/v2/migration/support-2026-07-28)
+also confirms the limitation of legacy stateless HTTP for native elicitation.
+
+### Client evidence
+
+| Client | Interactive remote approval evidence | Status |
+|---|---|---|
+| ChatGPT | [Reported refusal](https://github.com/The-40-Thieves/reliquary-tc/issues/1641), 2026-12-01; exact client/server versions, protocol and capabilities unknown | REPORTED, cause unverified |
+| Claude Code | Interactive 2.1.288 read succeeded; subsequent gated overwrite displayed a native MCP form, the human accepted, and the exact requested change was verified | OBSERVED success |
+| Codex CLI | Interactive 0.160.0 read succeeded; subsequent gated overwrite returned approval not obtained, with no prompt offered and the note unchanged | OBSERVED refusal; cause unverified |
+| Claude Desktop / claude.ai connector | HTTP OAuth checked | UNTESTED |
+| Gemini CLI / Antigravity | No interactive remote approval measurement | UNTESTED |
+| Grok Build / xAI API | No interactive remote approval measurement | UNTESTED |
+| Cursor / VS Code | No interactive remote approval measurement | UNTESTED |
+| Google AI Edge Gallery | No interactive remote approval measurement | UNTESTED |
+| Claude Messages API / OpenAI API connectors | No interactive remote approval measurement | UNTESTED |
+
+The ChatGPT report and Codex observation do not establish that every remote client fails.
+Claude Code completed an interactive approval against the same server build used for the
+Codex refusal. Neither result establishes how a different client version or protocol negotiation
+would behave. Headless results are not interactive results.
+
+Both interactive CLI observations were made on 2026-12-03 UTC with a Linux x86_64
+disposable test vault, a server built from commit `942fd50f` (CLI version reported as 2.0.1),
+Streamable HTTP, the triad facade and separate test-only bearer credentials.
+
+| Client/version | Negotiated protocol / advertised elicitation modes | User-visible prompt | Verified result |
+|---|---|---|---|
+| Codex 0.160.0 | Unknown / unknown | No native prompt offered, as reported by the user | Refusal; original note unchanged |
+| Claude Code 2.1.288 | Unknown / unknown | Native MCP confirmation form observed and accepted by the user | Success; exact intended overwrite independently verified |
+
+Claude Code used manual tool permissions with deferred tool search disabled for the successful
+session. The client first prompted for permission to invoke the tools, then separately showed
+the MCP server's confirmation form. A client-side tool permission is not the server's human
+confirmation. The earlier tool-discovery problem was resolved by disabling deferred tool search;
+that observation is specific to this restricted test session and is not a general recommendation
+to disable it.
+
+The negotiated protocol and advertised capabilities were not captured during either interactive
+overwrite. A separate read-only diagnostic run on the same source commit and client versions
+recorded only the server's protocol-era classification and the elicitation capabilities
+available to it during ordinary capability-description calls:
+
+| Client/version | Server-classified era | Elicitation information available on the request |
+|---|---|---|
+| Claude Code 2.1.288 | Modern | Form and URL modes declared; form support recognized |
+| Codex 0.160.0 | Legacy | No client capabilities available on that request; form support not established |
+
+This difference is consistent with the interactive results and the supported server routes above.
+The diagnostic was run on a separate read-only test server, with no change to approval logic.
+It was not a capture of the original approval requests or proof that Codex never advertises
+elicitation. The exact negotiated revision of its interactive session remains unknown.
+There is no evidence of a vendor-wide limitation.
+
+### Reporting an approval compatibility result
+
+Use an isolated test vault with disposable notes and a human operating the client's supported
+approval interface. Keep authentication, permissions and confirmation requirements unchanged.
+Record only the following observations for each client and mode tested:
+
+- Date, client name/version, server version and facade mode.
+- Negotiated protocol revision, transport and advertised elicitation modes, or `unknown` if
+  unavailable.
+- Whether the human saw a native approval prompt, and whether it was accepted, declined,
+  dismissed or never completed.
+- The outcome category, including `details.approval_delivery` and `details.approval_unavailable`
+  when present, and whether
+  the intended change occurred. Verify that a refused
+  or unanswered operation leaves the test note unchanged.
+
+Do not attach raw protocol traces, credentials, note contents, confirmation tokens or pending
+approval state. Distinguish observed behavior from server-side diagnostics: an offered
+confirmation does not prove that a user saw it.
+
+Use a separate record for each interactive client and facade mode. Mark unknown fields
+explicitly rather than inferring the negotiated revision or prompt support from the vendor:
+
+| Date | Client and version | Server version | Transport / revision | Elicitation modes | Facade | Prompt observed / answer | Outcome / note changed |
+|---|---|---|---|---|---|---|---|
+| Not yet measured | Unknown | Unknown | Unknown | Unknown | Unknown | Unknown | UNTESTED |
+
+For the result to count as successful interactive approval, a human must see and accept the
+supported confirmation and the intended change must be verified. A successful connection,
+an advertised capability or a server test does not satisfy this criterion.
+
+If a remote client cannot complete the prompt, stop the gated operation. A chat message
+alone is not protocol approval. Use a compatible client or ask the server operator for
+assistance through the existing human-controlled approval process. Do not repeatedly retry
+without approval or treat an explicit decline as a recoverable cancellation.
 
 ## What was observed
 

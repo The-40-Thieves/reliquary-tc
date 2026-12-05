@@ -153,12 +153,19 @@ ${hidden(o.csrf)}
   );
 }
 
-export function signedInPage(o: { username: string; csrf: string }): string {
+const reviewLink = (available: boolean | undefined): string =>
+  available ? '<p><a href="/oauth/review">Pending reviews</a></p>\n' : "";
+
+export function signedInPage(o: {
+  username: string;
+  csrf: string;
+  reviewAvailable?: boolean;
+}): string {
   return layout(
     "Signed in",
     `<p>Signed in as <strong>${escapeHtml(o.username)}</strong>.</p>
 <p><a href="/oauth/account">Passkeys</a></p>
-<form method="post" action="/oauth/logout">
+${reviewLink(o.reviewAvailable)}<form method="post" action="/oauth/logout">
 ${hidden(o.csrf)}
 <button type="submit">Sign out</button>
 </form>`,
@@ -173,6 +180,7 @@ export interface AccountView {
   logoutCsrf: string;
   /** The session is recent enough to add or remove a passkey. */
   fresh: boolean;
+  reviewAvailable?: boolean;
   credentials: Array<{
     id: string;
     deviceType: string;
@@ -218,7 +226,7 @@ ${hidden(o.removeCsrf)}
 ${list}
 ${add}
 <p id="passkey-status" class="note" role="status"></p>
-<form method="post" action="/oauth/logout">
+${reviewLink(o.reviewAvailable)}<form method="post" action="/oauth/logout">
 ${hidden(o.logoutCsrf)}
 <button type="submit">Sign out</button>
 </form>

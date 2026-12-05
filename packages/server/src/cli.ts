@@ -51,6 +51,7 @@ import { run_setup } from "./cli/commands/setup";
 import { run_telemetry } from "./cli/commands/telemetry";
 import { run_token_mint } from "./cli/commands/token-mint";
 import { run_version } from "./cli/commands/version";
+import { assertManagedReviewCliCommand } from "./cli/managed-review-cli";
 import {
   attemptFirstRunFallback,
   formatFirstRunFallbackDeclinedHint,
@@ -153,6 +154,7 @@ async function main(): Promise<void> {
   const { markCliEntry } = await import("./embeddings/host/spawn-argv");
   markCliEntry();
   const cmd = parseCliArgs(process.argv.slice(2));
+  assertManagedReviewCliCommand(cmd.kind, process.env.RELIQUARY_TC_MANAGED_REVIEW_DEPLOYMENT);
   switch (cmd.kind) {
     case "token-mint":
       return run_token_mint(cmd);

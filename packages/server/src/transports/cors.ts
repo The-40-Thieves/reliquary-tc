@@ -3,6 +3,7 @@
 // scheme, host and port (the config schema has already refused wildcards, paths and trailing slashes).
 
 import type { MiddlewareHandler } from "hono";
+import type { ReviewCallerIdentity } from "../auth/as-review-identity";
 
 /** The routes a browser client calls with fetch: the MCP endpoint, every `/.well-known/*` metadata
  *  document, and the authorization server's token, registration and revocation endpoints. The
@@ -31,6 +32,7 @@ export interface HttpAuthExtra {
   persona?: string;
   verified?: boolean;
   authClient?: string;
+  reviewCaller?: () => ReviewCallerIdentity | undefined;
   idempotencyKeyHeader?: string;
   toolVisibility?: unknown;
   surface?: string;

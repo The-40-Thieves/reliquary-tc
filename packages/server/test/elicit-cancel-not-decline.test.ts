@@ -16,7 +16,10 @@ import { dirname, join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
-import { ServerConfigSchema } from "@the-40-thieves/reliquary-tc-shared";
+import {
+  ServerConfigSchema,
+  type VaultMemoryDefenseConfig,
+} from "@the-40-thieves/reliquary-tc-shared";
 import { describe, expect, it } from "vitest";
 import { FolderAcl } from "../src/acl";
 import { parseCliArgs } from "../src/cli/args";
@@ -72,9 +75,10 @@ const CASES: Case[] = [
 async function boot(
   files: Record<string, string>,
   capabilities: Record<string, unknown>,
-  opts: { caller?: string; ttlSeconds?: number } = {},
+  opts: { caller?: string; ttlSeconds?: number; memoryDefense?: VaultMemoryDefenseConfig } = {},
 ) {
   const caller = opts.caller ?? CALLER;
+  const memoryDefense = opts.memoryDefense;
   const root = makeTempDir("obtc-cancel-");
   for (const [rel, content] of Object.entries(files)) {
     mkdirSync(dirname(join(root, rel)), { recursive: true });
@@ -91,6 +95,7 @@ async function boot(
     version: "test",
     startedAt: 0,
     embeddings: { provider: "ollama", model: "nomic-embed-text" },
+    ...(memoryDefense ? { memoryDefense: () => memoryDefense } : {}),
   });
   const acl = new FolderAcl({ readOnly: false, defaultScopes: [], rules: [] });
   const context = (): CallerContext => ({
@@ -116,7 +121,7 @@ async function boot(
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await server.connect(serverTransport);
   const client = new Client({ name: "headless", version: "1.0.0" }, { capabilities });
-  const legs = { count: 0 };
+  const legs = { count: 0, message: "" };
   return {
     root,
     db,
@@ -127,8 +132,9 @@ async function boot(
       content?: Record<string, unknown>,
     ) => {
       if (answer !== undefined) {
-        client.setRequestHandler(ElicitRequestSchema, async () => {
+        client.setRequestHandler(ElicitRequestSchema, async (request) => {
           legs.count += 1;
+          legs.message = request.params.message;
           if (typeof answer === "function") return await answer();
           return answer === "accept"
             ? { action: "accept", content: content ?? { approve: true } }
@@ -151,6 +157,94 @@ const textOf = (res: unknown): string =>
   (res as { content: Array<{ text: string }> }).content[0]?.text ?? "";
 const structured = (res: unknown): Record<string, unknown> =>
   (res as { structuredContent?: Record<string, unknown> }).structuredContent ?? {};
+
+it.each([
+  {
+    label: "UTF-8",
+    content: "new café",
+    expectedBytes: 9,
+    redact: false,
+    ending: "No final newline.",
+  },
+  {
+    label: "redacted",
+    content: ["4242", "4242", "4242", "4242"].join(" "),
+    expectedBytes: 10,
+    redact: true,
+    ending: "No final newline.",
+  },
+  { label: "CRLF", content: "new\r\n", expectedBytes: 5, redact: false, ending: "Final CRLF." },
+  {
+    label: "above review limit",
+    content: `${"x".repeat(32 * 1024)}\n`,
+    expectedBytes: 32 * 1024 + 1,
+    redact: false,
+    ending: undefined,
+  },
+])(
+  "describes the proposed overwrite size without exposing note content ($label)",
+  async ({ content, expectedBytes, redact, ending }) => {
+    const b = await boot(
+      { "a.md": "original" },
+      { elicitation: {} },
+      { memoryDefense: { mode: redact ? "redact" : "off", pii: redact } },
+    );
+    try {
+      await b.connect("cancel");
+      const res = await b.client.callTool({
+        name: "write_note",
+        arguments: { vault: VAULT, path: "a.md", mode: "overwrite", content },
+      });
+      expect(res.isError).toBe(true);
+      expect(b.legs.message).toContain(`Replace existing note with ${expectedBytes} UTF-8 bytes.`);
+      expect(b.legs.message).toContain("Summary only; content is not shown.");
+      if (ending) expect(b.legs.message).toContain(ending);
+      else expect(b.legs.message).not.toMatch(/Final (?:CRLF|LF|CR)\.|No final newline\./);
+      expect(b.legs.message).not.toContain(content);
+      expect(b.legs.message).not.toContain("original");
+      expect(b.read("a.md")).toBe("original");
+    } finally {
+      await b.close();
+    }
+  },
+);
+
+it("explicitly labels an empty replacement and leaves the note unchanged on cancel", async () => {
+  const b = await boot({ "a.md": "original" }, { elicitation: {} });
+  try {
+    await b.connect("cancel");
+    const res = await b.client.callTool({
+      name: "write_note",
+      arguments: { vault: VAULT, path: "a.md", content: "", mode: "overwrite" },
+    });
+    expect(res.isError).toBe(true);
+    expect(b.legs.message).toContain("Empty replacement (0 UTF-8 bytes).");
+    expect(b.read("a.md")).toBe("original");
+  } finally {
+    await b.close();
+  }
+});
+
+it("labels Unicode display metadata from the proposed replacement without showing the text", async () => {
+  const b = await boot({ "a.md": "original" }, { elicitation: {} });
+  try {
+    await b.connect("cancel");
+    const content = "\uFEFFEnglish \u200E فارسی\r\n👩\u200D💻\n";
+    const res = await b.client.callTool({
+      name: "write_note",
+      arguments: { vault: VAULT, path: "a.md", content, mode: "overwrite" },
+    });
+    expect(res.isError).toBe(true);
+    expect(b.legs.message).toContain("BOM");
+    expect(b.legs.message).toContain("Mixed line endings");
+    expect(b.legs.message).toContain("Bidirectional controls");
+    expect(b.legs.message).toContain("Format controls");
+    expect(b.legs.message).not.toContain("English");
+    expect(b.read("a.md")).toBe("original");
+  } finally {
+    await b.close();
+  }
+});
 
 describe.each(CASES)("elicitation answers on $tool", (c) => {
   it("cancel: approval NOT obtained, write refused, message AND recovery give the mint route", async () => {

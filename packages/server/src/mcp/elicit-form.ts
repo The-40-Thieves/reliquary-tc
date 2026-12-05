@@ -15,6 +15,7 @@
 // with a human-paced 600s per-leg timeout, `relatedRequestId`, and abort-linking to the outer
 // request, then re-enters the SAME handler with the verified `requestState`. Verified by tracing
 // the installed package's source (not assumed) and by test/hitl-legacy-shim-elicitation.test.ts.
+import { createHash } from "node:crypto";
 import {
   type CallToolResult,
   inputRequired,
@@ -26,7 +27,9 @@ import type { ElicitCodec, ElicitRequestState } from "../elicit-request-state";
 import { type HitlSource, recordHitlOffer } from "../hitl-telemetry";
 import { callerHash } from "../throttle";
 import {
+  type ApprovalUnavailable,
   approvalDeliveryMessage,
+  approvalUnavailableMessage,
   mintCommandFromDetails,
   REMOTE_APPROVAL_GUIDANCE,
 } from "./elicit-command";
@@ -94,6 +97,28 @@ export function clientSupportsFormElicitation(caps: unknown): boolean {
   return true; // bare `{}` — implied form support (2025 pre-mode meaning)
 }
 
+/** Private delivery metadata only, discarded on native confirmation attempts. */
+export function reviewDeliveryContext(
+  ctx: CallerContext,
+  tool: string,
+  unavailable: ApprovalUnavailable | undefined,
+  fresh: boolean,
+): CallerContext {
+  return {
+    ...ctx,
+    reviewDeliveryUnavailable:
+      tool === "write_note" &&
+      ctx.transport === "http" &&
+      fresh &&
+      !ctx.elicitToken &&
+      !ctx.elicitState &&
+      !ctx.hitlAnswer &&
+      !ctx.signal?.aborted
+        ? unavailable
+        : undefined,
+  };
+}
+
 /**
  * THE-1106 fix round 2 (Opus M2, cross-vendor review — 3rd pass): `path` (and, defensively,
  * `tool`) arrive here as UNTRUSTED display text — a vault-relative `VaultPath` only rejects `..`
@@ -123,6 +148,55 @@ export function sanitizeDisplayText(value: string, maxLen = 200): string {
   return stripped.length > maxLen ? `${stripped.slice(0, maxLen)}…` : stripped;
 }
 
+function summarizeConfirmTarget(value: string): string {
+  const safe = sanitizeDisplayText(value, Number.POSITIVE_INFINITY);
+  if (safe.length <= 200 && safe === value) return JSON.stringify(safe);
+  const truncated = safe.length > 200;
+  const visible = truncated ? `${safe.slice(0, 90)}…${safe.slice(-90)}` : safe;
+  const digest = createHash("sha256").update(value, "utf8").digest("hex").slice(0, 16);
+  const label = truncated ? "truncated" : "characters omitted";
+  return `${JSON.stringify(visible)} [${label}; SHA-256: ${digest}]`;
+}
+
+function replacementSummary(
+  bytes: number | undefined,
+  finalLineEnding: unknown,
+  displayFlags: unknown,
+): string {
+  if (bytes === undefined || !Number.isSafeInteger(bytes) || bytes < 0) return "";
+  const replacement =
+    bytes === 0
+      ? "Empty replacement (0 UTF-8 bytes)."
+      : `Replace existing note with ${bytes} UTF-8 bytes.`;
+  let ending = "";
+  switch (finalLineEnding) {
+    case "none":
+      ending = " No final newline.";
+      break;
+    case "lf":
+      ending = " Final LF.";
+      break;
+    case "crlf":
+      ending = " Final CRLF.";
+      break;
+    case "cr":
+      ending = " Final CR.";
+      break;
+  }
+  const flags =
+    displayFlags !== null && typeof displayFlags === "object"
+      ? (displayFlags as Record<string, unknown>)
+      : {};
+  const notices = [
+    flags.hasBom === true ? "BOM present." : "",
+    flags.mixedLineEndings === true ? "Mixed line endings." : "",
+    flags.bidiControl === true ? "Bidirectional controls present." : "",
+    flags.formatControl === true ? "Format controls present." : "",
+    flags.otherControl === true ? "Additional control characters present." : "",
+  ].filter(Boolean);
+  return ` ${replacement}${ending}${notices.length ? ` ${notices.join(" ")}` : ""} Summary only; content is not shown.`;
+}
+
 /**
  * The confirmation form the `inputRequired` round trip sends, on EITHER era (native modern
  * handling, or the legacy shim above) — ONE builder so the message text and `approve: boolean`
@@ -140,6 +214,10 @@ export function sanitizeDisplayText(value: string, maxLen = 200): string {
 export function buildConfirmElicitationParams(
   name: string,
   path?: string,
+  vaultId?: string,
+  proposedContentBytes?: number,
+  proposedContentFinalLineEnding?: unknown,
+  proposedContentDisplayFlags?: unknown,
 ): {
   mode: "form";
   message: string;
@@ -153,11 +231,16 @@ export function buildConfirmElicitationParams(
   // sanitizeDisplayText — even though it is registry-derived, never caller data, purely for
   // defense in depth and so the message never mixes an unquoted vs a quoted untrusted field.
   const safeName = JSON.stringify(sanitizeDisplayText(name));
-  const target =
-    path !== undefined ? ` (target: ${JSON.stringify(sanitizeDisplayText(path))})` : "";
+  const vault = vaultId !== undefined ? ` (vault: ${summarizeConfirmTarget(vaultId)})` : "";
+  const target = path !== undefined ? ` (target: ${summarizeConfirmTarget(path)})` : "";
+  const summary = replacementSummary(
+    proposedContentBytes,
+    proposedContentFinalLineEnding,
+    proposedContentDisplayFlags,
+  );
   return {
     mode: "form",
-    message: `Confirm ${safeName}: this call changes vault content and needs approval${target}.`,
+    message: `Confirm ${safeName}: this call changes vault content and needs approval${vault}${target}.${summary}`,
     requestedSchema: {
       type: "object",
       properties: {
@@ -208,6 +291,8 @@ export function resolveElicitConfirmation(mcpReq: {
   elicitState: ElicitRequestState | undefined;
   roundOutcome: ConfirmRoundOutcome | undefined;
   approvedRound: number | undefined;
+  /** A review candidate cannot be a response to a native confirmation round. */
+  freshForReview: boolean;
   /** What the human answered on this request's confirm leg, tied to the verified echoed state's
    *  own tool/args_hash. Telemetry only (hitl-telemetry.ts): no gate reads it. Undefined with no
    *  verified state or no answer, so an unverifiable claim is never recorded. */
@@ -222,6 +307,7 @@ export function resolveElicitConfirmation(mcpReq: {
     confirmResponse.action === "accept" &&
     confirmResponse.content?.approve === true;
   return {
+    freshForReview: echoed === undefined && Object.keys(mcpReq.inputResponses ?? {}).length === 0,
     elicitState: confirmApproved ? echoed : undefined,
     roundOutcome:
       confirmResponse.kind === "missing" || confirmApproved
@@ -283,6 +369,9 @@ export async function offerInputRequired(
       state_fp?: unknown;
       tool?: unknown;
       vault?: unknown;
+      proposed_content_bytes?: unknown;
+      proposed_content_final_line_ending?: unknown;
+      proposed_content_display_flags?: unknown;
     };
   };
   const argsHash = details.details?.args_hash;
@@ -314,7 +403,16 @@ export async function offerInputRequired(
     inputRequests: {
       confirm: {
         method: "elicitation/create",
-        params: buildConfirmElicitationParams(name, typeof path === "string" ? path : undefined),
+        params: buildConfirmElicitationParams(
+          name,
+          typeof path === "string" ? path : undefined,
+          vaultId,
+          gateTool === "write_note" && typeof details.details?.proposed_content_bytes === "number"
+            ? details.details.proposed_content_bytes
+            : undefined,
+          details.details?.proposed_content_final_line_ending,
+          details.details?.proposed_content_display_flags,
+        ),
       },
     },
   }) as unknown as CallToolResult;
@@ -343,6 +441,7 @@ export function offeredElicitError(result: unknown): ErrorJSON | undefined {
 export function withRoundOutcome(
   error: ErrorJSON,
   outcome: ConfirmRoundOutcome | "incomplete" | undefined,
+  unavailable?: ApprovalUnavailable,
 ): ErrorJSON {
   // The same concrete command the text channel renders (vault and caller included), so a model
   // that follows `recovery` mints a token this very call can redeem.
@@ -354,14 +453,20 @@ export function withRoundOutcome(
   // placeholder for the concrete command, since a mint without `--caller` defaults to `stdio` and
   // redemption refuses a token minted for a different caller.
   if (outcome === undefined) {
+    const limitation = approvalUnavailableMessage(unavailable);
     return {
       ...error,
       ...(command
         ? {
-            recovery: `A human must approve this call, so nothing was changed. ${deliveryMessage} ${REMOTE_APPROVAL_GUIDANCE} An authorized operator can mint a single-use token with \`${command}\` after explicit human approval. Resend with elicit_token only after obtaining the token. Never reuse an old token.`,
+            recovery: `A human must approve this call, so nothing was changed. ${deliveryMessage} ${limitation ? `${limitation} ` : ""}${REMOTE_APPROVAL_GUIDANCE} An authorized operator can mint a single-use token with \`${command}\` after explicit human approval. Resend with elicit_token only after obtaining the token. Never reuse an old token.`,
           }
         : {}),
-      details: { ...error.details, reason: "approval_not_obtained", approval_delivery: delivery },
+      details: {
+        ...error.details,
+        reason: "approval_not_obtained",
+        approval_delivery: delivery,
+        ...(unavailable === undefined ? {} : { approval_unavailable: unavailable }),
+      },
     };
   }
   const declined = outcome === "declined";

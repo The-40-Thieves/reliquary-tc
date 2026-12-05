@@ -3,7 +3,13 @@
 // and its touch, the cold-start timing of an unknown name, and concurrent attempts crossing the
 // brute-force budget. Each case drives the interleaving deterministically with a gated verifier.
 import { describe, expect, it } from "vitest";
-import { claimOperator, createSession, lookupSession } from "../src/auth/as-operator-store";
+import {
+  claimOperator,
+  createSession,
+  lookupSession,
+  SESSION_IDLE_MS,
+  sessionIsCurrent,
+} from "../src/auth/as-operator-store";
 import { ARGON2_PARAMS, hashPassword, verifyPassword } from "../src/auth/as-password";
 import { provisionOauthDb } from "../src/db/provision";
 import type { Database } from "../src/db/types";
@@ -28,6 +34,26 @@ const ARGON_BUDGET_MS = stallTimeout(30_000);
 
 const GOOD = { username: "operator", password: PASSWORD };
 const BAD = { username: "operator", password: "definitely the wrong password" };
+
+it("ends session authority at the same idle deadline as browser session lookup", async () => {
+  const db = openMemoryDb();
+  try {
+    provisionOauthDb(db);
+    const user = claimOperator(db, {
+      username: "operator",
+      passwordHash: await hashPassword(PASSWORD),
+      now: T0,
+    });
+    if (!user.ok) throw new Error("fixture account unavailable");
+    const id = createSession(db, user.sub, T0);
+    const session = lookupSession(db, id, T0);
+    if (!session) throw new Error("fixture session unavailable");
+    expect(sessionIsCurrent(db, session, T0 + SESSION_IDLE_MS - 1)).toBe(true);
+    expect(sessionIsCurrent(db, session, T0 + SESSION_IDLE_MS)).toBe(false);
+  } finally {
+    db.close();
+  }
+});
 
 /** A verifier that finishes the real check, then waits at a gate the test opens. */
 function gatedVerifier(onlyWrong = false) {

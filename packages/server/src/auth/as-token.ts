@@ -55,7 +55,7 @@ export async function verifyAsToken(
 ): Promise<JwtIdentity> {
   const allowed = allowedResources(rules.resource);
   try {
-    const { payload } = await jwtVerify(token, key, {
+    const { payload, protectedHeader } = await jwtVerify(token, key, {
       algorithms: [alg],
       typ: "at+jwt",
       issuer: rules.issuer,
@@ -86,6 +86,15 @@ export async function verifyAsToken(
       scopes: scopesOf(payload.scope),
       keyPurpose: "as",
       clientId: payload.client_id,
+      asResource: payload.aud,
+      asKeyId: protectedHeader.kid,
+      asValidUntil:
+        Math.min(
+          Number(payload.exp),
+          rules.maxAgeSeconds === undefined
+            ? Infinity
+            : Math.floor(payload.iat + rules.maxAgeSeconds) + 1,
+        ) * 1000,
     };
   } catch (e) {
     throw classifyJwtFailure(e, token);

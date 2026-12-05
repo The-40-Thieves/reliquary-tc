@@ -154,7 +154,12 @@ const asClient = (d: ClientDocument): AsClient => ({
 });
 
 /** A cached document for exactly this client_id that is still live and still names it. */
-function cached(db: Database, clientId: string, now: number): ClientDocument | undefined {
+function cached(
+  db: Database,
+  clientId: string,
+  now: number,
+  discardInvalid = true,
+): ClientDocument | undefined {
   const row = db
     .prepare("SELECT document_json FROM cimd_cache WHERE client_id = ? AND expires_at > ?")
     .get(clientId, now) as { document_json: string } | undefined;
@@ -173,8 +178,50 @@ function cached(db: Database, clientId: string, now: number): ClientDocument | u
   } catch {
     // fall through: a row that does not parse is dropped like one that names another client
   }
-  db.prepare("DELETE FROM cimd_cache WHERE client_id = ?").run(clientId);
+  if (discardInvalid) db.prepare("DELETE FROM cimd_cache WHERE client_id = ?").run(clientId);
   return undefined;
+}
+
+function registeredClient(
+  db: Database,
+  clientId: string,
+  now: number,
+  enabled: boolean | undefined,
+): AsClient | undefined {
+  const registered = enabled ? loadRegistration(db, clientId, now) : undefined;
+  return registered === undefined
+    ? undefined
+    : {
+        clientId,
+        name: registered.name || UNNAMED_CLIENT,
+        redirectUris: registered.redirectUris,
+        dcr: true,
+        grantTypes: registered.grantTypes,
+        ...(registered.secretHash === undefined ? {} : { secretHash: registered.secretHash }),
+      };
+}
+
+/** Local client evidence only. Does not authenticate a caller or fetch metadata. */
+export function readCurrentAsClient(
+  db: Database,
+  as: NonNullable<ServerConfig["auth"]["as"]>,
+  clientId: string,
+  now: number,
+): Pick<AsClient, "clientId" | "name" | "redirectUris"> | undefined {
+  if (!as.enabled) return undefined;
+  const local =
+    findStaticClient(as.clients, clientId) ??
+    (!/^[a-z][a-z0-9+.-]*:\/\//i.test(clientId)
+      ? registeredClient(db, clientId, now, as.dynamicRegistration)
+      : undefined);
+  if (local !== undefined)
+    return { clientId: local.clientId, name: local.name, redirectUris: local.redirectUris };
+  const url = parseClientIdUrl(clientId);
+  if (typeof url === "string") return undefined;
+  const allowedHosts = as.cimd.allowedHosts;
+  if (allowedHosts.length && !allowedHosts.includes(url.hostname)) return undefined;
+  const hit = cached(db, clientId, now, false);
+  return hit;
 }
 
 function store(
@@ -295,21 +342,8 @@ export function createClientResolver(d: ResolverDeps): ClientResolver {
     // Anything that is not even shaped like a URL is a registered client or no client at all (an
     // opaque id is never fetched, and a URL is never looked up as a registration).
     if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(clientId)) {
-      const registered = d.dynamicRegistration
-        ? loadRegistration(d.db, clientId, d.now())
-        : undefined;
-      return registered === undefined
-        ? { failure: UNKNOWN_CLIENT }
-        : {
-            client: {
-              clientId,
-              name: registered.name || UNNAMED_CLIENT,
-              redirectUris: registered.redirectUris,
-              dcr: true,
-              grantTypes: registered.grantTypes,
-              ...(registered.secretHash === undefined ? {} : { secretHash: registered.secretHash }),
-            },
-          };
+      const client = registeredClient(d.db, clientId, d.now(), d.dynamicRegistration);
+      return client === undefined ? { failure: UNKNOWN_CLIENT } : { client };
     }
     return viaMetadata(clientId, opts);
   };

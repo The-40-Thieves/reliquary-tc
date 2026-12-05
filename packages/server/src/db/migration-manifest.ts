@@ -187,6 +187,8 @@ export const OAUTH_MIGRATION_FILES = [
   // visit can say "already used" rather than "expired". See the migration header.
   "20261108_956_auth_requests_used.sql",
   "20261108_957_auth_request_scopes.sql",
+  "20261203_958_reviewer_designations.sql",
+  "20261203_959_review_audit.sql",
 ] as const;
 
 /**

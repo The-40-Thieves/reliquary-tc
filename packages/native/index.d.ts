@@ -60,6 +60,19 @@ export declare const SAFE_IO_PINNED_MKDIR: true | undefined;
  *  pure-JS fallback). */
 export declare function safeReadNote(abs: string, pinned?: PinnedDir): Buffer;
 
+/** Same checked read, returning no bytes above maxBytes. Requires a current Unix native binary. */
+export declare function safeReadNoteBounded(
+  abs: string,
+  maxBytes: number,
+  pinned?: PinnedDir,
+): Buffer | null | undefined;
+
+/** Linux-only process-lifetime advisory lease on an existing vault directory. */
+export declare const holdManagedVaultLease: ((abs: string) => void) | undefined;
+
+/** Linux-only check of the current directory against the held lease. */
+export declare const managedVaultLeaseMatches: ((abs: string) => boolean) | undefined;
+
 /** THE-272: symlink-safe atomic note write (randomized O_EXCL|O_NOFOLLOW temp + rename, no symlink
  *  followed in any component). The parent directory must exist. With `pinned`, the pinned directory
  *  must still be the directory it was pinned as. Native module only. */

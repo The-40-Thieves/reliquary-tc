@@ -3,7 +3,7 @@
 // a silent fallback on an unrecognised name.
 import { PersonasConfigSchema } from "@the-40-thieves/reliquary-tc-shared";
 import { describe, expect, it } from "vitest";
-import { resolvePersona } from "../src/auth/persona";
+import { asPersonaGrantMatches, resolvePersona } from "../src/auth/persona";
 
 // Parsed through the real schema (not a hand-typed literal) so this fixture exercises exactly
 // the shape the loaded config produces, defaults included — same precedent as visibility.test.ts.
@@ -14,6 +14,29 @@ const personas = PersonasConfigSchema.parse({
     scopes: ["read:notes", "write:notes"],
     toolVisibility: { hidden: ["knowledge_challenge"] },
   },
+});
+
+describe("asPersonaGrantMatches", () => {
+  it("recognizes an unchanged effective grant independently of scope order", () => {
+    expect(
+      asPersonaGrantMatches("author", "main", personas, new Set(["read:*", "write:notes"]), {
+        vaultId: "main",
+        scopes: new Set(["write:notes", "read:notes"]),
+      }),
+    ).toBe(true);
+  });
+
+  it("requires the same effective vault and scope set", () => {
+    const expected = { vaultId: "main", scopes: new Set(["read:notes", "write:notes"]) };
+    const tokenScopes = new Set(["read:notes", "write:notes"]);
+    for (const current of [
+      undefined,
+      { author: { vaults: ["scratch"], scopes: [...tokenScopes] } },
+      { author: { vaults: ["main"], scopes: ["read:notes"] } },
+    ]) {
+      expect(asPersonaGrantMatches("author", "main", current, tokenScopes, expected)).toBe(false);
+    }
+  });
 });
 
 describe("resolvePersona (THE-647 item 2)", () => {

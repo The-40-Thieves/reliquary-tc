@@ -5,6 +5,7 @@
 
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, rmSync } from "node:fs";
+import { get } from "node:http";
 import { join } from "node:path";
 import {
   InMemorySpanExporter,
@@ -16,19 +17,25 @@ import { decodeJwt } from "jose";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FolderAcl } from "../src/acl";
 import { ensureAsKey } from "../src/auth/as-boot";
+import { revokeGrant } from "../src/auth/as-grants";
 import { claimOperator } from "../src/auth/as-operator-store";
 import { hashPassword } from "../src/auth/as-password";
+import type { ReviewCallerIdentity } from "../src/auth/as-review-identity";
 import { openOauthDb } from "../src/auth/oauth-db";
 import { openAuthRegistry } from "../src/auth/registry-open";
+import { PendingReviewStore } from "../src/auth/review-pending";
 import { serverSecret } from "../src/auth/server-secret";
+import { generateSigningKey } from "../src/auth/signing-keys";
 import { provisionCacheDb } from "../src/db/provision";
 import { ToolRegistry } from "../src/mcp/registry";
 import { buildRegistryTools } from "../src/tools/m1/registry-tools";
 import { type HttpHandle, startHttp } from "../src/transports/http";
 import { VaultRegistry } from "../src/vault/registry";
+import * as reviewBaseline from "../src/vault/review-baseline";
 import { Jar, pkce } from "./as-flow-harness";
 import { ISSUER, PASSWORD, RESOURCE } from "./as-operator-harness";
 import { openMemoryDb } from "./helpers";
+import { preparedReviewFixture } from "./review-fixture";
 import { makeTempDir, rmTemp } from "./tmp";
 
 const MODERN = "2026-07-28";
@@ -41,16 +48,28 @@ afterEach(async () => {
   for (const d of dirs.splice(0)) rmTemp(d);
 });
 
-async function boot(reuse?: string) {
+async function boot(
+  reuse?: string,
+  review?: {
+    bindVault: boolean;
+    persona?: boolean;
+    status?: boolean;
+    observe: (identity: unknown, resolve?: () => ReviewCallerIdentity | undefined) => void;
+  },
+) {
   const dir = reuse ?? makeTempDir("as-conformance-");
   if (reuse === undefined) dirs.push(dir);
   const config = ServerConfigSchema.parse({
     vaults: [{ id: "v1", path: dir }],
     cacheDir: dir,
+    ...(review?.persona
+      ? { personas: { reader: { vaults: ["v1"], scopes: ["read:vault"] } } }
+      : {}),
     auth: {
       mode: "jwt",
       resource: RESOURCE,
-      scopesSupported: ["read:vault", "read:notes"],
+      scopesSupported: ["read:vault", "read:notes", ...(review?.status ? ["write:notes"] : [])],
+      ...(review?.status ? { requireJti: true } : {}),
       as: {
         enabled: true,
         issuer: ISSUER,
@@ -59,7 +78,8 @@ async function boot(reuse?: string) {
     },
   });
   const auth = config.auth as ServerConfig["auth"];
-  const opened = await openAuthRegistry(config);
+  let registryClockOffset = 0;
+  const opened = await openAuthRegistry(config, { now: () => Date.now() + registryClockOffset });
   await ensureAsKey(opened.registry, { alg: "ES256", accessTokenSeconds: 1800 });
   const oauth = await openOauthDb(config);
   claimOperator(oauth.db, {
@@ -67,6 +87,9 @@ async function boot(reuse?: string) {
     passwordHash: await hashPassword(PASSWORD),
     now: Date.now(),
   });
+  if (review?.bindVault) {
+    oauth.db.prepare("UPDATE users SET vaults_allowed = 'v1' WHERE username = 'operator'").run();
+  }
   const db = openMemoryDb();
   provisionCacheDb(db);
   const vaultRegistry = new VaultRegistry([{ id: "v1", path: dir }]);
@@ -85,18 +108,29 @@ async function boot(reuse?: string) {
     },
     () => undefined,
   )) {
-    if (t.name === "list_vaults") registry.register(t as never);
+    if (t.name === "list_vaults") {
+      registry.register({
+        ...t,
+        handler: (input: Parameters<typeof t.handler>[0], ctx: Parameters<typeof t.handler>[1]) => {
+          if (review) review.observe(ctx.reviewCaller?.(), ctx.reviewCaller);
+          return t.handler(input, ctx);
+        },
+      } as never);
+    }
   }
+  const reviews = review?.status ? new PendingReviewStore(oauth.db) : undefined;
   const handle: HttpHandle = await startHttp({
     name: "reliquary-tc",
     version: "t",
     registry,
     vaultRegistry,
     auth,
+    personas: config.personas,
     cacheDir: dir,
     db,
     authRegistry: opened.registry,
     oauthDb: oauth.db,
+    ...(reviews ? { privateReviewBrowser: { store: reviews, active: () => true } } : {}),
     vaultId: "v1",
     acl: new FolderAcl({ readOnly: false, defaultScopes: [], rules: [] }),
     host: "127.0.0.1",
@@ -107,6 +141,7 @@ async function boot(reuse?: string) {
     if (stopped) return;
     stopped = true;
     await handle.close();
+    reviews?.close(Date.now());
     await provider.shutdown();
     oauth.close();
     opened.close();
@@ -114,6 +149,7 @@ async function boot(reuse?: string) {
   closers.push(stop);
   return {
     stop,
+    reviews,
     base: `http://127.0.0.1:${handle.port}`,
     dir,
     secret: serverSecret(dir),
@@ -121,6 +157,40 @@ async function boot(reuse?: string) {
     telemetry: () =>
       JSON.stringify(exporter.getFinishedSpans().map((sp) => [sp.name, sp.attributes])),
     spanCount: () => exporter.getFinishedSpans().length,
+    grantId: () => (oauth.db.prepare("SELECT id FROM grants").get() as { id: string }).id,
+    setAccountScopes: (scopes: string) =>
+      oauth.db
+        .prepare("UPDATE users SET scopes_allowed = ? WHERE username = 'operator'")
+        .run(scopes),
+    setClientRedirects: (redirectUris: string[]) => {
+      const client = auth.as?.clients[0];
+      if (!client) throw new Error("missing test client");
+      client.redirectUris = redirectUris;
+    },
+    setReviewAuthPolicy: (
+      policy: "disabled" | "issuer" | "resource" | "token age" | "algorithms",
+    ) => {
+      const as = auth.as;
+      if (!as) throw new Error("missing test AS");
+      if (policy === "disabled") as.enabled = false;
+      if (policy === "issuer") as.issuer = "https://other.example";
+      if (policy === "resource") auth.resource = "https://other.example/mcp";
+      if (policy === "token age") auth.tokenTtlSeconds = 1;
+      if (policy === "algorithms") auth.algorithms = ["EdDSA"];
+    },
+    rotateAsKey: async () =>
+      opened.registry.rotateKey({
+        purpose: "as",
+        alg: "ES256",
+        generated: await generateSigningKey("ES256"),
+        graceSeconds: 1860,
+        accessTokenSeconds: 1800,
+      }),
+    advanceRegistryClock: (milliseconds: number) => {
+      registryClockOffset += milliseconds;
+    },
+    revoke: (grantId: string) =>
+      revokeGrant(oauth.db, opened.registry, grantId, "test completed", Date.now()),
   };
 }
 
@@ -207,20 +277,39 @@ interface Walked {
   seen: string[];
 }
 
-/** The whole dance a browser and a client perform; `seen` holds every secret it touched. */
-async function walk(s: Server): Promise<Walked> {
-  const { verifier, challenge } = pkce();
-  const jar = new Jar();
-  const q = new URLSearchParams({
+function exchangeCode(s: Server, code: string, verifier: string, resource?: string) {
+  return fetch(`${s.base}/oauth/token`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "authorization_code",
+      code,
+      code_verifier: verifier,
+      redirect_uri: "http://127.0.0.1:41999/callback",
+      client_id: "agent",
+      ...(resource ? { resource } : {}),
+    }),
+  });
+}
+
+function authorizeQuery(challenge: string, scope: string, state?: string) {
+  return new URLSearchParams({
     client_id: "agent",
     redirect_uri: "http://127.0.0.1:41999/callback",
     response_type: "code",
     code_challenge: challenge,
     code_challenge_method: "S256",
     resource: RESOURCE,
-    scope: "read:vault",
-    state: "xyz",
+    scope,
+    ...(state ? { state } : {}),
   });
+}
+
+/** The whole dance a browser and a client perform; `seen` holds every secret it touched. */
+async function walk(s: Server, persona?: string, scope = "read:vault"): Promise<Walked> {
+  const { verifier, challenge } = pkce();
+  const jar = new Jar();
+  const q = authorizeQuery(challenge, scope, "xyz");
   const a = await call(s, `/oauth/authorize?${q}`, { jar });
   expect(a.res.status).toBe(303);
   const toLogin = a.res.headers.get("location") ?? "";
@@ -244,6 +333,7 @@ async function walk(s: Server): Promise<Walked> {
       csrf: field(consent.text, "csrf"),
       request: field(consent.text, "request"),
       decision: "approve",
+      ...(persona ? { persona, vault: "v1" } : {}),
     },
   });
   expect(approved.res.status).toBe(303);
@@ -253,18 +343,7 @@ async function walk(s: Server): Promise<Walked> {
   expect(back.searchParams.get("state")).toBe("xyz");
   expect(back.searchParams.get("iss")).toBe(ISSUER);
   const code = back.searchParams.get("code") ?? "";
-  const t = await fetch(`${s.base}/oauth/token`, {
-    method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({
-      grant_type: "authorization_code",
-      code,
-      code_verifier: verifier,
-      redirect_uri: "http://127.0.0.1:41999/callback",
-      client_id: "agent",
-      resource: RESOURCE,
-    }),
-  });
+  const t = await exchangeCode(s, code, verifier, RESOURCE);
   expect(t.status).toBe(200);
   const body = (await t.json()) as { access_token: string; refresh_token: string };
   const sessionCookie = [...jar.cookies.values()].join(" ");
@@ -287,7 +366,201 @@ async function walk(s: Server): Promise<Walked> {
   };
 }
 
+function listVaults(s: Server, token: string) {
+  return mcp(
+    s,
+    token,
+    {
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/call",
+      params: { name: "list_vaults", arguments: {}, _meta: ENVELOPE },
+    },
+    "list_vaults",
+  );
+}
+
+async function retainedReviewFixture() {
+  let resolve: (() => unknown) | undefined;
+  const s = await boot(undefined, {
+    bindVault: true,
+    observe: (_value, lookup) => {
+      resolve = lookup;
+    },
+  });
+  const w = await walk(s);
+  expect((await listVaults(s, w.token)).res.status).toBe(200);
+  const original = resolve?.();
+  expect(original).toMatchObject({ grantId: s.grantId() });
+  return { s, w, original, resolve };
+}
+
 describe("static-client conformance", () => {
+  it("reports only private review status to the authenticated original requester", async () => {
+    let lookup: (() => ReviewCallerIdentity | undefined) | undefined;
+    const s = await boot(undefined, {
+      bindVault: true,
+      status: true,
+      observe: (_value, resolve) => {
+        lookup = resolve;
+      },
+    });
+    const w = await walk(s, undefined, "read:vault read:notes write:notes");
+    expect((await listVaults(s, w.token)).res.status).toBe(200);
+    const caller = lookup?.();
+    if (!caller || !lookup || !s.reviews) throw new Error("fixture correlation unavailable");
+    vi.spyOn(reviewBaseline, "managedReviewBaselineMatches").mockReturnValue(true);
+    const now = Date.now();
+    const fixture = preparedReviewFixture(
+      { vaultId: "v1", root: s.dir, rel: "agenda.md", before: "Before", after: "After" },
+      caller.callerSub,
+    );
+    // Explicit test admission; the normal runtime still cannot admit a review.
+    const id = s.reviews.add({ ...fixture, caller, currentCaller: lookup }, now);
+    if (!id) throw new Error("fixture review unavailable");
+    expect(s.reviews.status(id, lookup, now)).toEqual({
+      state: "pending",
+      expiresAt: now + 900_000,
+    });
+    // Node's fetch does not retain the configured proxy Host on this loopback request.
+    const status = (token = w.token) =>
+      new Promise<{ status?: number; cacheControl?: string; text: string }>((resolve, reject) => {
+        const req = get(
+          `${s.base}/oauth/review/status`,
+          {
+            headers: {
+              host: new URL(ISSUER).host,
+              ...(token ? { authorization: `Bearer ${token}` } : {}),
+              "x-review-handle": id,
+            },
+          },
+          (res) => {
+            let text = "";
+            res.setEncoding("utf8");
+            res.on("data", (chunk: string) => {
+              text += chunk;
+            });
+            res.on("error", reject);
+            res.on("end", () =>
+              resolve({ status: res.statusCode, cacheControl: res.headers["cache-control"], text }),
+            );
+          },
+        );
+        req.on("error", reject);
+      });
+    const pending = await status();
+    expect(pending.status).toBe(200);
+    expect(pending.cacheControl).toBe("no-store");
+    expect(JSON.parse(pending.text)).toEqual({ state: "pending", expiresAt: now + 900_000 });
+    expect(await status("")).toMatchObject({
+      status: 404,
+      cacheControl: "no-store",
+      text: "Review unavailable",
+    });
+    expect(s.reviews.cancel(id, lookup, Date.now())).toBe(true);
+    const terminal = await status();
+    expect(terminal.status).toBe(200);
+    expect(JSON.parse(terminal.text)).toEqual({
+      state: "cancelled",
+      recordedAt: expect.any(Number),
+    });
+    s.revoke(s.grantId());
+    expect(await status()).toMatchObject({ status: 404, text: "Review unavailable" });
+  });
+
+  it.each([false, true])(
+    "correlates a normal vault-bound OAuth request internally (persona=%s)",
+    async (persona) => {
+      let identity: unknown;
+      let resolve: (() => unknown) | undefined;
+      const s = await boot(undefined, {
+        bindVault: true,
+        persona,
+        observe: (value, lookup) => {
+          identity = value;
+          resolve = lookup;
+        },
+      });
+      const w = await walk(s, persona ? "reader" : undefined);
+      const listed = await listVaults(s, w.token);
+      expect(listed.res.status).toBe(200);
+      expect(identity).toMatchObject({
+        callerSub: decodeJwt(w.token).sub,
+        clientId: "agent",
+        vault: "v1",
+        grantId: s.grantId(),
+        resource: RESOURCE,
+      });
+      expect(listed.text).not.toContain('"grantId"');
+      expect(listed.text).not.toContain('"reviewCaller"');
+      expect(resolve?.()).toEqual(identity);
+      s.revoke(s.grantId());
+      expect(resolve?.()).toBeUndefined();
+    },
+  );
+
+  it("keeps an unbound grant usable for ordinary reads without a review identity", async () => {
+    let identity: unknown;
+    let observed = false;
+    const s = await boot(undefined, {
+      bindVault: false,
+      observe: (value) => {
+        observed = true;
+        identity = value;
+      },
+    });
+    const w = await walk(s);
+    const listed = await listVaults(s, w.token);
+    expect(listed.res.status).toBe(200);
+    expect(observed).toBe(true);
+    expect(identity).toBeUndefined();
+    expect(listed.text).toContain('"vaults"');
+  });
+
+  it("rechecks current account scope bounds for internal review correlation", async () => {
+    const { s, original, resolve } = await retainedReviewFixture();
+    s.setAccountScopes("read:notes");
+    expect(resolve?.()).toBeUndefined();
+    s.setAccountScopes("read:vault");
+    expect(resolve?.()).toEqual(original);
+  });
+
+  it("requires current registration of the grant's callback for review correlation", async () => {
+    const { s, original, resolve } = await retainedReviewFixture();
+    s.setClientRedirects(["https://app.example/updated-callback"]);
+    expect(resolve?.()).toBeUndefined();
+    s.setClientRedirects([CALLBACK]);
+    expect(resolve?.()).toEqual(original);
+  });
+
+  it.each(["disabled", "issuer", "resource", "token age", "algorithms"] as const)(
+    "refuses retained review correlation when the current %s policy changes",
+    async (policy) => {
+      const { s, resolve } = await retainedReviewFixture();
+      s.setReviewAuthPolicy(policy);
+      expect(resolve?.()).toBeUndefined();
+    },
+  );
+
+  it("rechecks current signing-key validity for internal review correlation", async () => {
+    const { s, original, resolve } = await retainedReviewFixture();
+    await s.rotateAsKey();
+    expect(resolve?.()).toEqual(original);
+    s.advanceRegistryClock(1861_000);
+    expect(resolve?.()).toBeUndefined();
+  });
+
+  it("ends review correlation at access token expiry", async () => {
+    const { w, original, resolve } = await retainedReviewFixture();
+    const expires = decodeJwt(w.token).exp ?? 0;
+    expect(expires * 1000).toBeGreaterThan(Date.now());
+    const clock = vi.spyOn(Date, "now").mockReturnValue(expires * 1000 - 1);
+    expect(resolve?.()).toEqual(original);
+    clock.mockReturnValue(expires * 1000);
+    expect(resolve?.()).toBeUndefined();
+    clock.mockRestore();
+  });
+
   it("401 -> PRM -> metadata -> authorize -> login -> consent -> token -> list_vaults over /mcp", async () => {
     const s = await boot();
     const challenged = await mcp(s, undefined, { jsonrpc: "2.0", id: 1, method: "ping" });
@@ -302,21 +575,7 @@ describe("static-client conformance", () => {
     expect(prm.authorization_servers[0]).toBe(ISSUER);
 
     const w = await walk(s);
-    const listed = await mcp(
-      s,
-      w.token,
-      {
-        jsonrpc: "2.0",
-        id: 2,
-        method: "tools/call",
-        params: {
-          name: "list_vaults",
-          arguments: {},
-          _meta: ENVELOPE,
-        },
-      },
-      "list_vaults",
-    );
+    const listed = await listVaults(s, w.token);
     expect(listed.res.status).toBe(200);
     const line = listed.text.split("\n").find((l) => l.startsWith("data: "));
     const result = JSON.parse(line ? line.slice(6) : listed.text) as {
@@ -331,15 +590,7 @@ describe("static-client conformance", () => {
     // Re-run the dance asking only for read:notes.
     const { verifier, challenge } = pkce();
     const jar = new Jar();
-    const q = new URLSearchParams({
-      client_id: "agent",
-      redirect_uri: "http://127.0.0.1:41999/callback",
-      response_type: "code",
-      code_challenge: challenge,
-      code_challenge_method: "S256",
-      resource: RESOURCE,
-      scope: "read:notes",
-    });
+    const q = authorizeQuery(challenge, "read:notes");
     const a = await call(s, `/oauth/authorize?${q}`, { jar });
     const lp = await call(s, a.res.headers.get("location") ?? "", { jar });
     const l = await call(s, "/oauth/login", {
@@ -357,17 +608,7 @@ describe("static-client conformance", () => {
       form: { csrf: field(c.text, "csrf"), request: field(c.text, "request"), decision: "approve" },
     });
     const code = new URL(ok.res.headers.get("location") ?? "").searchParams.get("code") ?? "";
-    const t = await fetch(`${s.base}/oauth/token`, {
-      method: "POST",
-      headers: { "content-type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        grant_type: "authorization_code",
-        code,
-        code_verifier: verifier,
-        redirect_uri: "http://127.0.0.1:41999/callback",
-        client_id: "agent",
-      }),
-    });
+    const t = await exchangeCode(s, code, verifier);
     const { access_token } = (await t.json()) as { access_token: string };
     const res = await mcp(
       s,
