@@ -4,7 +4,7 @@ description: "Detect circular internal-link chains (a -> b -> ..."
 editUrl: false
 ---
 
-Detect circular internal-link chains (a -> b -> ... -> a) in the readable note graph. Returns up to `limit` cycles as ordered path lists. Loops shorter than `min_length` links (default 3, which skips a note and the index it links back to) are skipped, as are loops longer than `max_length`. `folder` limits the cycle members to one folder.
+Detect circular internal-link chains (a -> b -> ... -> a) in the readable note graph. Returns up to `limit` cycles as ordered path lists. Loops shorter than `min_length` links (default 3, which skips a note and the index it links back to) are skipped, as are loops longer than `max_length`. `folder` limits the cycle members to one folder. `index_names` lists index-note names or globs (for example `index`, `README`, or `{folder}` for a note named like its folder): links between such a note and the notes in its folder or below are left out, and `ignored_index_links` counts them. `property` names one frontmatter property (for example `superseded_by`): only links written in it count, and `min_length` then defaults to 2, since a pair there is a data error.
 
 | | |
 |---|---|
@@ -36,9 +36,11 @@ No human confirmation is required to call this tool.
 |---|---|---|---|---|
 | `vault` | `string` |  | — | Vault id. May be omitted when only one vault is available. length 1–64; pattern `^[a-z0-9_-]+$` |
 | `limit` | `integer` |  | `10` | range 1–1000 |
-| `min_length` | `integer` |  | `3` | range 2–1000 |
+| `min_length` | `integer` |  | — | range 2–1000 |
 | `max_length` | `integer` |  | `10` | range 2–1000 |
 | `folder` | `string` |  | — | length 1–1024 |
+| `index_names` | `string[]` |  | — | items 1–32 |
+| `property` | `string` |  | — | length 1–200 |
 
 ## Output {#output}
 
@@ -58,6 +60,7 @@ No human confirmation is required to call this tool.
 | `skipped_longer` | `integer` | yes | range ≥ -9007199254740991 |
 | `skipped_longer_truncated` | `boolean` | yes | — |
 | `skipped_shorter` | `integer` | yes | range ≥ -9007199254740991 |
+| `ignored_index_links` | `integer` |  | range ≥ -9007199254740991 |
 
 ## Related tools {#related-tools}
 
