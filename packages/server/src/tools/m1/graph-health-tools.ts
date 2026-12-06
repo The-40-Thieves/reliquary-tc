@@ -15,6 +15,7 @@ import { readRefusalShape } from "../read-refusals";
 import { ScanWarnings, scanWarningsShape } from "../scan-warnings";
 import { scanProvenanceSteps } from "../wiki-scan";
 import { defineTool } from "./define";
+import { INDEX_NAMES_MAX, withoutIndexLinksSteps } from "./index-links";
 import {
   CYCLE_SCAN_WORK_CAP,
   defaultCyclePage,
@@ -83,7 +84,11 @@ const FindLinkCyclesOutput = z.object({
   skipped_longer_truncated: z.boolean(),
   /** Cycles found but not reported because they run shorter than `min_length` links. */
   skipped_shorter: z.number().int(),
+  /** Links left out because they join an `index_names` note and a note under its folder. */
+  ignored_index_links: z.number().int().optional(),
 });
+
+const NOT_A_PATH = "a note name or glob, not a path";
 
 const GetLinkStrengthOutput = z.object({
   ...scanWarningsShape,
@@ -254,7 +259,7 @@ export function buildGraphHealthTools(deps: M1Deps): ToolDefinition[] {
       name: "find_link_cycles",
       domain: "links",
       description:
-        "Detect circular internal-link chains (a -> b -> ... -> a) in the readable note graph. Returns up to `limit` cycles as ordered path lists. Loops shorter than `min_length` links (default 3, which skips a note and the index it links back to) are skipped, as are loops longer than `max_length`. `folder` limits the cycle members to one folder.",
+        "Detect circular internal-link chains (a -> b -> ... -> a) in the readable note graph. Returns up to `limit` cycles as ordered path lists. Loops shorter than `min_length` links (default 3, which skips a note and the index it links back to) are skipped, as are loops longer than `max_length`. `folder` limits the cycle members to one folder. `index_names` lists index-note names or globs (for example `index`, `README`, or `{folder}` for a note named like its folder): links between such a note and the notes in its folder or below are left out, and `ignored_index_links` counts them.",
       inputSchema: z
         .object({
           vault: VaultId,
@@ -262,6 +267,17 @@ export function buildGraphHealthTools(deps: M1Deps): ToolDefinition[] {
           min_length: z.number().int().min(2).max(1000).default(LINT_CYCLE_MIN_LENGTH),
           max_length: z.number().int().min(2).max(1000).default(LINT_CYCLE_MAX_LENGTH),
           folder: VaultPath.optional(),
+          index_names: z
+            .array(
+              z
+                .string()
+                .min(1)
+                .max(200)
+                .refine((name) => !name.includes("/"), NOT_A_PATH),
+            )
+            .min(1)
+            .max(INDEX_NAMES_MAX)
+            .optional(),
         })
         .strict(),
       outputSchema: FindLinkCyclesOutput,
@@ -273,9 +289,12 @@ export function buildGraphHealthTools(deps: M1Deps): ToolDefinition[] {
           ctx.signal,
         );
         const folder = input.folder ? normalizeVaultPath(input.folder) : undefined;
-        const out = folder ? restrictToFolder(g.out, folder) : g.out;
+        const scoped = folder ? restrictToFolder(g.out, folder) : g.out;
+        const structure = input.index_names
+          ? await drainYielding(withoutIndexLinksSteps(scoped, input.index_names), ctx.signal)
+          : undefined;
         const scan = await drainYielding(
-          findLinkCyclesSteps(out, {
+          findLinkCyclesSteps(structure?.out ?? scoped, {
             limit: input.limit,
             minLength: input.min_length,
             maxLength: input.max_length,
@@ -295,6 +314,7 @@ export function buildGraphHealthTools(deps: M1Deps): ToolDefinition[] {
           skipped_longer: scan.skippedLonger,
           skipped_longer_truncated: scan.skippedLongerTruncated,
           skipped_shorter: scan.skippedShorter,
+          ...(structure ? { ignored_index_links: structure.ignored } : {}),
         };
       },
     }),
