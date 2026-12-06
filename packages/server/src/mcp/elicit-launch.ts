@@ -3,12 +3,15 @@
 // short `reliquary-tc elicit` form fails there whenever the server was started another way (for
 // example `bun <path>/cli.js` with its config in the server's own environment). Recorded only for
 // a stdio-only server and rendered only for the stdio caller, so no path reaches a remote client.
+import type { existsSync } from "node:fs";
 
 export interface LocalLaunch {
   /** The executable, then the script when there is one. Unquoted. */
   command: readonly string[];
   /** The config file or vault folder the server resolved. Unquoted. */
   target?: string;
+  /** Started on Windows, where the line is most often pasted into PowerShell. */
+  windows?: true;
 }
 
 let recorded: LocalLaunch | undefined;
@@ -25,8 +28,10 @@ export function localLaunchForCaller(caller: string | undefined): LocalLaunch | 
 interface LaunchEnv {
   argv: readonly string[];
   execPath: string;
-  exists: (path: string) => boolean;
+  exists: typeof existsSync;
   target?: string;
+  /** `process.platform`. */
+  platform?: string;
 }
 
 /** Record the launch at server start, only when stdio is the one transport served: with HTTP on,
@@ -38,10 +43,16 @@ export function recordLocalLaunch(
   setLocalLaunch(transports.stdio && !transports.http.enabled ? localLaunchFor(env) : undefined);
 }
 
-/** A compiled binary reports a script path that is not a file on disk; it is its own command. */
+/** A compiled binary reports a script path that is not a file on disk; it is its own command.
+ *  Windows paths are written with forward slashes, which Windows accepts and no shell has to
+ *  quote, so a path without spaces runs as printed in PowerShell, cmd and Git Bash alike. */
 export function localLaunchFor(env: LaunchEnv): LocalLaunch {
-  const script = env.argv[1];
-  const command =
-    script !== undefined && env.exists(script) ? [env.execPath, script] : [env.execPath];
-  return { command, ...(env.target !== undefined ? { target: env.target } : {}) };
+  const windows = env.platform === "win32";
+  const portable = (path: string) => (windows ? path.replaceAll("\\", "/") : path);
+  const script = env.argv.slice(1, 2).filter((path) => env.exists(path));
+  return {
+    command: [env.execPath, ...script].map(portable),
+    ...(env.target !== undefined ? { target: portable(env.target) } : {}),
+    ...(windows ? { windows: true as const } : {}),
+  };
 }

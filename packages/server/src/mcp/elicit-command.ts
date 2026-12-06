@@ -1,7 +1,7 @@
 // The one place the `reliquary-tc elicit` mint command is rendered. Both channels a model can read
 // an `elicit_required` refusal from (the text block, error-rendering.ts, and the structured
 // `recovery`, elicit-form.ts) build it here, so they cannot drift apart.
-import { localLaunchForCaller } from "./elicit-launch";
+import { type LocalLaunch, localLaunchForCaller } from "./elicit-launch";
 
 /** A bare token safe to interpolate into a shell command with no quoting at all. Deliberately
  *  narrow (alnum + a few path/id-shaped punctuation marks) — anything else, including a space,
@@ -70,6 +70,13 @@ function renderFlag(flag: string, value: string): string {
   return value.startsWith("-") ? `${flag}=${quoted}` : `${flag} ${quoted}`;
 }
 
+/** The server's own executable (and script), quoted. PowerShell reads a quoted first word as a
+ *  string, not a command, so on Windows a quoted executable is given the call operator. */
+function launchCommand(launch: LocalLaunch): string {
+  const words = launch.command.map(shellQuote).join(" ");
+  return launch.windows && words.startsWith("'") ? `& ${words}` : words;
+}
+
 /** The concrete `reliquary-tc elicit` invocation for one refused call: hash and tool always, vault,
  *  caller and state fingerprint when the error carried them. `--caller` matters: the CLI defaults
  *  it to `stdio`, and redemption refuses a token minted for a different caller than the one that
@@ -86,7 +93,7 @@ export function renderElicitMintCommand(parts: {
 }): string {
   const launch = localLaunchForCaller(parts.caller);
   return (
-    `${launch?.command.map(shellQuote).join(" ") ?? "reliquary-tc"} elicit ` +
+    `${launch ? launchCommand(launch) : "reliquary-tc"} elicit ` +
     `${renderFlag("--hash", parts.hash)} ${renderFlag("--tool", parts.tool)}` +
     (parts.vault !== undefined ? ` ${renderFlag("--vault", parts.vault)}` : "") +
     (parts.caller !== undefined ? ` ${renderFlag("--caller", parts.caller)}` : "") +

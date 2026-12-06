@@ -68,7 +68,8 @@ import { installShutdownSignals } from "./runtime/shutdown";
 /** How this process was started, so a stdio client's refused call can name a mint command that
  *  runs as printed (see mcp/elicit-launch.ts). */
 function launchEnv(target: string) {
-  return { argv: process.argv, execPath: process.execPath, exists: existsSync, target };
+  const { argv, execPath, platform } = process;
+  return { argv, execPath, exists: existsSync, target, platform };
 }
 
 async function run_serve(cmd: Cmd<"serve">): Promise<void> {

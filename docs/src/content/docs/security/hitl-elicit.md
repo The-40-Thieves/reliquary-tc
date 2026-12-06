@@ -246,7 +246,10 @@ When the server is started over stdio with no HTTP transport, the `confirm with:
 the refusal names the server's own executable and the config or vault folder it resolved
 (`<runtime> <script> elicit … --config <path>`), so it runs as printed even when
 `reliquary-tc` is not on `PATH` or the config lives only in the server's environment. Any
-other caller is shown the short `reliquary-tc elicit …` form, with no local path.
+other caller is shown the short `reliquary-tc elicit …` form, with no local path. On Windows
+the paths are written with forward slashes so they need no quoting; an executable path that
+contains a space is quoted and given PowerShell's call operator (`& '…'`), so paste that
+form into PowerShell.
 
 To confirm several refused calls at once, give one `--hash` per call. Every hash must have
 a raised request, or nothing is minted. The output is then one `<args_hash> <token>` line

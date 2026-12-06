@@ -189,13 +189,12 @@ function renderElicitInstruction(details: Record<string, unknown> | undefined): 
     `${mintCondition}\n` +
     (cancelled ? `${REMOTE_APPROVAL_GUIDANCE}\n` : "") +
     `confirm with: ${command}` +
-    (command?.includes(" --config") ? "" : `\n${CONFIG_HINT}`)
+    (command?.includes(" --config")
+      ? ""
+      : "\n(reads RELIQUARY_TC_CONFIG if set; otherwise add --config <path> or a vault/config path " +
+        "positional argument)")
   );
 }
-
-const CONFIG_HINT =
-  "(reads RELIQUARY_TC_CONFIG if set; otherwise add --config <path> or a vault/config path " +
-  "positional argument)";
 
 /** The offending-field detail to append after an error's headline sentence, or undefined when
  *  `details` carries nothing this can render (e.g. no `issues` array). THE-1042 (GH #935):
