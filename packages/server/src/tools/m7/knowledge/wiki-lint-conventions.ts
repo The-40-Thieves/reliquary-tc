@@ -3,6 +3,7 @@
 // once. The scan returns plain proposals; wiki-lint.ts is their only caller, so this module never imports
 // it.
 import { checkNote, judges } from "../../../conventions/check";
+import { NoteNames } from "../../../conventions/naming";
 import { type ConventionsScope, resolveConventions } from "../../../conventions/resolve";
 import {
   type ConventionWarning,
@@ -72,10 +73,16 @@ function noteProposal(
   const fix =
     warnings.length === 1 && warnings[0] ? fixOf(vault, path, warnings[0], fm) : undefined;
   const blocking = warnings.filter((w) => w.level === "block").length;
-  const misplaced = warnings.some((w) => w.code === "placement_not_allowed");
-  const fixFirst = misplaced
-    ? "Review the destination folder's conventions and move the note to an allowed folder, then re-run lint_wiki."
-    : "Fix the frontmatter to match the folder's conventions (get_conventions lists them), then re-run lint_wiki.";
+  const has = (...codes: ConventionWarning["code"][]): boolean =>
+    warnings.some((w) => codes.includes(w.code));
+  const misnamed = has("filename_pattern", "filename_not_unique");
+  const misplaced =
+    misnamed || has("placement_not_allowed", "type_not_allowed_here", "file_type_not_allowed");
+  const fixFirst = misnamed
+    ? "Rename the note with move_note so its file name follows the folder's conventions (get_conventions lists them), then re-run lint_wiki."
+    : misplaced
+      ? "Review the destination folder's conventions and move the note to an allowed folder, then re-run lint_wiki."
+      : "Fix the frontmatter to match the folder's conventions (get_conventions lists them), then re-run lint_wiki.";
   return {
     kind: "conventions",
     subject: path,
@@ -137,6 +144,8 @@ export function* conventionsScanSteps(
   const inScope = (p: string): boolean =>
     folder === undefined || folder === "" || p.startsWith(`${folder}/`);
   const paths = yield* readableNotesSteps(scope.root, scope.acl, scope.grantedScopes, folder);
+  // The unique-name rule is vault-wide: a lint of one folder lists the whole vault's names, once.
+  let names: NoteNames | undefined;
   for (const rel of paths) {
     yield;
     if (!keep(rel)) continue;
@@ -158,7 +167,13 @@ export function* conventionsScanSteps(
       const raw = refusals.readBounded(scope.root, rel, NOTE_MAX_BYTES);
       if (raw === null) continue;
       const fm = parseNoteLenient(raw, rel).frontmatter;
-      const warnings = checkNote(eff, rel, fm);
+      if (eff.filenameUnique && names === undefined)
+        names = new NoteNames(
+          folder === undefined || folder === ""
+            ? paths
+            : yield* readableNotesSteps(scope.root, scope.acl, scope.grantedScopes),
+        );
+      const warnings = checkNote(eff, rel, fm, names?.other);
       if (warnings.length === 0) continue;
       const proposal = noteProposal(scope.vaultId, rel, warnings, fm);
       // A note with a blocking violation is proposed before the warn-only ones: its fix is the one an edit needs.

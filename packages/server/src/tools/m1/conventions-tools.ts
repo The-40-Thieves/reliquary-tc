@@ -63,9 +63,18 @@ const Rules = z.object({
 
 /** The merged rules. `source` is present in the detailed form only; concise keeps the values. */
 export const EffectiveConventionsOutput = Rules.extend({
+  filenames: z
+    .object({
+      pattern: SourcedList.optional(),
+      unique: z.object({ value: z.boolean(), source: z.string().optional() }).optional(),
+      severity: z.record(z.string(), SourcedLevel).optional(),
+    })
+    .optional(),
   placement: z
     .object({
       types: z.record(z.string(), SourcedList),
+      allowed_types: SourcedList.optional(),
+      file_types: SourcedList.optional(),
       severity: SourcedLevel.optional(),
     })
     .optional(),
@@ -127,11 +136,32 @@ function effectiveOf(eff: EffectiveConventions, withSource: boolean, budget = In
       : {}),
   });
   const placement = lists(eff.placement ?? {});
+  // The whole-list rules, charged against the same byte budget as the per-key lists.
+  const whole = lists({
+    ...(eff.filenamePatterns ? { pattern: eff.filenamePatterns } : {}),
+    ...(eff.allowedTypes ? { allowed_types: eff.allowedTypes } : {}),
+    ...(eff.fileTypes ? { file_types: eff.fileTypes } : {}),
+  });
+  const { pattern, ...folder } = whole;
+  const nameLevels = Object.entries(eff.filenameSeverity ?? {});
+  const unique = eff.filenameUnique;
   return {
-    ...(Object.keys(placement).length > 0
+    ...(pattern || unique || nameLevels.length > 0
+      ? {
+          filenames: {
+            ...(pattern ? { pattern } : {}),
+            ...(unique ? { unique: { value: true, ...(withSource ? unique : {}) } } : {}),
+            ...(nameLevels.length > 0
+              ? { severity: Object.fromEntries(nameLevels.map(([k, s]) => [k, level(s)])) }
+              : {}),
+          },
+        }
+      : {}),
+    ...(Object.keys(placement).length + Object.keys(folder).length > 0
       ? {
           placement: {
             types: placement,
+            ...folder,
             ...(eff.placementSeverity ? { severity: level(eff.placementSeverity) } : {}),
           },
         }

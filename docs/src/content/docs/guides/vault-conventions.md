@@ -3,8 +3,9 @@ title: Vault Conventions
 description: Set folder rules in SCHEMA.md, choose which violations block a write, and find the notes that already break them.
 ---
 
-A folder can declare rules for the frontmatter of the notes in it: which properties are required, which
-values and tags are allowed, and how serious each violation is. The rules live in a `SCHEMA.md` file.
+A folder can declare rules for the notes in it: which frontmatter properties are required, which values
+and tags are allowed, how files are named, which note types and file types belong there, and how serious
+each violation is. The rules live in a `SCHEMA.md` file.
 A rule set marked `block` refuses a write that would add a violation. Every other violation is reported
 as a warning on the write's result.
 
@@ -73,6 +74,74 @@ or removes it with `null` or `[]`. Placement has its own inherited `severity` (d
 `null` resets it). Notes with no scalar type are not assessed by this rule. The standard
 frontmatter requirements and exclusions still apply. `lint_wiki` reports misplaced notes and
 suggests reviewing their destination before moving; it does not move them automatically.
+
+### What a folder may hold
+
+Two more keys under `conventions.placement` describe the folder the layer sits in: <!-- config-path:ignore -->
+
+```yaml
+conventions:
+  version: 1
+  placement:
+    allowed_types: [meeting, decision]
+    file_types: [md, canvas]
+    severity: block
+```
+
+| Key | What it does |
+| --- | --- |
+| `allowed_types` | The note types the folder accepts. A note whose type is not listed breaks the rule (`type_not_allowed_here`). A note with no scalar type is not assessed; add `required: [type]` to demand one. |
+| `file_types` | The file extensions the folder accepts, without the dot, in any case. A file with another extension breaks the rule (`file_type_not_allowed`). |
+
+Both lists are inherited by the folders below. A child layer replaces a list, or removes it with `null`
+or `[]`. They share the `severity` of `placement`.
+
+`file_types` is checked on notes only, which is every write the note tools make. A folder whose list
+leaves out `md` therefore refuses or flags notes. Attachments, canvases and other files are written by
+tools that are not checked, and `lint_wiki` does not sweep them.
+
+### File names
+
+Use `conventions.filenames` to say how the notes in a folder are named: <!-- config-path:ignore -->
+
+```yaml
+conventions:
+  version: 1
+  filenames:
+    pattern: '^\d{4}-\d{2}-\d{2} [a-z0-9-]+\.md$'
+    unique: true
+    severity:
+      pattern: block
+      unique: warn
+```
+
+| Key | What it does |
+| --- | --- |
+| `pattern` | One pattern, or a list. The whole file name, extension included, must match at least one (`filename_pattern`). |
+| `unique` | `true` means no other note in the vault may have the same name (`filename_not_unique`). Names are compared without `.md`, ignoring case, as links resolve them. |
+| `severity` | `warn` or `block` for both rules, or a map with `pattern`, `unique` and `"*"`. Defaults to `warn`. |
+
+A child layer replaces `pattern`, or removes it with `null` or `[]`. `unique: false` turns the rule off
+for a folder. `SCHEMA.md` itself is never judged.
+
+A pattern uses a subset of regular-expression syntax, written in single quotes so YAML leaves the
+backslashes alone:
+
+- literal characters, and `.` for any character;
+- `\d`, `\w`, `\s` and their negations `\D`, `\W`, `\S`; a backslash before punctuation makes it literal (`\.`);
+- classes such as `[a-z0-9_]` and `[^ :]`;
+- one quantifier per item: `?`, `*`, `+`, `{n}`, `{n,}` or `{n,m}`.
+
+`^` at the start and `$` at the end are accepted and change nothing: the whole name must match either way.
+Matching is case-sensitive and counts characters, not bytes. Groups, alternation (`|`), back-references,
+look-around and lazy quantifiers are not read. Write a list of patterns where you would use `|`. The server
+matches these patterns itself in time proportional to the name, so no pattern can stall a write. A pattern
+it cannot read is dropped and reported as a file warning, and the rest of the layer still applies.
+
+The unique rule compares a note with the notes the caller may read, so a name held only by a note the
+caller cannot see is not reported. The rule lists the vault's notes once per call that needs it, which
+costs time on a large vault. A move keeps its own name: the note is not compared with the place it left.
+A copy that keeps the name creates a second note of that name, and breaks the rule.
 
 ### Worked example: a child folder relaxes its parent
 
@@ -144,6 +213,9 @@ its value; the note's type is not part of the identity. So:
 - **An existing note with broken YAML** has only the global `required` list as its baseline, because its type cannot
   be read, so a fix that adds those properties passes.
 - **A rename in place passes**, even when the note already breaks a rule: its baseline is itself.
+- **File-name and folder rules follow the same baseline.** Editing a note whose name already breaks a
+  `block` rule passes. Creating a note with such a name, or moving or renaming a compliant note into one,
+  is refused.
 
 ### Moves and copies
 
@@ -219,6 +291,7 @@ happens when the note already had the violation and the write did not add it; wh
 caller cannot read; for `restore_note`; and when a gate fault failed open.
 
 To find violations across a folder, run `lint_wiki` with `checks: ["conventions"]`. Each note with a violation gets
-a `conventions` proposal. Proposals for notes with a blocking violation come first, and their `detail` says how many
+a `conventions` proposal. A note whose name or folder breaks a rule gets a proposal to rename or move it with
+`move_note`; nothing is renamed automatically. Proposals for notes with a blocking violation come first, and their `detail` says how many
 violations are blocking, for example `2 folder convention(s) broken (1 blocking): ...`. A layer with problems gets a
 separate `conventions_file` proposal. Run it with `checks: ["conventions_file"]` if you want only the layer problems.

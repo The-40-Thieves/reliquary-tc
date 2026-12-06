@@ -29,6 +29,15 @@ export interface ConventionsTypeLayer {
 export interface ConventionsLayer {
   placement?: Record<string, string[]>;
   placementSeverity?: Severity | null;
+  /** File-name patterns, any one of which a name may match; `[]` removes the inherited list. */
+  filenamePatterns?: string[];
+  /** Note names unique across the vault; `false` turns an inherited rule off. */
+  filenameUnique?: boolean;
+  /** Severity of `pattern` and `unique` (`"*"` = both); `null` removes the inherited leaf. */
+  filenameSeverity?: Record<string, Severity | null>;
+  /** Note types allowed in the folder, and file extensions allowed in it; `[]` removes. */
+  allowedTypes?: string[];
+  fileTypes?: string[];
   searchable?: string[];
   /** Vault-relative path of the SCHEMA.md this layer was read from. */
   path: string;
@@ -81,6 +90,12 @@ export interface ConventionsFileWarning {
 export interface EffectiveConventions {
   placement?: Record<string, SourcedValues>;
   placementSeverity?: SourcedSeverity;
+  filenamePatterns?: SourcedValues;
+  /** Present when note names must be unique across the vault. */
+  filenameUnique?: { source: string };
+  filenameSeverity?: Record<string, SourcedSeverity>;
+  allowedTypes?: SourcedValues;
+  fileTypes?: SourcedValues;
   searchable?: SourcedValues;
   typeKey: string;
   typeKeySource: string;
@@ -108,7 +123,15 @@ export const CONVENTION_CODES = [
   "type_not_scalar",
   "value_not_scalar",
   "placement_not_allowed",
+  "filename_pattern",
+  "filename_not_unique",
+  "type_not_allowed_here",
+  "file_type_not_allowed",
 ] as const;
+
+/** Another readable note that has the name of `path`, if any: the `filenames.unique` lookup. A check
+ *  made without one gives no verdict on that rule. `except` is a note that is about to move away. */
+export type NameLookup = (path: string, except?: string) => string | undefined;
 
 export const ConventionWarningSchema = z.object({
   path: z.string(),

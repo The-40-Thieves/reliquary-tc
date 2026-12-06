@@ -8,12 +8,13 @@ import { realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { err } from "@the-40-thieves/reliquary-tc-shared";
 import { blockingDelta, checkNote, judges } from "../../conventions/check";
+import { type NoteNames, readableNoteNames } from "../../conventions/naming";
 import {
   type ConventionsScope,
   evictConventionsLayer,
   resolveConventions,
 } from "../../conventions/resolve";
-import { CONVENTIONS_KEY, NOTE_MAX_BYTES } from "../../conventions/schema";
+import { CONVENTIONS_KEY, type NameLookup, NOTE_MAX_BYTES } from "../../conventions/schema";
 import { WIKI_SCHEMA_FILE } from "../../conventions/wiki-layout";
 import { capWarningsOut, MAX_SCAN_WARNINGS } from "../../util/scan-caps";
 import { createSliceYielder } from "../../util/scan-steps";
@@ -273,7 +274,26 @@ interface CheckState {
   parsed: Map<string, { hash: string; fm: ReturnType<typeof parseNoteLenient>["frontmatter"] }>;
   /** The source note each move or copy destination announced (noteWriteOrigin), keyed by destination. */
   origins: Map<string, string>;
+  /** The readable notes' names, listed on the first unique-name verdict of the call and kept. */
+  names?: NoteNames;
+  /** The notes the gate has let through: each holds its name against the notes written after it. */
+  passed: Set<string>;
 }
+
+/** The unique-name lookup of this call: the vault's readable notes plus the notes the call has passed. */
+const namesOf =
+  (st: CheckState, ctx: CallerContext, root: string): NameLookup =>
+  (path, except) => {
+    if (st.names === undefined) {
+      st.names = readableNoteNames(root, ctx.acl, ctx.grantedScopes);
+      for (const rel of st.passed) st.names.add(rel);
+    }
+    return st.names.other(path, except);
+  };
+
+/** The note a move brought to `rel`: it has gone (or is about to), so it is no second note of that name. */
+const movedFrom = (st: CheckState, rel: string): string | undefined =>
+  st.tool === "copy_note" ? undefined : st.origins.get(rel);
 
 /** The frontmatter the gate already parsed for `rel`, when the write reported those same bytes: the
  *  annotate reuses it instead of reading and parsing the note again. Undefined otherwise. */
@@ -356,6 +376,7 @@ function hasBlockRule(eff: ReturnType<typeof resolveConventions>): boolean {
     Object.values(m).some((l) => l.value === "block");
   return (
     eff.placementSeverity?.value === "block" ||
+    blocks(eff.filenameSeverity ?? {}) ||
     blocks(eff.severity) ||
     Object.values(eff.types).some((t) => blocks(t.severity))
   );
@@ -379,6 +400,39 @@ function beforeFrontmatter(
   }
 }
 
+/** The blocking violations the write of `text` at `rel` would add: none for a write that is not judged. */
+function addedBlocking(
+  st: CheckState,
+  registry: Pick<VaultRegistry, "resolve">,
+  ctx: CallerContext,
+  root: string,
+  rel: string,
+  text: string,
+): ReturnType<typeof blockingDelta> {
+  // Warn-only (design decision 7): a restore, and a backlink rewrite of a note the call did not name.
+  if (st.tool === "restore_note") return [];
+  if (CROSS_NOTE_REWRITE_TOOLS.has(st.tool) && !st.stamps.has(rel)) return [];
+  const eff = effOf(st, registry, ctx, root, rel);
+  if (!judges(eff, rel) || !hasBlockRule(eff)) return [];
+  const fm = parseNoteLenient(text, rel).frontmatter;
+  st.parsed.set(rel, { hash: contentHash(text), fm });
+  const src = st.origins.get(rel);
+  const names = namesOf(st, ctx, root);
+  if (src === undefined)
+    return blockingDelta(eff, rel, beforeFrontmatter(ctx, root, rel), fm, undefined, names);
+  // A move or copy writes the source's bytes, but for the links the tool repointed to moved notes. The
+  // verdict judges the bytes being written (no size bound, no disk read): each violation they have
+  // under the destination's rules counts only if the source's own bytes did not have it under the
+  // source's rules. A source the caller cannot read gets no verdict, so nothing of it shows.
+  if (!callerMayReadNote(ctx, root, src)) return [];
+  const origin = {
+    eff: effOf(st, registry, ctx, root, src),
+    path: src,
+    moved: movedFrom(st, rel) === src,
+  };
+  return blockingDelta(eff, rel, fm, fm, origin, names);
+}
+
 /** Throws the convention_blocked refusal when the write at `abs` would add a blocking violation. */
 function judgeWrite(
   st: CheckState,
@@ -390,29 +444,13 @@ function judgeWrite(
 ): void {
   const rel = vaultRelOf(root, abs);
   if (rel === undefined) return;
-  // Warn-only (design decision 7): a restore, and a backlink rewrite of a note the call did not name.
-  if (st.tool === "restore_note") return;
-  if (CROSS_NOTE_REWRITE_TOOLS.has(st.tool) && !st.stamps.has(rel)) return;
-  const eff = effOf(st, registry, ctx, root, rel);
-  if (!judges(eff, rel) || !hasBlockRule(eff)) return;
-  const fm = parseNoteLenient(text, rel).frontmatter;
-  st.parsed.set(rel, { hash: contentHash(text), fm });
-  const src = st.origins.get(rel);
-  let delta: ReturnType<typeof blockingDelta>;
-  if (src === undefined) {
-    delta = blockingDelta(eff, rel, beforeFrontmatter(ctx, root, rel), fm);
-  } else {
-    // A move or copy writes the source's bytes, but for the links the tool repointed to moved notes. The
-    // verdict judges the bytes being written (no size bound, no disk read): each violation they have
-    // under the destination's rules counts only if the source's own bytes did not have it under the
-    // source's rules. A source the caller cannot read gets no verdict, so nothing of it shows.
-    if (!callerMayReadNote(ctx, root, src)) return;
-    delta = blockingDelta(eff, rel, fm, fm, {
-      eff: effOf(st, registry, ctx, root, src),
-      path: src,
-    });
+  const delta = addedBlocking(st, registry, ctx, root, rel, text);
+  if (delta.length === 0) {
+    // A note let through holds its name against the notes this call writes after it.
+    st.passed.add(rel);
+    st.names?.add(rel);
+    return;
   }
-  if (delta.length === 0) return;
   throw err.conventionBlocked(
     `this write would add ${delta.length} folder convention violation(s) marked block; nothing was written`,
     {
@@ -434,6 +472,7 @@ export function conventionsChecker(registry: Pick<VaultRegistry, "resolve">): Co
         effs: new Map(),
         parsed: new Map(),
         origins: new Map(),
+        passed: new Set(),
       };
       return state;
     },
@@ -473,7 +512,8 @@ export function conventionsChecker(registry: Pick<VaultRegistry, "resolve">): Co
         const fm = gated !== undefined ? gated.fm : frontmatterOf(ctx, root, rel, result);
         if (fm === undefined) continue;
         const eff = effOf(st, registry, ctx, root, rel);
-        warnings.push(...checkNote(eff, rel, fm));
+        const names = namesOf(st, ctx, root);
+        warnings.push(...checkNote(eff, rel, fm, (p) => names(p, movedFrom(st, rel))));
         for (const f of eff.fileWarnings) files.set(`${f.path}\0${f.message}`, f);
         filesOmitted = Math.max(filesOmitted, eff.fileWarningsOmitted);
       }
