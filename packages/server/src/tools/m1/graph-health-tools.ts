@@ -17,7 +17,7 @@ import { scanProvenanceSteps } from "../wiki-scan";
 import { defineTool } from "./define";
 import {
   CYCLE_SCAN_WORK_CAP,
-  findBackEdgeCyclesSteps,
+  defaultCyclePage,
   findLinkCyclesSteps,
   LINT_CYCLE_MAX_LENGTH,
   LINT_CYCLE_MIN_LENGTH,
@@ -208,16 +208,7 @@ export function buildGraphHealthTools(deps: M1Deps): ToolDefinition[] {
         const orphans = g.notes.filter((p) => (g.inn.get(p)?.size ?? 0) === 0).length;
         const hubs = g.notes.filter((p) => (g.inn.get(p)?.size ?? 0) >= input.hub_threshold).length;
         const cycles = (
-          await drainYielding(
-            findBackEdgeCyclesSteps(g.out, {
-              limit: 100,
-              minLength: 2,
-              maxLength: Number.POSITIVE_INFINITY,
-              maxWork: CYCLE_SCAN_WORK_CAP,
-              countPastLimit: false,
-            }),
-            ctx.signal,
-          )
+          await drainYielding(findLinkCyclesSteps(g.out, defaultCyclePage(100)), ctx.signal)
         ).cycles.length;
         const orphanRatio = total ? orphans / total : 0;
         const unresolvedRatio = g.links ? g.unresolved / g.links : 0;

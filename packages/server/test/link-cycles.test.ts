@@ -342,7 +342,7 @@ describe("find_link_cycles: folder scope", () => {
 });
 
 describe("vault_health_score cycle penalty", () => {
-  it("health: vault_health_score is unchanged on a fixture graph", async () => {
+  it("health: vault_health_score counts loops of three or more and skips two-note pairs", async () => {
     // Twelve two-note loops and one three-note loop, all in one vault.
     const files: Record<string, string> = { "t.md": "[[t2]]", "t2.md": "[[t3]]", "t3.md": "[[t]]" };
     for (let i = 0; i < 12; i++) {
@@ -359,15 +359,15 @@ describe("vault_health_score cycle penalty", () => {
           metrics: { cycles: number };
           breakdown: { cycle_penalty: number };
         };
-        // Values measured on main before the change: 12 two-note loops + 1 three-note loop = 13.
+        // The single-pass search counted 13 here (score 80); the pairs no longer count.
         expect({
           score: d.score,
           cycles: d.metrics.cycles,
           cycle_penalty: d.breakdown.cycle_penalty,
         }).toEqual({
-          score: 80,
-          cycles: 13,
-          cycle_penalty: 20,
+          score: 98,
+          cycles: 1,
+          cycle_penalty: 2,
         });
       }
     } finally {

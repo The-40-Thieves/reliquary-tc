@@ -25,12 +25,7 @@ import { noteExists, readNote } from "../../../vault/notes-io";
 import { resolveVaultPath } from "../../../vault/paths";
 import { readableStoredRow } from "../../../vault/stored-acl-path";
 import { buildLinkGraphSteps, restrictGraph } from "../../link-graph";
-import {
-  CYCLE_SCAN_WORK_CAP,
-  findBackEdgeCyclesSteps,
-  LINT_CYCLE_MAX_LENGTH,
-  LINT_CYCLE_MIN_LENGTH,
-} from "../../m1/link-cycles";
+import { defaultCyclePage, findLinkCyclesSteps } from "../../m1/link-cycles";
 import { ScanWarnings } from "../../scan-warnings";
 import {
   readableNotesSteps,
@@ -300,15 +295,9 @@ export async function runWikiLint(
       signal,
     );
     const scan = await drainYielding(
-      findBackEdgeCyclesSteps(
+      findLinkCyclesSteps(
         restrictGraph(g.out, new Set(g.notes.filter((p) => subjectOk(p) && inFolder(p)))),
-        {
-          limit: input.limitPerCheck + 1,
-          minLength: LINT_CYCLE_MIN_LENGTH,
-          maxLength: LINT_CYCLE_MAX_LENGTH,
-          maxWork: CYCLE_SCAN_WORK_CAP,
-          countPastLimit: false,
-        },
+        defaultCyclePage(input.limitPerCheck + 1),
       ),
       signal,
     );
