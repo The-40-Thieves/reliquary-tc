@@ -1,5 +1,5 @@
-// The file-name and folder placement rules on the write paths the frontmatter rules are checked on:
-// a create, a move or copy into the folder, and the bulk tools. One table of rules, one set of
+// The file-name, folder placement and link rules on the write paths the frontmatter rules are checked
+// on: a create, a move or copy into the folder, and the bulk tools. One table of rules, one set of
 // scenarios: a warn rule lets the write land with a warning, a block rule refuses it and writes nothing.
 import type { ToolResult } from "@the-40-thieves/reliquary-tc-shared";
 import { afterEach, describe, expect, it } from "vitest";
@@ -54,6 +54,29 @@ const CASES: RuleCase[] = [
     files: { "Strict/Notes/SCHEMA.md": layer("  placement:\n    file_types: [md]") },
     bad: { path: "Strict/n.md", content: "x\n" },
     good: { path: "Strict/Notes/n.md", content: "x\n" },
+  },
+  {
+    name: "links.style",
+    code: "link_not_wikilink",
+    rules: (level) => layer(`  links:\n    style: wikilink\n    severity: ${level}`),
+    bad: { path: "Strict/n.md", content: "See [the target](target.md).\n" },
+    good: { path: "Strict/n.md", content: "See [[target]] and [the site](https://example.com).\n" },
+  },
+  {
+    name: "links.dangling",
+    code: "link_dangling",
+    rules: (level) => layer(`  links:\n    dangling: false\n    severity: { dangling: ${level} }`),
+    files: { "Other/target.md": "a note to link to\n" },
+    bad: { path: "Strict/n.md", content: "See [[nowhere]].\n" },
+    good: { path: "Strict/n.md", content: "See [[target]] and ![[diagram.png]].\n" },
+  },
+  {
+    name: "links.parent",
+    code: "link_parent_missing",
+    rules: (level) => layer(`  links:\n    parent: true\n    severity: ${level}`),
+    files: { "Strict/Strict.md": "The index note of the folder.\n" },
+    bad: { path: "Strict/n.md", content: "No way up.\n" },
+    good: { path: "Strict/n.md", content: "Up: [[Strict]].\n" },
   },
 ];
 
