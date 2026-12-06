@@ -1,0 +1,35 @@
+# Managed-vault deployment candidate. This does not enable browser approval.
+# Use a dedicated Compose project and reviewed, digest-pinned server image.
+# Never share the writable vault with another writer, or share server state at all.
+services:
+  reliquary-tc:
+    image: "${RELIQUARY_TC_MANAGED_IMAGE:?Set the reviewed server image by digest}"
+    user: "1000:1000"
+    init: true
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      RELIQUARY_TC_CONFIG: /config/reliquary-tc.config.json
+      RELIQUARY_TC_VAULT_PATH: /data/vault
+      RELIQUARY_TC_CACHE_DIR: /data/cache
+      XDG_CACHE_HOME: /data/cache
+      RELIQUARY_TC_NO_AUTO_SETUP: "1"
+      RELIQUARY_TC_MANAGED_REVIEW_DEPLOYMENT: "1"
+      PORT: "8765"
+    ports:
+      - "127.0.0.1:${PORT:-8765}:8765"
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,mode=1777
+    volumes:
+      - managed-root:/data:ro
+      - managed-vault:/data/vault
+      - managed-cache:/data/cache
+      - "${RELIQUARY_TC_MANAGED_CONFIG:?Set the dedicated server config path}:/config/reliquary-tc.config.json:ro"
+
+volumes:
+  managed-root:
+  managed-vault:
+  managed-cache:

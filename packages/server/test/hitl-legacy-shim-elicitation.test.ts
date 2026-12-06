@@ -406,6 +406,12 @@ describe(`THE-1106 fix round 1: SDK legacy shim (proven against @modelcontextpro
     const res = await client.callTool({ name: "danger_write", arguments: { path: "a.md" } });
     expect(res.isError).toBe(true);
     expect(effect.applied).toBe(0);
+    expect(res.structuredContent).toMatchObject({
+      details: {
+        approval_delivery: "not_offered",
+        approval_unavailable: "form_not_declared",
+      },
+    });
     expect(outbound.methods).not.toContain("elicitation/create");
     await client.close();
     await server.close();
@@ -419,6 +425,12 @@ describe(`THE-1106 fix round 1: SDK legacy shim (proven against @modelcontextpro
     const res = await client.callTool({ name: "danger_write", arguments: { path: "a.md" } });
     expect(res.isError).toBe(true);
     expect(effect.applied).toBe(0);
+    expect(res.structuredContent).toMatchObject({
+      details: {
+        approval_delivery: "not_offered",
+        approval_unavailable: "form_not_declared",
+      },
+    });
     expect(outbound.methods).not.toContain("elicitation/create");
     await client.close();
     await server.close();
@@ -584,6 +596,13 @@ describe("THE-1106 fix round 1: legacyElicitationShim is STDIO-ONLY (addendum 2)
         const content = body.result?.content as Array<{ type: string; text: string }> | undefined;
         expect(content?.[0]?.text).toContain("Error [elicit_required]");
         expect(body.result?.resultType).not.toBe("input_required");
+        expect(body.result?.structuredContent?.details).toMatchObject({
+          approval_delivery: "not_offered",
+          approval_unavailable: "delivery_unsupported",
+        });
+        expect(content?.[0]?.text).toContain(
+          "The current connection cannot deliver a native confirmation prompt.",
+        );
       } finally {
         await h.close();
       }

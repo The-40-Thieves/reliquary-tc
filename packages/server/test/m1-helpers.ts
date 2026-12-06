@@ -21,12 +21,14 @@ import type { MetricsRecorder } from "../src/metrics/registry";
 import type { KeyResolver } from "../src/provenance/signer";
 import { buildAcls } from "../src/runtime/acl-build";
 import { registerM1Tools } from "../src/tools/m1";
+import type { WriteNoteConfirmationObserver } from "../src/tools/m1/notes/write-plan";
 import { VaultRegistry } from "../src/vault/registry";
 import { openMemoryDb } from "./helpers";
 import { stripPathAcl } from "./registry-fixtures";
 import { makeTempDir, rmTemp } from "./tmp";
 
 export interface TestVaultOptions {
+  onWriteNoteConfirmationRequired?: WriteNoteConfirmationObserver;
   searchableFields?: string[];
   files?: Record<string, string>;
   /** Registers further tool families on the vault's registry, after the M1 tools (the M3/M4 writers). */
@@ -166,32 +168,36 @@ export function makeTestVault(opts: TestVaultOptions = {}): TestVault {
     ...opts.registryOpts,
     ...(opts.maxResponseBytes !== undefined ? { maxResponseBytes: opts.maxResponseBytes } : {}),
   });
-  registerM1Tools(registry, {
-    vaultRegistry,
-    version: "test",
-    startedAt: 0,
-    embeddings: { provider: "ollama", model: "nomic-embed-text" },
-    searchableFields: opts.searchableFields,
-    snapshots: opts.snapshots,
-    requireCas: opts.requireCas,
-    ...(opts.responseFormat ? { responseFormat: opts.responseFormat } : {}),
-    ...(opts.reindex ? { reindex: opts.reindex } : {}),
-    ...(opts.onSnapshotSkipped ? { onSnapshotSkipped: opts.onSnapshotSkipped } : {}),
-    ...(opts.edb ? { edb: opts.edb } : {}),
-    ...(opts.memoryDefense
-      ? { memoryDefense: () => opts.memoryDefense as VaultMemoryDefenseConfig }
-      : {}),
-    ...(opts.metrics ? { metrics: opts.metrics } : {}),
-    ...(opts.metadataIndex ? { metadataIndex: opts.metadataIndex } : {}),
-    ...(opts.provenanceKeys ? { provenanceKeys: opts.provenanceKeys } : {}),
-    ...(opts.provenanceMaxScanRows !== undefined
-      ? { provenanceMaxScanRows: opts.provenanceMaxScanRows }
-      : {}),
-    paging: createPagingDeps({
-      secret: "test-secret",
-      budgetBytes: () => registry.maxResponseBytes,
-    }),
-  });
+  registerM1Tools(
+    registry,
+    {
+      vaultRegistry,
+      version: "test",
+      startedAt: 0,
+      embeddings: { provider: "ollama", model: "nomic-embed-text" },
+      searchableFields: opts.searchableFields,
+      snapshots: opts.snapshots,
+      requireCas: opts.requireCas,
+      ...(opts.responseFormat ? { responseFormat: opts.responseFormat } : {}),
+      ...(opts.reindex ? { reindex: opts.reindex } : {}),
+      ...(opts.onSnapshotSkipped ? { onSnapshotSkipped: opts.onSnapshotSkipped } : {}),
+      ...(opts.edb ? { edb: opts.edb } : {}),
+      ...(opts.memoryDefense
+        ? { memoryDefense: () => opts.memoryDefense as VaultMemoryDefenseConfig }
+        : {}),
+      ...(opts.metrics ? { metrics: opts.metrics } : {}),
+      ...(opts.metadataIndex ? { metadataIndex: opts.metadataIndex } : {}),
+      ...(opts.provenanceKeys ? { provenanceKeys: opts.provenanceKeys } : {}),
+      ...(opts.provenanceMaxScanRows !== undefined
+        ? { provenanceMaxScanRows: opts.provenanceMaxScanRows }
+        : {}),
+      paging: createPagingDeps({
+        secret: "test-secret",
+        budgetBytes: () => registry.maxResponseBytes,
+      }),
+    },
+    opts.onWriteNoteConfirmationRequired,
+  );
   opts.registerTools?.(registry, vaultRegistry);
   if (opts.handlerAclOnly) stripPathAcl(registry);
 

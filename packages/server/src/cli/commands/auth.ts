@@ -14,6 +14,7 @@ import { type AuthAsIo, runAuthAsSetPassword } from "./auth-as";
 import { runAuthAsClients } from "./auth-as-clients";
 import { runAuthAsGrants } from "./auth-as-grants";
 import { runAuthAsResetCredentials } from "./auth-as-reset";
+import { runAuthAsReviewers } from "./auth-as-reviewers";
 import { auditAuthEvent } from "./auth-audit";
 
 const iso = (ms: number | null): string => (ms === null ? "-" : new Date(ms).toISOString());
@@ -25,6 +26,12 @@ export async function run_auth(cmd: Cmd<"auth">, io: AuthAsIo = {}): Promise<voi
   if (cmd.sub === "as-grants-list" || cmd.sub === "as-grants-revoke") return runAuthAsGrants(cmd);
   if (cmd.sub === "as-clients-list" || cmd.sub === "as-clients-remove")
     return runAuthAsClients(cmd);
+  if (
+    cmd.sub === "as-reviewers-list" ||
+    cmd.sub === "as-reviewers-add" ||
+    cmd.sub === "as-reviewers-revoke"
+  )
+    return runAuthAsReviewers(cmd);
   const cfg = resolveOrUsageExit(cmd.configPath);
   const { registry, close } = await openAuthRegistry(cfg);
   try {

@@ -8,7 +8,7 @@
 // map's WP5 acceptance criterion), closing whichever of the two were actually opened; a transport
 // that was never enabled contributes nothing to unwind, mirroring server-runtime.ts's
 // unwindReversed pattern for the boot-time layers.
-import type { ServerConfig } from "@the-40-thieves/reliquary-tc-shared";
+import type { ServerConfig, VaultMemoryDefenseConfig } from "@the-40-thieves/reliquary-tc-shared";
 import type { FolderAcl } from "../acl";
 import { configuredJwksOverlap, ensureAsKey } from "../auth/as-boot";
 import { drainRevocations } from "../auth/as-grants";
@@ -32,13 +32,18 @@ import type { MetricsRecorder } from "../metrics/registry";
 import type { ProvenanceRecorder } from "../provenance/recorder";
 import { registryKeyResolver, registrySignerSource } from "../provenance/signer";
 import type { JobQueue } from "../scheduler/job-queue";
+import { prepareWriteNoteReview } from "../tools/m1/notes/write-plan";
 import { type HttpHandle, startHttp } from "../transports/http";
 import { vaultSyncWebhookFromEnv } from "../transports/vault-sync-webhook";
 import type { VaultRegistry } from "../vault/registry";
 import { DEFAULT_TRACE_FOLDER } from "../workspace/sessions";
+import { startManagedReviewLifecycle } from "./managed-review-lifecycle";
+import { createManagedReviewPolicyResolver } from "./managed-review-policy";
 
 export interface TransportWiringDeps {
   config: ServerConfig;
+  managedReviewDeployment?: boolean;
+  memoryDefenseForM1?: (vaultId: string) => VaultMemoryDefenseConfig;
   version: string;
   registry: ToolRegistry;
   vaultRegistry: VaultRegistry;
@@ -70,6 +75,12 @@ export interface TransportsWiring {
   /** oauth.db housekeeping (`gcOauthDb`) over the authorization server's own store, present only
    *  while `auth.as` is enabled. The maintenance sweep runs it; `close()` releases the handle. */
   reapOauthDb?: () => number;
+  managedReviews?: ReturnType<typeof startManagedReviewLifecycle>["store"];
+  managedReviewPolicy?: ReturnType<typeof createManagedReviewPolicyResolver>;
+  managedReviewPreparation?: (
+    plan: Parameters<typeof prepareWriteNoteReview>[0],
+    ctx: Parameters<typeof prepareWriteNoteReview>[1],
+  ) => ReturnType<typeof prepareWriteNoteReview>;
   /** Idempotent: closes whichever of HTTP/metrics were actually opened; a no-op transport
    *  contributes nothing. Safe to call more than once (each handle's own close() is awaited only
    *  the first time — see server-runtime.ts's close(), which guards the whole shutdown sequence). */
@@ -110,6 +121,7 @@ export async function wireTransports(deps: TransportWiringDeps): Promise<Transpo
   const registryHealth = authRegistry?.health();
   let oauthDb: OpenedOauthDb | undefined;
   let reapOauthDb: (() => number) | undefined;
+  let managedReviews: ReturnType<typeof startManagedReviewLifecycle> | undefined;
   if (registryHealth?.state === "lost") {
     process.stderr.write(`auth: ERROR ${registryHealth.detail}\n`);
   }
@@ -181,6 +193,24 @@ export async function wireTransports(deps: TransportWiringDeps): Promise<Transpo
     );
   }
 
+  let closing: Promise<void> | undefined;
+  const close = () =>
+    (closing ??= (async () => {
+      managedReviews?.close();
+      try {
+        await httpHandle?.close();
+      } finally {
+        try {
+          await metricsHandle?.close();
+        } finally {
+          try {
+            oauthDb?.close();
+          } finally {
+            opened?.close();
+          }
+        }
+      }
+    })());
   try {
     if (authRegistry !== undefined && as !== undefined && config.auth.mode === "jwt") {
       // Passwords are Argon2id: a runtime without crypto.argon2 (Node 24.0 to 24.6) refuses the
@@ -188,6 +218,12 @@ export async function wireTransports(deps: TransportWiringDeps): Promise<Transpo
       assertArgon2Runtime();
       oauthDb = await openOauthDb(config);
       const store = oauthDb;
+      if (deps.managedReviewDeployment) {
+        managedReviews = startManagedReviewLifecycle(
+          store.db,
+          deps.vaultRegistry.resolve(deps.firstVaultId).root,
+        );
+      }
       // Every boot while the reset variable is set (claimed or not): the warning, never the token.
       const resetNotice = resetBootNotice(
         process.env,
@@ -214,7 +250,10 @@ export async function wireTransports(deps: TransportWiringDeps): Promise<Transpo
             `[as] revocations not yet recorded in the registry: ${e instanceof Error ? e.message : String(e)}\n`,
           );
         }
-        return gcOauthDb(store.db, { now: Date.now(), dcrUnusedDays: as.dcr.unusedDays }).total;
+        const reviews = managedReviews?.reap() ?? 0;
+        return (
+          reviews + gcOauthDb(store.db, { now: Date.now(), dcrUnusedDays: as.dcr.unusedDays }).total
+        );
       };
       reapOauthDb();
     }
@@ -277,6 +316,14 @@ export async function wireTransports(deps: TransportWiringDeps): Promise<Transpo
                 registry: authRegistry,
                 audit: (eventType: string) => auditAuthEvent(config, eventType),
               },
+              ...(managedReviews && deps.memoryDefenseForM1
+                ? {
+                    privateReviewBrowser: {
+                      store: managedReviews.store,
+                      active: managedReviews.isAvailable,
+                    },
+                  }
+                : {}),
             }
           : {}),
         ...(verifier ? { verifier } : {}),
@@ -343,21 +390,45 @@ export async function wireTransports(deps: TransportWiringDeps): Promise<Transpo
       );
     }
 
+    const managedReviewPolicy =
+      managedReviews && deps.memoryDefenseForM1
+        ? createManagedReviewPolicyResolver({
+            config,
+            registry: deps.registry,
+            vaultRegistry: deps.vaultRegistry,
+            memoryDefenseForM1: deps.memoryDefenseForM1,
+            active: () => managedReviews?.isOpen() === true,
+          })
+        : undefined;
+    const reviewDb = oauthDb?.db;
     return {
       httpConstructSeconds,
       ...(advisoryBus ? { advisoryBus } : {}),
       ...(authRegistry ? { authRegistry } : {}),
       ...(reapOauthDb ? { reapOauthDb } : {}),
-      close: async () => {
-        if (httpHandle) await httpHandle.close();
-        if (metricsHandle) await metricsHandle.close();
-        oauthDb?.close();
-        opened?.close();
-      },
+      ...(managedReviews ? { managedReviews: managedReviews.store } : {}),
+      ...(managedReviewPolicy && reviewDb
+        ? {
+            managedReviewPolicy,
+            managedReviewPreparation: (plan, ctx) => {
+              const currentAs = enabledAs(config.auth);
+              if (!managedReviews?.isOpen() || !currentAs) return undefined;
+              return prepareWriteNoteReview(plan, ctx, {
+                db: reviewDb,
+                as: currentAs,
+                currentVaultPolicy: managedReviewPolicy,
+              });
+            },
+          }
+        : {}),
+      close,
     };
   } catch (e) {
-    oauthDb?.close();
-    opened?.close();
+    try {
+      await close();
+    } catch {
+      process.stderr.write("transport startup cleanup unavailable\n");
+    }
     throw e;
   }
 }

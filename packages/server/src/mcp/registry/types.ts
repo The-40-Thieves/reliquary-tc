@@ -7,6 +7,7 @@ import type {
 } from "@the-40-thieves/reliquary-tc-shared";
 import type { z } from "zod";
 import type { FolderAcl } from "../../acl";
+import type { ReviewCallerIdentity } from "../../auth/as-review-identity";
 import type { Database } from "../../db/types";
 import type { StateProbe } from "../../elicit-drift";
 import type { ElicitRequestState } from "../../elicit-request-state";
@@ -20,6 +21,7 @@ import type { AclOp } from "../../vault/acl-path";
 import type { FolderPins } from "../../vault/folder-links";
 import type { NoteWriteGate } from "../../vault/write-gate";
 import type { ClientInfo } from "../client-info";
+import type { ApprovalUnavailable } from "../elicit-command";
 import type { AutoFacadeExplanation, FacadeMode } from "../facade-mode";
 import type { AdvertiseSubset } from "../tool-profiles";
 import type { EffectiveToolVisibilityConfig } from "../visibility";
@@ -173,6 +175,10 @@ export interface CallerContext {
   authVerified?: boolean;
   /** The verified OAuth client, when the credential was issued by the bundled AS. */
   authClient?: string;
+  /** Optional internal AS grant correlation; no review or write authority. */
+  reviewCaller?: () => ReviewCallerIdentity | undefined;
+  /** Request-local delivery decision set by the MCP handler; never approval authority. */
+  reviewDeliveryUnavailable?: ApprovalUnavailable | undefined;
   /** Write provenance: the model/project/agent/machine the client CLAIMED in the request's
    *  `io.reliquary-tc/provenance` `_meta` block. Self-reported and never trusted; stored under
    *  `self_reported`. Set by mcp/server.ts's `tools/call` handler; absent when none was sent. */

@@ -154,10 +154,33 @@ const asClient = (d: ClientDocument): AsClient => ({
 });
 
 /** A cached document for exactly this client_id that is still live and still names it. */
-function cached(db: Database, clientId: string, now: number): ClientDocument | undefined {
+function cached(
+  db: Database,
+  clientId: string,
+  now: number,
+  discardInvalid = true,
+): ClientDocument | undefined {
   const row = db
     .prepare("SELECT document_json FROM cimd_cache WHERE client_id = ? AND expires_at > ?")
     .get(clientId, now) as { document_json: string } | undefined;
+  return parseCached(db, clientId, row, discardInvalid);
+}
+
+/** The last fetched document, up to the hard ceiling. An access token outlives a short cache
+ *  lifetime, and nothing refetches while it is in use. Local evidence only, never for issuing. */
+function lastFetched(db: Database, clientId: string, now: number): ClientDocument | undefined {
+  const row = db
+    .prepare("SELECT document_json FROM cimd_cache WHERE client_id = ? AND fetched_at > ?")
+    .get(clientId, now - CIMD_TTL_MAX_MS) as { document_json: string } | undefined;
+  return parseCached(db, clientId, row, false);
+}
+
+function parseCached(
+  db: Database,
+  clientId: string,
+  row: { document_json: string } | undefined,
+  discardInvalid: boolean,
+): ClientDocument | undefined {
   if (row === undefined) return undefined;
   try {
     const d = JSON.parse(row.document_json) as Partial<ClientDocument>;
@@ -173,8 +196,49 @@ function cached(db: Database, clientId: string, now: number): ClientDocument | u
   } catch {
     // fall through: a row that does not parse is dropped like one that names another client
   }
-  db.prepare("DELETE FROM cimd_cache WHERE client_id = ?").run(clientId);
+  if (discardInvalid) db.prepare("DELETE FROM cimd_cache WHERE client_id = ?").run(clientId);
   return undefined;
+}
+
+function registeredClient(
+  db: Database,
+  clientId: string,
+  now: number,
+  enabled: boolean | undefined,
+): AsClient | undefined {
+  const registered = enabled ? loadRegistration(db, clientId, now) : undefined;
+  return registered === undefined
+    ? undefined
+    : {
+        clientId,
+        name: registered.name || UNNAMED_CLIENT,
+        redirectUris: registered.redirectUris,
+        dcr: true,
+        grantTypes: registered.grantTypes,
+        ...(registered.secretHash === undefined ? {} : { secretHash: registered.secretHash }),
+      };
+}
+
+/** Local client evidence only. Does not authenticate a caller or fetch metadata. */
+export function readCurrentAsClient(
+  db: Database,
+  as: NonNullable<ServerConfig["auth"]["as"]>,
+  clientId: string,
+  now: number,
+): Pick<AsClient, "clientId" | "name" | "redirectUris"> | undefined {
+  if (!as.enabled) return undefined;
+  const local =
+    findStaticClient(as.clients, clientId) ??
+    (!/^[a-z][a-z0-9+.-]*:\/\//i.test(clientId)
+      ? registeredClient(db, clientId, now, as.dynamicRegistration)
+      : undefined);
+  if (local !== undefined)
+    return { clientId: local.clientId, name: local.name, redirectUris: local.redirectUris };
+  const url = parseClientIdUrl(clientId);
+  if (typeof url === "string") return undefined;
+  const allowedHosts = as.cimd.allowedHosts;
+  if (allowedHosts.length && !allowedHosts.includes(url.hostname)) return undefined;
+  return lastFetched(db, clientId, now);
 }
 
 function store(
@@ -185,10 +249,10 @@ function store(
   maxRows: number,
 ): void {
   inWriteTransaction(db, "as_grants", () => {
-    db.prepare("DELETE FROM cimd_cache WHERE expires_at <= ? OR client_id = ?").run(
-      now,
-      doc.clientId,
-    );
+    // An expired row stays until the hard ceiling: readCurrentAsClient still reads it.
+    db.prepare(
+      "DELETE FROM cimd_cache WHERE (expires_at <= ? AND fetched_at <= ?) OR client_id = ?",
+    ).run(now, now - CIMD_TTL_MAX_MS, doc.clientId);
     const { n } = db.prepare("SELECT COUNT(*) AS n FROM cimd_cache").get() as { n: number };
     if (n >= maxRows) {
       db.prepare(
@@ -295,21 +359,8 @@ export function createClientResolver(d: ResolverDeps): ClientResolver {
     // Anything that is not even shaped like a URL is a registered client or no client at all (an
     // opaque id is never fetched, and a URL is never looked up as a registration).
     if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(clientId)) {
-      const registered = d.dynamicRegistration
-        ? loadRegistration(d.db, clientId, d.now())
-        : undefined;
-      return registered === undefined
-        ? { failure: UNKNOWN_CLIENT }
-        : {
-            client: {
-              clientId,
-              name: registered.name || UNNAMED_CLIENT,
-              redirectUris: registered.redirectUris,
-              dcr: true,
-              grantTypes: registered.grantTypes,
-              ...(registered.secretHash === undefined ? {} : { secretHash: registered.secretHash }),
-            },
-          };
+      const client = registeredClient(d.db, clientId, d.now(), d.dynamicRegistration);
+      return client === undefined ? { failure: UNKNOWN_CLIENT } : { client };
     }
     return viaMetadata(clientId, opts);
   };

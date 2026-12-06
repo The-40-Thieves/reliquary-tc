@@ -86,6 +86,8 @@ export interface AsOperatorDeps {
   maxConcurrentHashes?: number;
   /** The shared browser plumbing (as-session.ts). Default: built from `auth`, `db` and `secret`. */
   browser?: AsBrowser;
+  /** Optional navigation availability, never review authority. */
+  reviewAvailable?: (c: Context) => boolean;
   /** The revocation registry the reset page needs for "also revoke every grant". Absent: that box is refused. */
   registry?: Pick<AuthRegistry, "health" | "revoke">;
   /** Writes the audit row of a completed reset. Absent: none is written. */
@@ -236,7 +238,11 @@ export function mountAsOperator(app: Hono, deps: AsOperatorDeps): void {
       return html(
         c,
         200,
-        signedInPage({ username: session.username, csrf: formToken(c, "logout", session) }),
+        signedInPage({
+          username: session.username,
+          csrf: formToken(c, "logout", session),
+          reviewAvailable: deps.reviewAvailable?.(c) === true,
+        }),
       );
     }
     return html(
@@ -598,5 +604,5 @@ export function mountAsOperator(app: Hono, deps: AsOperatorDeps): void {
   });
 
   // ---- passkeys (design v2 section 4.11), beside the password ---------------------------------
-  mountAsPasskeys(app, { browser, log, clientIp });
+  mountAsPasskeys(app, { browser, log, clientIp, reviewAvailable: deps.reviewAvailable });
 }

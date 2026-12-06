@@ -1,0 +1,23 @@
+{
+  "securityProfile": "hardened",
+  "vaults": [{ "id": "managed", "path": "/data/vault", "mode": "headless" }],
+  "cacheDir": "/data/cache",
+  "auth": {
+    "mode": "jwt",
+    "requireJti": true,
+    "resource": "https://review.example.invalid/mcp",
+    "as": { "enabled": true, "issuer": "https://review.example.invalid" }
+  },
+  "transports": {
+    "stdio": false,
+    "http": {
+      "enabled": true,
+      "host": "0.0.0.0",
+      "allowedHosts": ["review.example.invalid"]
+    }
+  },
+  "experiential": { "captureContent": false },
+  "sessions": { "traceContent": false, "autoOpen": false },
+  "toolVisibility": { "disabled": ["add_vault", "session_rerun"] },
+  "maintenance": { "wikiPages": { "enabled": false } }
+}

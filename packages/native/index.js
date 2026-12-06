@@ -155,6 +155,9 @@ module.exports.rougeLLcs = impl.rougeLLcs;
 // loaded; on the pure-JS fallback these are undefined and the server's vault layer keeps its own
 // JS read/write path.
 module.exports.safeReadNote = impl.safeReadNote;
+module.exports.safeReadNoteBounded = impl.safeReadNoteBounded;
+module.exports.holdManagedVaultLease = impl.holdManagedVaultLease;
+module.exports.managedVaultLeaseMatches = impl.managedVaultLeaseMatches;
 module.exports.safeWriteNoteAtomic = impl.safeWriteNoteAtomic;
 // No-replace write / rename: same feature-detection posture as above. On an older .node that
 // predates them they are undefined and the server's vault layer keeps its link+unlink JS path.

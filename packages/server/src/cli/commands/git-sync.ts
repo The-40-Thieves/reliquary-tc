@@ -16,6 +16,8 @@ export async function run_git_sync(
   platform: NodeJS.Platform = process.platform,
   deps: GitSyncCommandDeps = {},
 ): Promise<void> {
+  if (process.env.RELIQUARY_TC_MANAGED_REVIEW_DEPLOYMENT)
+    throw new Error("managed review deployment: git-sync is not supported");
   if (platform === "win32") {
     throw new Error("git-sync supports Linux and macOS only (it runs in the -git container image)");
   }

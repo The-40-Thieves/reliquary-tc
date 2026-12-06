@@ -75,4 +75,14 @@ describe("elicitation forms", () => {
       assertConfirmationOnly(buildConfirmElicitationParams(name, path));
     }
   });
+
+  it("keeps the filename visible in a bounded long-target summary", () => {
+    const folder = "projects/quarterly-planning/".repeat(12);
+    const params = buildConfirmElicitationParams("write_note", `${folder}Minutes.md`, "work");
+    expect(params.message).toContain("Minutes.md");
+    expect(params.message).toContain("truncated");
+    expect(params.message).toMatch(/SHA-256: [0-9a-f]{16}/);
+    expect(params.message.length).toBeLessThan(500);
+    assertConfirmationOnly(params);
+  });
 });

@@ -25,13 +25,13 @@ import {
   requestClientCapabilities,
 } from "./client-features";
 import {
-  type ConfirmRoundOutcome,
   clientSupportsFormElicitation,
   declinedConfirmationError,
   elicitConfirmationContext,
   hitlFormSource,
   offerInputRequired,
   resolveElicitConfirmation,
+  reviewDeliveryContext,
   roundTripDeliverable,
   withRoundOutcome,
 } from "./elicit-form";
@@ -475,14 +475,10 @@ export function createMcpServer(opts: McpServerOptions): Server {
     canElicit = false,
     /** This request's log sink (`extra.mcpReq.log`); absent for stdio/direct construction. */
     log?: RequestLog,
-    /** How a round for THIS request ended when it was not an approval — see
-     *  `resolveElicitConfirmation` (./elicit-form.ts). Stops a second offer for the same answer. */
-    roundOutcome: ConfirmRoundOutcome | undefined = undefined,
-    /** THE-1106 fix round 2: the echoed state's own round counter when APPROVED but mismatched —
-     *  `offerInputRequired` caps re-offers on this so a persistent mismatch cannot loop the SDK
-     *  shim's full `maxRounds` (8). See `resolveElicitConfirmation`'s doc comment. */
-    approvedRound: number | undefined = undefined,
+    /** The current request's confirmation round, including its retry counter. */
+    confirmation?: ReturnType<typeof resolveElicitConfirmation>,
   ): Promise<CallToolResult> => {
+    const { roundOutcome, approvedRound } = confirmation ?? {};
     recordHitlAnswer(ctx); // telemetry only: the human's verified answer, code-only
     // An explicit decline ends the call HERE, before any dispatch: re-dispatching and trusting the
     // gate to fire again would run the refused change whenever a conditional gate stopped applying
@@ -515,15 +511,25 @@ export function createMcpServer(opts: McpServerOptions): Server {
         if (offloaded !== undefined) return offloaded;
       }
     }
+    const unavailable = !roundTripDeliverable(server, isModern, opts.legacyElicitationShim)
+      ? "delivery_unsupported"
+      : canElicit
+        ? undefined
+        : "form_not_declared";
+    ctx = reviewDeliveryContext(
+      ctx,
+      name,
+      unavailable,
+      !!opts.elicitCodec && confirmation?.freshForReview === true,
+    );
     const result = await opts.registry.dispatch(name, args, ctx);
     if (!result.ok) {
       // THE-583 + THE-1106: offered only when the SDK will ACTUALLY deliver it — offerInputRequired.
       if (
         result.error.code === "elicit_required" &&
         opts.elicitCodec &&
-        canElicit &&
-        roundOutcome === undefined &&
-        roundTripDeliverable(server, isModern, opts.legacyElicitationShim)
+        unavailable === undefined &&
+        roundOutcome === undefined
       ) {
         const offer = await offerInputRequired(
           opts.elicitCodec,
@@ -537,7 +543,7 @@ export function createMcpServer(opts: McpServerOptions): Server {
       }
       // The one mapping for every gated tool; no offer retains the approval_not_obtained refusal.
       if (result.error.code === "elicit_required") {
-        return errorToResult(withRoundOutcome(result.error, roundOutcome));
+        return errorToResult(withRoundOutcome(result.error, roundOutcome, unavailable));
       }
       return errorToResult(result.error);
     }
@@ -598,7 +604,6 @@ export function createMcpServer(opts: McpServerOptions): Server {
     ctx = { ...ctx, ...clientFeatureContext(server, declared, isModern) };
     // THE-583 + THE-1106 (CRITICAL fix — see resolveElicitConfirmation's doc comment, elicit-form.ts).
     const confirmation = resolveElicitConfirmation(extra.mcpReq);
-    const { roundOutcome, approvedRound } = confirmation;
     // THE-1106 fix round 2: elicitStateContextPatch's doc comment (./elicit-form.ts) covers why.
     ctx = elicitConfirmationContext(ctx, opts.registry, confirmation, server, isModern);
     ({ args, ctx } = splitElicitToken(rawArgs, ctx));
@@ -615,15 +620,7 @@ export function createMcpServer(opts: McpServerOptions): Server {
       const action = typeof args.action === "string" ? args.action : "";
       const rawActionArgs = (args.args ?? {}) as Record<string, unknown>;
       const { args: actionArgs, ctx: actionCtx } = splitElicitToken(rawActionArgs, ctx, "domain");
-      return dispatchToResult(
-        action,
-        actionArgs,
-        actionCtx,
-        canElicit,
-        log,
-        roundOutcome,
-        approvedRound,
-      );
+      return dispatchToResult(action, actionArgs, actionCtx, canElicit, log, confirmation);
     }
     // THE-219 facade interception (boundary-only): find/describe are pure metadata over the
     // caller-visible catalog; call_capability routes the named TARGET through registry.dispatch so
@@ -688,30 +685,14 @@ export function createMcpServer(opts: McpServerOptions): Server {
           // THE-1037 (GH #925): `a` is call_capability's INNER args, forwarded here untouched by
           // callCapability itself — strip it the same way as the outer envelope (splitElicitToken).
           const { args: targetArgs, ctx: targetCtx } = splitElicitToken(a, ctx, "facade");
-          return dispatchToResult(
-            n,
-            targetArgs,
-            targetCtx,
-            canElicit,
-            log,
-            roundOutcome,
-            approvedRound,
-          );
+          return dispatchToResult(n, targetArgs, targetCtx, canElicit, log, confirmation);
         },
         errorToResult,
       );
     }
     const hiddenDirect = checkHidden(req.params.name); // THE-1131: direct dispatch, same check.
     if (hiddenDirect) return hiddenDirect;
-    return dispatchToResult(
-      req.params.name,
-      args,
-      ctx,
-      canElicit,
-      log,
-      roundOutcome,
-      approvedRound,
-    );
+    return dispatchToResult(req.params.name, args, ctx, canElicit, log, confirmation);
   });
 
   // Resources: vault notes. resources.ts owns AUTHORIZATION (read:notes scope, vault binding,

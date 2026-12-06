@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'sha256-UjIT6EuQtKMNmIltKjm0wsXBBPHkLZ2aMovHAVGIbF8='; script-src 'sha256-lv0erZFuNP2RjG7rRH7cG41ww3mnjS0sBqQInN681TE='; connect-src 'none'; form-action 'none'; base-uri 'none'">
+  <title>Note review · interface prototype</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #1c272f;
+      --muted: #475766;
+      --line: #cbd5dc;
+      --accent: #245e62;
+      --paper: #fff;
+      font: 16px/1.55 system-ui, sans-serif;
+      color: var(--ink);
+      background: #eef2f4;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    main { max-width: 74rem; margin: 0 auto; padding: 2rem clamp(1rem, 3vw, 3rem) 3rem; }
+    h1, h2, h3, p { margin: 0; }
+    h1 { font-size: clamp(1.5rem, 3vw, 2.25rem); line-height: 1.2; }
+    h2 { font-size: 1.15rem; }
+    h3 { font-size: 1rem; }
+    .eyebrow { color: var(--accent); font-weight: 700; letter-spacing: .08em; font-size: .8rem; text-transform: uppercase; }
+    .header { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; flex-wrap: wrap; }
+    .subtitle, .muted { color: var(--muted); }
+    .subtitle { margin-top: .5rem; }
+    .badge { padding: .35rem .65rem; border: 1px solid #aabfc0; border-radius: .25rem; background: #e4efed; color: #234e50; font-size: .85rem; font-weight: 650; }
+    .notice { border: 1px solid #c4a564; background: #fff4dc; padding: .8rem 1rem; border-radius: .4rem; margin: 1.25rem 0; color: #483513; }
+    .panel { background: var(--paper); border: 1px solid var(--line); border-radius: .65rem; padding: 1.25rem; margin-top: 1rem; }
+    dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: .75rem 1rem; margin: .9rem 0 0; }
+    dt { color: var(--muted); font-size: .85rem; }
+    dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+    .tools { display: flex; flex-wrap: wrap; gap: .7rem 1.25rem; align-items: center; margin-top: 1rem; }
+    label { font-weight: 600; }
+    select, button { font: inherit; color: inherit; border: 1px solid #788891; border-radius: .35rem; background: #fff; }
+    select { padding: .45rem; max-width: 100%; }
+    button { min-height: 2.75rem; padding: .45rem .85rem; cursor: pointer; font-weight: 650; }
+    button:hover:not(:disabled) { background: #ecf2f4; }
+    button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-visible, a:focus-visible { outline: 3px solid #935a00; outline-offset: 3px; }
+    button:disabled { cursor: not-allowed; opacity: .65; }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    button.primary:hover:not(:disabled) { background: #1a4548; }
+    .comparison { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1rem; margin-top: 1rem; }
+    .comparison.sequential { grid-template-columns: minmax(0, 1fr); }
+    .version { border: 1px solid var(--line); border-radius: .4rem; min-width: 0; overflow: hidden; }
+    .version header { padding: .7rem .9rem; background: #f4f6f7; border-bottom: 1px solid var(--line); }
+    .version header p { font-size: .85rem; color: var(--muted); }
+    pre { margin: 0; font: .9rem/1.75 ui-monospace, Consolas, monospace; padding: 1rem; white-space: pre-wrap; overflow-wrap: anywhere; min-height: 8rem; }
+    .policy { background: #f4f7f7; border-left: .25rem solid var(--accent); padding: .75rem; margin-top: 1rem; }
+    .decision { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
+    .actions { display: flex; gap: .6rem; flex-wrap: wrap; }
+    .outcome { margin-top: 1rem; border: 1px solid var(--line); padding: .8rem; border-radius: .35rem; background: #f4f6f7; }
+    .outcome:focus { outline: 3px solid #935a00; outline-offset: 3px; }
+    .small { font-size: .87rem; }
+    .demo-controls { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+    @media (max-width: 42rem) { .comparison { grid-template-columns: minmax(0, 1fr); } }
+  </style>
+</head>
+<body>
+<main>
+  <header class="header">
+    <div>
+      <p class="eyebrow">Reliquary · review concept</p>
+      <h1>Review requested note change</h1>
+      <p class="subtitle">Compare the complete previous and proposed text before deciding.</p>
+    </div>
+    <span class="badge">Synthetic preview</span>
+  </header>
+  <p class="notice"><strong>Demonstration only.</strong> No vault is connected. No authentication, approval, or execution occurs. The controls below only change this example on screen.</p>
+  <section class="panel" aria-labelledby="request-heading">
+    <h2 id="request-heading">Proposed operation</h2>
+    <dl>
+      <div><dt>Reviewer (example)</dt><dd>Demo operator</dd></div>
+      <div><dt>Requester (example)</dt><dd>Demo assistant</dd></div>
+      <div><dt>Vault</dt><dd>demo</dd></div>
+      <div><dt>Note</dt><dd>Tasks.md</dd></div>
+      <div><dt>Effect</dt><dd>Replace entire note</dd></div>
+      <div><dt>Example expiry</dt><dd id="expiry">15 minutes from opening</dd></div>
+    </dl>
+    <p class="small muted" id="remaining">Time remaining: 15:00 (demo)</p>
+  </section>
+  <section class="panel" aria-labelledby="compare-heading">
+    <h2 id="compare-heading">Complete text comparison</h2>
+    <p class="muted">Both versions are shown as plain text, not rendered Markdown. On narrow screens the comparison stacks vertically.</p>
+    <div class="tools">
+      <label for="layout">Layout</label>
+      <select id="layout">
+        <option value="side">Side by side</option>
+        <option value="sequential">Sequential</option>
+      </select>
+      <label><input id="whitespace" type="checkbox"> Show whitespace marks</label>
+      <label><input id="codepoints" type="checkbox"> Show exact character values</label>
+    </div>
+    <p class="small muted" id="whitespace-legend" hidden>Space: ␠. Tab: ⇥. Carriage return: ␍. Line feed: ↵. These marks are display aids, not note content.</p>
+    <p class="small muted" id="codepoint-legend" hidden>Each character is listed by its Unicode value in order. This view distinguishes visually similar text and does not normalize it.</p>
+    <div id="comparison" class="comparison">
+      <article class="version" aria-labelledby="before-title">
+        <header><h3 id="before-title">Previous text</h3><p id="before-facts">UTF-8</p></header>
+        <pre id="before-text"></pre>
+        <pre id="before-codepoints" aria-label="Previous text character values" hidden></pre>
+      </article>
+      <article class="version" aria-labelledby="after-title">
+        <header><h3 id="after-title">Proposed result</h3><p id="after-facts">UTF-8</p></header>
+        <pre id="after-text"></pre>
+        <pre id="after-codepoints" aria-label="Proposed result character values" hidden></pre>
+      </article>
+    </div>
+    <div class="policy">
+      <h3>Content policy</h3>
+      <p id="policy-text"></p>
+    </div>
+  </section>
+  <section class="panel" aria-labelledby="decision-heading">
+    <div class="decision">
+      <div>
+        <h2 id="decision-heading">Human decision (simulation)</h2>
+        <p class="muted">A decision applies only to this example. It does not grant additional permissions.</p>
+      </div>
+      <div class="actions">
+        <button type="button" id="cancel">Simulate cancel</button>
+        <button type="button" id="decline">Simulate decline</button>
+        <button type="button" id="approve" class="primary">Simulate approval</button>
+      </div>
+    </div>
+    <div class="outcome" role="status" aria-live="polite" aria-atomic="true" tabindex="-1" id="outcome"><strong>Awaiting a simulated decision.</strong> No operation has occurred.</div>
+    <div class="demo-controls">
+      <p class="eyebrow">Prototype controls</p>
+      <div class="tools">
+        <label for="fixture">Example</label>
+        <select id="fixture">
+          <option value="normal">Plain note replacement</option>
+          <option value="policy">Policy-processed replacement</option>
+          <option value="line-endings">Line endings and trailing whitespace</option>
+          <option value="empty">Empty replacement</option>
+          <option value="unicode">Unicode representation change</option>
+        </select>
+        <button type="button" id="reset">Reset example</button>
+        <button type="button" id="expire">Preview expired review</button>
+      </div>
+    </div>
+  </section>
+</main>
+<script>
+  // The only data in this local design artifact are hard-coded synthetic examples.
+  // No application endpoint, network request, storage, or authorization is involved.
+  const fixtures = {
+    normal: {
+      before: "# Tasks\nPrepare agenda\nConfirm room\n",
+      after: "# Tasks\nPrepare agenda\nConfirm room\nShare draft\n",
+      policy: "No transformations in this example."
+    },
+    policy: {
+      before: "# Tasks\nPrepare agenda\n",
+      after: "# Tasks\nPrepare agenda\nContact: [REDACTED]\n",
+      policy: "The proposed content was processed by policy. The redacted value is not displayed."
+    },
+    "line-endings": {
+      before: "# Tasks\r\nPrepare agenda \t\r\n",
+      after: "# Tasks\nPrepare agenda",
+      policy: "No transformations in this example. The proposal changes line endings and trailing whitespace."
+    },
+    empty: {
+      before: "# Tasks\nPrepare agenda\n",
+      after: "",
+      policy: "No transformations in this example. The proposed replacement is an empty note."
+    },
+    unicode: {
+      before: "# Café\n",
+      after: "# Cafe\u0301\n",
+      policy: "No transformations in this example. The visible word is similar but its Unicode representation changes."
+    }
+  };
+  const byId = (id) => document.getElementById(id);
+  const actions = ["approve", "decline", "cancel"].map(byId);
+  const outcome = byId("outcome");
+  const exampleDuration = 15 * 60 * 1000;
+  let deadline;
+  let phase;
+  let warned;
+  function facts(value) {
+    const endings = { CRLF: 0, LF: 0, CR: 0 };
+    for (const ending of value.matchAll(/\r\n|\r|\n/g)) {
+      endings[ending[0] === "\r\n" ? "CRLF" : ending[0] === "\r" ? "CR" : "LF"]++;
+    }
+    const description = Object.entries(endings)
+      .filter(([, count]) => count > 0)
+      .map(([kind, count]) => `${count} ${kind}`)
+      .join(", ") || "No line endings";
+    const finalEnding = value.endsWith("\r\n") ? "Final CRLF"
+      : value.endsWith("\r") ? "Final CR"
+      : value.endsWith("\n") ? "Final LF" : "No final newline";
+    const empty = value.length === 0 ? "Empty text · " : "";
+    return `${empty}UTF-8 · ${new TextEncoder().encode(value).length} bytes · ${description} · ${finalEnding}`;
+  }
+  function visible(value) {
+    return byId("whitespace").checked
+      ? value.replace(/\r\n|\r|\n|\t| /g, (character) => ({
+        "\r\n": "␍↵\n", "\r": "␍\n", "\n": "↵\n", "\t": "⇥", " ": "␠"
+      })[character])
+      : value;
+  }
+  function characterValues(value) {
+    return Array.from(value, (character) => {
+      const code = `U+${character.codePointAt(0).toString(16).toUpperCase().padStart(4, "0")}`;
+      const names = { " ": "space", "\t": "tab", "\r": "carriage return", "\n": "line feed" };
+      const label = names[character] ??
+        (/\p{M}/u.test(character) ? "combining mark" : /[\p{Cc}\p{Cf}]/u.test(character) ? "control or format" : character);
+      return `${code} (${label})`;
+    }).join("\n") || "No characters (empty text)";
+  }
+  function showComparison() {
+    const example = fixtures[byId("fixture").value];
+    byId("before-text").textContent = visible(example.before);
+    byId("after-text").textContent = visible(example.after);
+    byId("before-facts").textContent = facts(example.before);
+    byId("after-facts").textContent = facts(example.after);
+    byId("policy-text").textContent = example.policy;
+    byId("whitespace-legend").hidden = !byId("whitespace").checked;
+    byId("codepoint-legend").hidden = !byId("codepoints").checked;
+    for (const [id, value] of [["before-codepoints", example.before], ["after-codepoints", example.after]]) {
+      byId(id).hidden = !byId("codepoints").checked;
+      byId(id).textContent = byId("codepoints").checked ? characterValues(value) : "";
+    }
+    byId("comparison").classList.toggle("sequential", byId("layout").value === "sequential");
+  }
+  function finish(nextPhase, message, moveFocus = true) {
+    if (phase !== "pending" && !(phase === "approved" && nextPhase === "expired")) return;
+    phase = nextPhase;
+    for (const button of actions) button.disabled = true;
+    byId("expire").disabled = phase !== "approved";
+    outcome.textContent = message;
+    if (phase !== "approved") byId("remaining").textContent = "Simulated review ended.";
+    if (moveFocus) outcome.focus();
+  }
+  function updateClock(moveFocus = false) {
+    if (phase !== "pending" && phase !== "approved") return;
+    const seconds = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+    const minutes = String(Math.floor(seconds / 60)).padStart(2, "0");
+    const remainder = String(seconds % 60).padStart(2, "0");
+    byId("remaining").textContent = `Time remaining: ${minutes}:${remainder} (demo)`;
+    if (seconds === 0) {
+      const message = phase === "approved"
+        ? "Simulated approval expired before execution. No operation occurred."
+        : "Simulated review expired. No operation occurred.";
+      finish("expired", message, moveFocus);
+    } else if (seconds <= 60 && !warned) {
+      warned = true;
+      outcome.textContent = phase === "approved"
+        ? "Simulated approval recorded; less than one minute remains before expiry. No operation has occurred."
+        : "Less than one minute remains in this simulated review. No operation has occurred.";
+    }
+  }
+  function reset() {
+    deadline = Date.now() + exampleDuration;
+    phase = "pending";
+    warned = false;
+    for (const button of actions) button.disabled = false;
+    byId("expire").disabled = false;
+    byId("expiry").textContent = new Date(deadline).toLocaleString();
+    outcome.textContent = "Awaiting a simulated decision. No operation has occurred.";
+    showComparison();
+    updateClock();
+  }
+  byId("layout").addEventListener("change", showComparison);
+  byId("whitespace").addEventListener("change", showComparison);
+  byId("codepoints").addEventListener("change", showComparison);
+  byId("fixture").addEventListener("change", reset);
+  byId("reset").addEventListener("click", reset);
+  byId("approve").addEventListener("click", () => finish("approved", "Simulated approval recorded. Awaiting execution would be a separate state; no operation occurred."));
+  byId("decline").addEventListener("click", () => finish("declined", "Simulated decline. This example is refused; no operation occurred."));
+  byId("cancel").addEventListener("click", () => finish("cancelled", "Simulated cancellation. No approval was obtained; no operation occurred."));
+  byId("expire").addEventListener("click", () => {
+    deadline = Date.now();
+    updateClock(true);
+  });
+  reset();
+  setInterval(updateClock, 1000);
+</script>
+</body>
+</html>

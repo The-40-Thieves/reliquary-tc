@@ -155,6 +155,7 @@ describe("HITL multi-round-trip (THE-583, SEP-2260/2322)", () => {
         expect(result.resultType).toBe("input_required");
         expect(typeof result.requestState).toBe("string");
         expect(result.inputRequests?.confirm?.method).toBe("elicitation/create");
+        expect(result.inputRequests?.confirm?.params.message).toContain('vault: "v1"');
       } finally {
         await h.close();
       }
@@ -319,6 +320,10 @@ describe("HITL multi-round-trip (THE-583, SEP-2260/2322)", () => {
         const args = { vault: "v1", path: "notes/a.md", overwriteNonEmpty: true };
         const first = await call(h.port, jwt, args, undefined, undefined, "write_note");
         expect(first.result?.resultType).toBe("input_required");
+        expect(first.result?.inputRequests?.confirm?.params.message).toContain('vault: "v1"');
+        expect(first.result?.inputRequests?.confirm?.params.message).toContain(
+          'target: "notes/a.md"',
+        );
         const state = first.result.requestState as string;
 
         const second = await call(h.port, jwt, args, state, undefined, "write_note");

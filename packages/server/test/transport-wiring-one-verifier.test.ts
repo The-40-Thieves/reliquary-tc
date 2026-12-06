@@ -10,15 +10,21 @@ import { wireTransports } from "../src/runtime/transport-wiring";
 import { openMemoryDb } from "./helpers";
 import { makeTempDir, rmTemp } from "./tmp";
 
-const seen = vi.hoisted(() => ({ http: undefined as unknown, metrics: undefined as unknown }));
+const seen = vi.hoisted(() => ({
+  http: undefined as unknown,
+  metrics: undefined as unknown,
+  closeHttp: vi.fn(async () => {}),
+  failMetrics: false,
+}));
 vi.mock("../src/transports/http", () => ({
   startHttp: async (o: { verifier?: unknown }) => {
     seen.http = o.verifier;
-    return { port: 1, close: async () => {} };
+    return { port: 1, close: seen.closeHttp };
   },
 }));
 vi.mock("../src/metrics/endpoint", () => ({
   startMetricsEndpoint: async (o: { verifier?: unknown }) => {
+    if (seen.failMetrics) throw new Error("metrics bind failed");
     seen.metrics = o.verifier;
     return { port: 2, close: async () => {} };
   },
@@ -41,21 +47,32 @@ it("wireTransports injects one jwt verifier, built with the JWKS, into both list
     transports: { stdio: false, http: { enabled: true, host: "127.0.0.1", port: 47998 } },
     observability: { prometheus: { enabled: true, bind: "127.0.0.1", port: 0 } },
   });
-  const wiring = await wireTransports({
+  const db = openMemoryDb();
+  const deps = {
     config,
     version: "t",
     registry: {},
     vaultRegistry: {},
-    db: openMemoryDb(),
+    db,
     firstVaultId: "v1",
     acl: {},
     jobQueue: {},
     metrics: new MetricsRecorder(),
-  } as unknown as Parameters<typeof wireTransports>[0]);
+  } as unknown as Parameters<typeof wireTransports>[0];
+  const wiring = await wireTransports(deps);
   try {
     expect(seen.http).toBeDefined();
     expect(seen.metrics).toBe(seen.http);
   } finally {
     await wiring.close();
+  }
+  seen.closeHttp.mockClear();
+  seen.failMetrics = true;
+  try {
+    await expect(wireTransports(deps)).rejects.toThrow("metrics bind failed");
+    expect(seen.closeHttp).toHaveBeenCalledTimes(1);
+  } finally {
+    seen.failMetrics = false;
+    db.close();
   }
 });

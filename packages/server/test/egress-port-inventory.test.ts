@@ -449,6 +449,10 @@ describe("egress port inventory (THE-934 fix round 1)", () => {
     "gateway/plain-http.ts": "the policy fetch's https:// pass-through",
     // https-only by construction (requireHttps), and the target is checked against private ranges
     "auth/oidc-discovery.ts": "IdP discovery and JWKS: https only, no key or vault text",
+    // browser script text served to the reviewer's page, never run by the server; the call is a
+    // same-origin POST to a fixed /oauth/review/ path
+    "auth/review-decision-asset.ts":
+      "browser-side script text: same-origin POST, not server egress",
     // a fixed https://readwise.io URL; the token goes to that one host
     "capture/readwise.ts": "fixed https://readwise.io endpoint",
     // inbound-only: a key-less GET of screen observations; the documented target is a tailnet

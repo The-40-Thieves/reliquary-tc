@@ -22,7 +22,10 @@ export interface AuthCommand {
     | "as-grants-list"
     | "as-grants-revoke"
     | "as-clients-list"
-    | "as-clients-remove";
+    | "as-clients-remove"
+    | "as-reviewers-list"
+    | "as-reviewers-add"
+    | "as-reviewers-revoke";
   configPath?: string;
   json?: boolean;
   /** `revoke`: the token id to revoke. */
@@ -42,6 +45,8 @@ export interface AuthCommand {
   /** `as grants revoke`: the grant id to revoke. */
   grantId?: string;
   clientId?: string;
+  designationId?: string;
+  readGrantId?: string;
   /** `list`: show signing keys instead of tokens. */
   keys?: boolean;
   /** `as set-password`, `as reset-credentials`: the operator account name (default `operator`; for a
@@ -100,8 +105,58 @@ function parseAuthAsEntries(
   };
 }
 
+function parseReviewers(rest: string[]): AuthCommand | { kind: "error"; message: string } {
+  const action = rest[0];
+  const args = rest.slice(1);
+  const bad = {
+    kind: "error" as const,
+    message:
+      "auth as reviewers requires list, add <grant-id> --user <operator> --read-grant <id>, or revoke <designation-id>",
+  };
+  const seen = new Set<string>();
+  const values = new Map<string, string>();
+  const ids: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] as string;
+    if (!arg.startsWith("-")) {
+      ids.push(arg);
+      continue;
+    }
+    const name = arg.split("=", 1)[0] as string;
+    if (seen.has(name)) return bad;
+    seen.add(name);
+    if (
+      name === "--config" ||
+      ((name === "--user" || name === "--read-grant") && action === "add")
+    ) {
+      const value = flagValue(arg === name ? [arg, args[i + 1] ?? ""] : [arg], name);
+      if (!value) return bad;
+      values.set(name, value);
+      if (arg === name) i++;
+    } else if (arg !== "--json" && !(arg === "--all" && action === "list")) {
+      return bad;
+    }
+  }
+  const user = values.get("--user");
+  const readGrantId = values.get("--read-grant");
+  const configPath = values.get("--config");
+  const base = {
+    kind: "auth" as const,
+    ...(configPath ? { configPath } : {}),
+    json: seen.has("--json"),
+  };
+  if (action === "list" && ids.length === 0)
+    return { ...base, sub: "as-reviewers-list", all: seen.has("--all") };
+  if (action === "add" && ids.length === 1 && user && readGrantId)
+    return { ...base, sub: "as-reviewers-add", grantId: ids[0], user, readGrantId };
+  if (action === "revoke" && ids.length === 1)
+    return { ...base, sub: "as-reviewers-revoke", designationId: ids[0] };
+  return bad;
+}
+
 /** `auth as <sub>`: `set-password`, `reset-credentials` and `grants`. */
 function parseAuthAs(rest: string[]): AuthCommand | { kind: "error"; message: string } {
+  if (rest[0] === "reviewers") return parseReviewers(rest.slice(1));
   if (rest[0] === "grants" || rest[0] === "clients")
     return parseAuthAsEntries(rest.slice(1), rest[0] === "clients");
   const reset = rest[0] === "reset-credentials";

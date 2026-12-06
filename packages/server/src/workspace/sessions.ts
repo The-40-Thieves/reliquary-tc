@@ -15,6 +15,7 @@ import type { Database } from "../db/types";
 import { inFlightCount } from "../dispatch-activity";
 import type { TraceRecord } from "../session-trace";
 import type { FolderPins } from "../vault/folder-links";
+import { requireManagedWriteOwnership } from "../vault/managed-write-ownership";
 import { readNote } from "../vault/notes-io";
 import { resolveVaultPathChecked } from "../vault/paths";
 
@@ -566,6 +567,7 @@ export type { TraceRecord };
  * ambient worker targets. `abs` must already be a resolved, ACL-checked path.
  */
 export function appendTrace(abs: string, record: TraceRecord): void {
+  requireManagedWriteOwnership();
   mkdirSync(dirname(abs), { recursive: true });
   appendFileSync(abs, `${JSON.stringify(record)}\n`, "utf8");
 }

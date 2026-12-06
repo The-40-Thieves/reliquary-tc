@@ -269,6 +269,46 @@ pub fn safe_read_note(abs: String, pinned: Option<PinnedDir>) -> napi::Result<Bu
     safe_io::read(&abs, pin_of(pinned)?.as_ref())
 }
 
+/// Same checked read, reading at most max_bytes + 1 and returning no bytes above the limit.
+#[cfg(unix)]
+#[napi]
+pub fn safe_read_note_bounded(
+    abs: String,
+    max_bytes: u32,
+    pinned: Option<PinnedDir>,
+) -> napi::Result<Option<Buffer>> {
+    safe_io::read_bounded(&abs, pin_of(pinned)?.as_ref(), max_bytes)
+}
+
+#[cfg(target_os = "linux")]
+static MANAGED_LEASE: std::sync::Mutex<Option<rustix::fd::OwnedFd>> = std::sync::Mutex::new(None);
+
+/// Hold an advisory Linux directory lease for the lifetime of the service process.
+#[cfg(target_os = "linux")]
+#[napi]
+pub fn hold_managed_vault_lease(abs: String) -> napi::Result<()> {
+    let unavailable = || napi::Error::from_reason("managed vault lease unavailable");
+    let mut held = MANAGED_LEASE.lock().map_err(|_| unavailable())?;
+    if held.is_some() {
+        return Err(unavailable());
+    }
+    *held = Some(safe_io::acquire_managed_lease(&abs)?);
+    Ok(())
+}
+
+/// Check the current directory against the held lease's directory identity.
+#[cfg(target_os = "linux")]
+#[napi]
+pub fn managed_vault_lease_matches(abs: String) -> napi::Result<bool> {
+    let held = MANAGED_LEASE
+        .lock()
+        .map_err(|_| napi::Error::from_reason("managed vault lease unavailable"))?;
+    match held.as_ref() {
+        Some(fd) => safe_io::managed_lease_matches(fd, &abs),
+        None => Ok(false),
+    }
+}
+
 /// Symlink-safe atomic write: walks to the parent following no symlink, writes a randomized
 /// O_EXCL|O_NOFOLLOW temp, then renames it onto the target. The parent directory must already exist.
 /// With `pinned`, the pinned directory must still be the directory it was pinned as (see `PinnedDir`).
@@ -518,7 +558,45 @@ mod safe_io {
         Ok(dir)
     }
 
-    pub fn read(abs: &str, pin: Option<&Pin>) -> Result<Buffer, Error> {
+    #[cfg(target_os = "linux")]
+    pub fn acquire_managed_lease(abs: &str) -> Result<OwnedFd, Error> {
+        use rustix::fs::{FlockOperation, flock};
+
+        let fd = open_managed_directory(abs)?;
+        flock(&fd, FlockOperation::NonBlockingLockExclusive)
+            .map_err(|_| denied("managed vault lease unavailable"))?;
+        Ok(fd)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn managed_lease_matches(held: &OwnedFd, abs: &str) -> Result<bool, Error> {
+        use rustix::fs::fstat;
+
+        let unavailable = || denied("managed vault lease unavailable");
+        let current = open_managed_directory(abs)?;
+        let leased = fstat(held).map_err(|_| unavailable())?;
+        let actual = fstat(&current).map_err(|_| unavailable())?;
+        Ok(leased.st_dev == actual.st_dev && leased.st_ino == actual.st_ino)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn open_managed_directory(abs: &str) -> Result<OwnedFd, Error> {
+        let unavailable = || denied("managed vault lease unavailable");
+        if !abs.starts_with('/') {
+            return Err(unavailable());
+        }
+        let comps = components(abs).map_err(|_| unavailable())?;
+        let parent = open_parent(&comps, None).map_err(|_| unavailable())?;
+        openat(
+            &parent,
+            comps[comps.len() - 1],
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(|_| unavailable())
+    }
+
+    fn open_read(abs: &str, pin: Option<&Pin>) -> Result<(std::fs::File, u64), Error> {
         let comps = components(abs)?;
         let parent = open_parent_with(&comps, pin, false, true)?;
         let leaf = comps[comps.len() - 1];
@@ -531,7 +609,7 @@ mod safe_io {
             Mode::empty(),
         )
         .map_err(|e| read_open_error(e, "refusing symlinked or missing file".into()))?;
-        let mut file = std::fs::File::from(fd);
+        let file = std::fs::File::from(fd);
         let meta = file
             .metadata()
             .map_err(|e| read_fault(e.raw_os_error().unwrap_or(0)))?;
@@ -541,10 +619,32 @@ mod safe_io {
         if meta.nlink() > 1 {
             return Err(denied("refusing a hard-linked file (inode aliasing)"));
         }
-        let mut buf = Vec::with_capacity(meta.len() as usize);
+        Ok((file, meta.len()))
+    }
+
+    pub fn read(abs: &str, pin: Option<&Pin>) -> Result<Buffer, Error> {
+        let (mut file, len) = open_read(abs, pin)?;
+        let mut buf = Vec::with_capacity(len as usize);
         file.read_to_end(&mut buf)
             .map_err(|e| read_fault(e.raw_os_error().unwrap_or(0)))?;
         Ok(buf.into())
+    }
+
+    pub fn read_bounded(
+        abs: &str,
+        pin: Option<&Pin>,
+        max_bytes: u32,
+    ) -> Result<Option<Buffer>, Error> {
+        let (file, len) = open_read(abs, pin)?;
+        let limit = u64::from(max_bytes);
+        if len > limit {
+            return Ok(None);
+        }
+        let mut buf = Vec::with_capacity(len as usize);
+        file.take(limit + 1)
+            .read_to_end(&mut buf)
+            .map_err(|e| read_fault(e.raw_os_error().unwrap_or(0)))?;
+        Ok((buf.len() as u64 <= limit).then(|| buf.into()))
     }
 
     static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -987,6 +1087,31 @@ mod safe_io_tests {
 
     fn s(p: &std::path::Path) -> String {
         p.to_str().unwrap().to_string()
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn managed_vault_lease_has_one_holder_until_release() {
+        let d = scratch();
+        let first = safe_io::acquire_managed_lease(&s(&d)).unwrap();
+        assert!(safe_io::acquire_managed_lease(&s(&d)).is_err());
+        drop(first);
+        let next = safe_io::acquire_managed_lease(&s(&d)).unwrap();
+        drop(next);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn managed_vault_lease_matches_only_the_held_directory() {
+        let first = scratch();
+        let second = scratch();
+        let held = safe_io::acquire_managed_lease(&s(&first)).unwrap();
+        assert!(safe_io::managed_lease_matches(&held, &s(&first)).unwrap());
+        assert!(!safe_io::managed_lease_matches(&held, &s(&second)).unwrap());
+        drop(held);
+        fs::remove_dir_all(&first).unwrap();
+        fs::remove_dir_all(&second).unwrap();
     }
 
     #[test]

@@ -70,3 +70,16 @@ export function narrowToTokenScopes(
   for (const t of tokenScopes) if (grantsScope(personaScopes, t)) out.add(t);
   return out;
 }
+
+export function asPersonaGrantMatches(
+  persona: string,
+  requestedVault: string | undefined,
+  personas: PersonasConfig | undefined,
+  tokenScopes: ReadonlySet<string>,
+  expected: { vaultId: string | undefined; scopes: ReadonlySet<string> },
+): boolean {
+  const current = resolvePersona(persona, requestedVault, personas);
+  if (!current.ok || current.resolution.vaultId !== expected.vaultId) return false;
+  const scopes = narrowToTokenScopes(current.resolution.scopes, tokenScopes);
+  return scopes.size === expected.scopes.size && [...scopes].every((s) => expected.scopes.has(s));
+}

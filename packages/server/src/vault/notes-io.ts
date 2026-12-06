@@ -6,24 +6,18 @@
 // note and Obsidian's watcher sees a single replace, and the temp open is exclusive +
 // no-follow on a randomized name so a planted symlink cannot hijack the write (H-4).
 import {
-  type BigIntStats,
   closeSync,
   constants,
   existsSync,
-  fstatSync,
   linkSync,
-  lstatSync,
   openSync,
   readFileSync,
-  readlinkSync,
-  readSync,
   renameSync,
   rmSync,
-  type Stats,
   statSync,
   unlinkSync,
 } from "node:fs";
-import { basename, dirname, join, normalize, relative, sep } from "node:path";
+import { basename, dirname, join, relative, sep } from "node:path";
 import {
   err,
   ReliquaryTcError,
@@ -35,8 +29,8 @@ import { enforceMemoryDefenseOnNoteWrite } from "../util/memory-defense";
 import { redactSecrets } from "../util/redact";
 import { recordPathOp } from "./acl-audit";
 import { vaultDetailPath } from "./folder-links";
+import { notifyManagedWrite, requireManagedWriteOwnership } from "./managed-write-ownership";
 import {
-  type NativeVaultIo,
   nativeIo,
   nativeOpen,
   nativeVaultIo,
@@ -44,163 +38,15 @@ import {
   probePath,
   refuseJsThroughPin,
 } from "./native-io";
-import { readIo, readIoError } from "./native-read-error";
-import {
-  assertPinnedFolderNames,
-  verifyWalkedDirectories,
-  walkDirectoriesNoFollow,
-} from "./no-follow-walk";
-import { assertCreatableName, contentHash } from "./paths";
+import { assertPinnedFolderNames, walkDirectoriesNoFollow } from "./no-follow-walk";
+import { assertRegularSingleLink, enoentAt, openRegularRead, relativeEnoent } from "./note-read-io";
+import { assertCreatableName } from "./paths";
 import { O_NOFOLLOW, removeTemp, writeAll, writeTempFile } from "./temp-write";
 import { splitTrashName } from "./trash-name";
 import { gateNoteWrite, markBeforeNoteWrite, preflightNoteWrite } from "./write-gate";
 
-// O_NOFOLLOW and O_NONBLOCK are POSIX-only (undefined on Windows Node): 0 is a no-op there, and the
-// st_nlink inode check is the cross-platform guard.
-const O_NONBLOCK = constants.O_NONBLOCK ?? 0;
-
-// Prefer the native, symlink-safe, TOCTOU-free open when the compiled module is loaded: it follows
-// no symlink in any path component (vault/native-io.ts). Without it, the JS path lstats every
-// component and verifies the opened leaf's identity. That refuses stable links on every platform;
-// unlike openat, it cannot make the intermediate component checks atomic with the leaf open.
+export { readFileChecked, readNote, readNoteBounded, readNoteReviewText } from "./note-read-io";
 export { nativeVaultIo };
-
-function nativeRead(io: NativeVaultIo, abs: string): Buffer {
-  const { path, pinned } = nativeOpen(abs);
-  return io.safeReadNote(path, pinned);
-}
-
-const fallbackReadRefused = (message: string, abs: string): ReliquaryTcError =>
-  err.aclDenied(`safe open refused the path: ${message}`, { path: vaultDetailPath(abs) });
-
-function openRegularRead(abs: string): { fd: number; stat: BigIntStats } {
-  // O_NONBLOCK stops a swapped FIFO hanging the open; regular-file reads ignore it, so it stays set.
-  const fd = openSync(abs, constants.O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
-  try {
-    const stat = fstatSync(fd, { bigint: true });
-    if (!stat.isFile()) throw err.pathInvalid("not a regular file", { path: vaultDetailPath(abs) });
-    return { fd, stat };
-  } catch (e) {
-    closeSync(fd);
-    throw e;
-  }
-}
-
-const readWalkOptions = (abs: string) => ({
-  create: false,
-  onSymlink: (component: string): never => {
-    throw fallbackReadRefused(
-      `refusing symlinked or missing path component: ${JSON.stringify(component)}`,
-      abs,
-    );
-  },
-  onNotDirectory: (component: string): never => {
-    throw fallbackReadRefused(
-      `refusing symlinked or missing path component: ${JSON.stringify(component)}`,
-      abs,
-    );
-  },
-});
-
-/** An ENOENT that names the path relative to the vault: Node's own message carries the host path. */
-function enoentAt(detail: string, abs: string): NodeJS.ErrnoException {
-  const enoent = new Error(`ENOENT: ${detail} '${vaultDetailPath(abs)}'`) as NodeJS.ErrnoException;
-  enoent.code = "ENOENT";
-  return enoent;
-}
-
-/** `e` itself, unless it is Node's own ENOENT: then the vault-relative one. */
-function relativeEnoent(e: unknown, detail: string, abs: string): unknown {
-  const raw = !(e instanceof ReliquaryTcError) && (e as NodeJS.ErrnoException).code === "ENOENT";
-  return raw ? enoentAt(detail, abs) : e;
-}
-
-/** Classify a native refusal without following any component while deciding ENOENT vs refusal. */
-function mapNativeReadError(e: unknown, abs: string): never {
-  if ((e as Error)?.message?.startsWith("io:")) throw readIoError(e, abs);
-  // Classify the path the native open actually walked: under a configured pinned folder that is
-  // the real directory, not the alias spelling, so a missing note there stays ENOENT.
-  const path = normalize(nativeOpen(abs).path);
-  try {
-    walkDirectoriesNoFollow(dirname(path), readWalkOptions(path));
-    const leaf = lstatSync(path);
-    if (leaf.isSymbolicLink()) {
-      throw fallbackReadRefused("refusing symlinked or missing file", path);
-    }
-    if (!leaf.isFile()) {
-      throw err.pathInvalid("not a regular file", { path: vaultDetailPath(path) });
-    }
-  } catch (error) {
-    if (error instanceof ReliquaryTcError) throw error;
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      throw enoentAt("no such file, open", path);
-    }
-    throw fallbackReadRefused("native path classification failed", path);
-  }
-  throw fallbackReadRefused((e as Error).message, path);
-}
-
-/**
- * Open a JS-fallback read without following a stable symlink or junction in any component.
- * `refuseJsThroughPin` stays first so configured-folder callers retain its more specific message.
- * The opened-leaf identity check closes the lstat/open swap for the leaf; only the native openat
- * walk can make the intermediate checks and open one atomic descriptor-relative operation.
- */
-function fallbackOpen(abs: string): number {
-  const path = normalize(abs);
-  refuseJsThroughPin(path);
-  let ancestors: ReturnType<typeof walkDirectoriesNoFollow>;
-  let leaf: BigIntStats;
-  try {
-    ancestors = walkDirectoriesNoFollow(dirname(path), readWalkOptions(path));
-    leaf = lstatSync(path, { bigint: true });
-  } catch (error) {
-    throw relativeEnoent(error, "no such file, open", path);
-  }
-  if (leaf.isSymbolicLink()) {
-    throw fallbackReadRefused("refusing symlinked or missing file", path);
-  }
-  if (!leaf.isFile()) {
-    throw err.pathInvalid("not a regular file", { path: vaultDetailPath(path) });
-  }
-
-  let fd: number;
-  let opened: BigIntStats;
-  try {
-    ({ fd, stat: opened } = openRegularRead(path));
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ELOOP") {
-      throw fallbackReadRefused("refusing symlinked or missing file", path);
-    }
-    throw relativeEnoent(e, "no such file, open", path);
-  }
-  try {
-    if (opened.dev !== leaf.dev || opened.ino !== leaf.ino) {
-      throw fallbackReadRefused("file changed while opening", path);
-    }
-    if (process.platform === "linux") {
-      try {
-        if (normalize(readlinkSync(`/proc/self/fd/${fd}`)) !== path) {
-          throw fallbackReadRefused("opened file resolved to an unexpected path", path);
-        }
-        return fd;
-      } catch (e) {
-        if (e instanceof ReliquaryTcError) throw e;
-        // procfs is optional; fall through to the ancestor identity check when it is unavailable.
-      }
-    }
-    verifyWalkedDirectories(ancestors, (component) => {
-      throw fallbackReadRefused(
-        `path component changed while opening: ${JSON.stringify(component)}`,
-        path,
-      );
-    });
-    return fd;
-  } catch (e) {
-    closeSync(fd);
-    throw e;
-  }
-}
 
 export interface NoteStat {
   size: number;
@@ -215,81 +61,6 @@ export function noteExists(abs: string): { exists: boolean; type?: "file" | "fol
     return { exists: true, type: statSync(probe).isDirectory() ? "folder" : "file" };
   } catch {
     return { exists: false };
-  }
-}
-
-/** Fail closed on inode aliasing: a hard link (nlink > 1) could alias a file outside the folder ACL
- *  into an allowed path, which realpath cannot see (C-1b). fstat is on the OPEN fd: no TOCTOU. */
-function assertRegularSingleLink(fd: number, abs: string): Stats {
-  const st = fstatSync(fd);
-  if (!st.isFile()) throw err.pathInvalid("not a regular file", { path: vaultDetailPath(abs) });
-  if (st.nlink > 1)
-    throw err.aclDenied("refusing to read a hard-linked file (inode aliasing)", {
-      path: vaultDetailPath(abs),
-    });
-  return st;
-}
-
-export function readNote(abs: string): { raw: string; hash: string } {
-  if (nativeIo) {
-    try {
-      const raw = nativeRead(nativeIo, abs).toString("utf8");
-      return { raw, hash: contentHash(raw) };
-    } catch (e) {
-      mapNativeReadError(e, abs);
-    }
-  }
-  const fd = readIo(() => fallbackOpen(abs), abs);
-  try {
-    readIo(() => assertRegularSingleLink(fd, abs), abs);
-    const raw = readIo(() => readFileSync(fd, "utf8"), abs);
-    return { raw, hash: contentHash(raw) };
-  } finally {
-    closeSync(fd);
-  }
-}
-
-/** readNote with a byte ceiling: `raw` is null over `maxBytes`; the JS path reads at most one byte past it. */
-export function readNoteBounded(abs: string, maxBytes: number): { raw: string | null } {
-  if (nativeIo) {
-    try {
-      const buf = nativeRead(nativeIo, abs);
-      return { raw: buf.length > maxBytes ? null : buf.toString("utf8") };
-    } catch (e) {
-      mapNativeReadError(e, abs);
-    }
-  }
-  const fd = readIo(() => fallbackOpen(abs), abs);
-  try {
-    readIo(() => assertRegularSingleLink(fd, abs), abs);
-    const buf = Buffer.allocUnsafe(maxBytes + 1);
-    let n = 0;
-    while (n < buf.length) {
-      const got = readIo(() => readSync(fd, buf, n, buf.length - n, null), abs);
-      if (got === 0) break;
-      n += got;
-    }
-    return { raw: n > maxBytes ? null : buf.toString("utf8", 0, n) };
-  } finally {
-    closeSync(fd);
-  }
-}
-
-/** Binary read (attachments) with the same inode-aliasing guard as readNote. */
-export function readFileChecked(abs: string): Buffer {
-  if (nativeIo) {
-    try {
-      return nativeRead(nativeIo, abs);
-    } catch (e) {
-      mapNativeReadError(e, abs);
-    }
-  }
-  const fd = readIo(() => fallbackOpen(abs), abs);
-  try {
-    readIo(() => assertRegularSingleLink(fd, abs), abs);
-    return readIo(() => readFileSync(fd), abs);
-  } finally {
-    closeSync(fd);
   }
 }
 
@@ -311,6 +82,7 @@ function noteExistsConcurrently(): ReliquaryTcError {
  * Pure-JS residual: lstat and the later open are not one atomic step; the native path re-checks.
  */
 export function ensureDirNoFollow(dir: string, create = true): void {
+  if (create) requireManagedWriteOwnership();
   walkDirectoriesNoFollow(dir, {
     create,
     beforeCreate: (component) => assertCreatableName(component, component),
@@ -392,6 +164,7 @@ export function writeFileAtomic(
   createDirs = true,
   opts: WriteFileOpts = {},
 ): void {
+  requireManagedWriteOwnership();
   recordPathOp("write", abs);
   if (!opts.ungated) gateNoteWrite(abs, data);
   // Backstop for writers that skipped enforcePathAcl("write"): creating a Windows-hostile leaf name
@@ -408,6 +181,7 @@ export function writeFileAtomic(
   if (nativeMkdirs) assertPinnedFolderNames(path, pinned, nativeIo?.pinnedMkdir === true);
   else if (createDirs) ensureDirNoFollow(dirname(path));
   if (nativeIo && nativeWrite) {
+    notifyManagedWrite(pinned === undefined ? [abs] : undefined);
     try {
       nativeWrite(path, data, pinned, nativeMkdirs);
       return;
@@ -430,6 +204,7 @@ export function writeFileAtomic(
     throw relativeEnoent(e, "no such file or directory, open", abs);
   }
   try {
+    notifyManagedWrite([abs]);
     if (opts.exclusive) commitNoReplace(tmp, abs);
     else renameSync(tmp, abs);
   } catch (e) {
@@ -449,6 +224,7 @@ export function stageNoteWrite(
   createDirs: boolean,
   opts: WriteFileOpts = {},
 ): StagedWrite {
+  requireManagedWriteOwnership();
   const data = Buffer.from(content, "utf8");
   if (!opts.ungated) gateNoteWrite(abs, data);
   if (nativeIo && !pinnedWritesAvailable()) refuseJsThroughPin(abs);
@@ -466,10 +242,12 @@ export function stageNoteWrite(
   let settled = false;
   return {
     commit() {
+      requireManagedWriteOwnership();
       recordPathOp("write", abs);
       if (settled) throw new Error("staged write already settled");
       settled = true;
       try {
+        notifyManagedWrite([abs]);
         if (opts.exclusive) commitNoReplace(tmp, abs);
         else renameSync(tmp, abs);
       } catch (e) {
@@ -494,12 +272,15 @@ export function stageNoteWrite(
  */
 type SourceOp = "delete" | "write";
 export function moveNoReplace(fromAbs: string, toAbs: string, fromOp: SourceOp = "delete"): void {
+  requireManagedWriteOwnership();
   recordPathOp(fromOp, fromAbs);
   recordPathOp("write", toAbs);
   if (nativeIo?.safeRenameNoReplace) {
     try {
       const from = nativeOpen(fromAbs);
       const to = nativeOpen(toAbs);
+      const unpinned = from.pinned === undefined && to.pinned === undefined;
+      notifyManagedWrite(unpinned ? [fromAbs, toAbs] : undefined);
       nativeIo.safeRenameNoReplace(from.path, to.path, from.pinned, to.pinned);
       return;
     } catch (e) {
@@ -520,6 +301,7 @@ export function moveNoReplace(fromAbs: string, toAbs: string, fromOp: SourceOp =
     }
   }
   try {
+    notifyManagedWrite([fromAbs, toAbs]);
     linkSync(fromAbs, toAbs);
   } catch (e) {
     const code = (e as NodeJS.ErrnoException).code;
@@ -735,9 +517,11 @@ export function replaceDestination<T = void>(args: {
  * primitive a path through a pinned folder is refused (vault/native-io.ts).
  */
 export function hardDelete(abs: string): void {
+  requireManagedWriteOwnership();
   recordPathOp("delete", abs);
   if (nativeIo?.safeUnlink) {
     const { path, pinned } = nativeOpen(abs);
+    notifyManagedWrite(pinned === undefined ? [abs] : undefined);
     try {
       nativeIo.safeUnlink(path, pinned);
       return;
@@ -750,5 +534,6 @@ export function hardDelete(abs: string): void {
     }
   }
   refuseJsThroughPin(abs);
+  notifyManagedWrite([abs]);
   rmSync(abs, { force: true });
 }

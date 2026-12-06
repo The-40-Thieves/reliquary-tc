@@ -25,6 +25,19 @@ export function approvalDeliveryMessage(delivery: unknown): string | undefined {
   }
 }
 
+export type ApprovalUnavailable = "delivery_unsupported" | "form_not_declared";
+
+export function approvalUnavailableMessage(reason: unknown): string | undefined {
+  switch (reason) {
+    case "delivery_unsupported":
+      return "The current connection cannot deliver a native confirmation prompt.";
+    case "form_not_declared":
+      return "Form elicitation support was not established for this request.";
+    default:
+      return undefined;
+  }
+}
+
 /** THE-1082 fix round 2 (Codex cross-vendor review): shell-quote a value before it goes into the
  *  rendered command line. Neither `tool` nor `vault` is guaranteed shell-safe text: `ctx.vaultId`
  *  (`CallerContext`, `mcp/registry/types.ts`) is a plain `string`, sourced from the vault's

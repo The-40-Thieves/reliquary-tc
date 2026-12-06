@@ -35,16 +35,21 @@ import { createCopyNoteTool, createMoveNoteTool } from "./notes/move-copy";
 import { createReadNotesTool, createReadNoteTool } from "./notes/read";
 import { createReadResourcesTool } from "./notes/read-resources";
 import { createAppendNoteTool, createPatchNoteTool, createWriteNoteTool } from "./notes/write";
+import type { WriteNoteConfirmationObserver } from "./notes/write-plan";
 import type { M1Deps } from "./shared";
 
-export function buildNotesTools(deps: M1Deps, aclFor: VaultAclResolver): ToolDefinition[] {
+export function buildNotesTools(
+  deps: M1Deps,
+  aclFor: VaultAclResolver,
+  onWriteNoteConfirmationRequired?: WriteNoteConfirmationObserver,
+): ToolDefinition[] {
   return [
     createReadNoteTool(deps),
     createReadNotesTool(deps),
     createReadResourcesTool(deps, aclFor),
     createListNotesTool(deps),
     createNoteExistsTool(deps),
-    createWriteNoteTool(deps),
+    createWriteNoteTool(deps, onWriteNoteConfirmationRequired),
     createAppendNoteTool(deps),
     createPatchNoteTool(deps),
     createDeleteNoteTool(deps),

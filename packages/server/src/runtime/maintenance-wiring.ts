@@ -87,6 +87,8 @@ export interface MaintenanceWiringDeps {
    *  the legacy unpinned sweep (a unit test with no registry). */
   folderPins?: FolderPins;
   defaultTraceFolder: string;
+  /** Fresh managed deployments retain traces only in private cache storage. */
+  includeLegacyVaultTraces?: boolean;
   /** The auth registry, when this process opened one: the sweep persists elapsed signing-key
    *  grace windows through it. Absent -> that arm is not armed (no registry, nothing to reap). */
   authRegistry?: { reapRetired(): number; reapExpiredTokens?(): number };
@@ -165,11 +167,13 @@ export function configureMaintenance(scheduler: Scheduler, deps: MaintenanceWiri
     jobsFailedDays: deps.maintenance.jobsFailedRetentionDays,
     captureQueueRetentionDays: deps.maintenance.captureQueueRetentionDays,
     tracesDays: deps.retention.tracesDays,
-    // THE-737: sweep BOTH generations -- the cacheDir directory new sessions write to, and
-    // the legacy per-vault dirs that still hold pre-migration traces.
+    // Ordinary deployments sweep both generations. Managed deployments
+    // reserve legacy trace migration and cleanup for stopped-service provisioning.
     traceDirs: [
       resolveCacheTraceDir(deps.cacheDir),
-      ...resolveTraceDirs(deps.vaults, deps.defaultTraceFolder, deps.folderPins),
+      ...(deps.includeLegacyVaultTraces === false
+        ? []
+        : resolveTraceDirs(deps.vaults, deps.defaultTraceFolder, deps.folderPins)),
     ],
     ...(deps.edb !== undefined
       ? {

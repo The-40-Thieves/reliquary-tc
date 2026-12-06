@@ -57,6 +57,7 @@ export interface PasskeyDeps {
   browser: AsBrowser;
   log: (line: string) => void;
   clientIp: (c: Context) => string | undefined;
+  reviewAvailable?: (c: Context) => boolean;
 }
 
 export function mountAsPasskeys(app: Hono, deps: PasskeyDeps): void {
@@ -303,6 +304,7 @@ export function mountAsPasskeys(app: Hono, deps: PasskeyDeps): void {
       removeCsrf: browser.formToken(c, "passkey-remove", session),
       logoutCsrf: browser.formToken(c, "logout", session),
       fresh: fresh(session.createdAt),
+      reviewAvailable: deps.reviewAvailable?.(c) === true,
       credentials: listCredentials(db, session.sub).map((k) => ({
         id: k.credentialId,
         deviceType: k.deviceType,

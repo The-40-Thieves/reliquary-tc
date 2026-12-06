@@ -113,9 +113,10 @@ export function serveHono(
     });
   }
 
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const serverOptions = { ...NODE_SERVER_OPTIONS, ...opts.nodeServerOptions };
     const server = serve({ fetch, hostname, port: opts.port, serverOptions }, (info) => {
+      server.off("error", reject);
       resolve({
         port: info.port,
         close: () =>
@@ -128,6 +129,7 @@ export function serveHono(
           }),
       });
     });
+    server.once("error", reject);
   });
 }
 

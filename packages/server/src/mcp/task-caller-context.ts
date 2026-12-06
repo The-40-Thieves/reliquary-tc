@@ -84,6 +84,8 @@ export const CALLER_CONTEXT_DISPOSITION: Record<keyof CallerContext, Disposition
   persona: carried,
   authVerified: carried,
   authClient: carried,
+  reviewCaller: dropped("internal correlation of the live HTTP request, not a task credential"),
+  reviewDeliveryUnavailable: dropped("private delivery selection for the live request only"),
   claimedProvenance: carried,
   toolVisibility: carried,
   clientInfo: carried,

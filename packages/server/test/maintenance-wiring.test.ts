@@ -5,7 +5,7 @@
 // THE-585 is the cautionary case: three gauges were declared, registered a `# TYPE` line, and
 // emitted nothing at all for many releases, because the only wiring lived in the boot function.
 // "Registered" is not "emitting"; these tests assert the VALUE arrives.
-import { existsSync, mkdirSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { provisionCacheDb } from "../src/db/provision";
@@ -19,6 +19,7 @@ import { openMemoryDb } from "./helpers";
 import { makeTempDir, rmTemp } from "./tmp";
 
 const NOW = 10_000_000_000;
+const LEGACY_TRACE_FOLDER = ".obsidian-tc/traces";
 
 function freshDb(): Database {
   const db = openMemoryDb();
@@ -49,7 +50,7 @@ const baseDeps = (db: Database, morgiana: MorgianaEmitter) => ({
   },
   retention: { eventLogDays: 30, tracesDays: 30 },
   vaults: [] as { id: string; root: string }[],
-  defaultTraceFolder: ".obsidian-tc/traces",
+  defaultTraceFolder: LEGACY_TRACE_FOLDER,
   morgiana,
   eventVaultId: "v1",
   now: () => NOW,
@@ -169,6 +170,54 @@ describe("sweepTotal — every arm joins the total", () => {
       }),
     ).toBe(0);
   });
+});
+
+describe("configureMaintenance — trace storage separation", () => {
+  it.each([false, true])(
+    "prunes private cache traces with legacy pruning set to %s",
+    async (legacy) => {
+      const root = realpathSync(makeTempDir("trace-maintenance-"));
+      const db = freshDb();
+      const sched = new Scheduler();
+      vi.useFakeTimers();
+      try {
+        const vault = join(root, "vault");
+        const cacheDir = join(root, "cache");
+        const legacyTraceDir = join(vault, LEGACY_TRACE_FOLDER);
+        const oldTrace = join(legacyTraceDir, "sess_old.jsonl");
+        const cacheTrace = join(cacheDir, "traces", "sess_new.jsonl");
+        for (const [dir, file] of [
+          [legacyTraceDir, oldTrace],
+          [join(cacheDir, "traces"), cacheTrace],
+        ] as const) {
+          mkdirSync(dir, { recursive: true });
+          writeFileSync(file, "{}\n");
+          utimesSync(file, 1, 1);
+        }
+        const { m } = fakeMorgiana();
+        const reapOauthDb = vi.fn(() => 0);
+        const deps = {
+          ...baseDeps(db, m),
+          cacheDir,
+          vaults: [{ id: "v1", root: vault }],
+          includeLegacyVaultTraces: legacy,
+          reapOauthDb,
+        };
+        configureMaintenance(sched, deps);
+        sched.start();
+        await vi.advanceTimersByTimeAsync(61_000);
+        await sched.stop();
+        expect(existsSync(cacheTrace)).toBe(false);
+        expect(existsSync(oldTrace)).toBe(!legacy);
+        expect(reapOauthDb).toHaveBeenCalled();
+      } finally {
+        await sched.stop();
+        vi.useRealTimers();
+        db.close?.();
+        rmTemp(root);
+      }
+    },
+  );
 });
 
 describe("configureMaintenance — memory orphan sweep", () => {

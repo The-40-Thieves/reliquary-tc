@@ -6,6 +6,7 @@ import type { ErrorJSON } from "@the-40-thieves/reliquary-tc-shared";
 import { z } from "zod";
 import {
   approvalDeliveryMessage,
+  approvalUnavailableMessage,
   mintCommandFromDetails,
   REMOTE_APPROVAL_GUIDANCE,
   shellQuote,
@@ -154,11 +155,13 @@ function renderElicitInstruction(details: Record<string, unknown> | undefined): 
   const mintCondition = cancelled
     ? "Mint the token only after the user explicitly says yes."
     : "Do not mint the token without their explicit yes.";
+  const limitation = approvalUnavailableMessage(details?.approval_unavailable);
   const notObtained = cancelled
     ? "Approval was not obtained, so nothing was changed. This is not a refusal. " +
       (approvalDeliveryMessage(details?.approval_delivery) ??
         "No completed answer to the confirmation prompt came back.") +
-      "\n"
+      "\n" +
+      (limitation ? `${limitation}\n` : "")
     : "";
   if (typeof tool !== "string") {
     return (

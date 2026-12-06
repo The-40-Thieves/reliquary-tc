@@ -1,0 +1,42 @@
+---
+type: Changed
+---
+- **Document remote MCP write approval compatibility independently of connectivity.** The client guide separates server-supported approval behavior, reported failures and untested interactive clients, with a privacy-preserving evidence checklist. The HITL guide clarifies the legacy HTTP limitation and explains how to interpret refusal diagnostics.
+- Approval refusals now distinguish unsupported native confirmation delivery from form support not being established on the request. The diagnostics do not change authorization or confirmation requirements.
+- Native confirmation forms identify the vault affected by the operation alongside the target, when available.
+- Note overwrite confirmation forms identify the replacement effect, explicitly label empty replacements, and report the proposed UTF-8 size and, for bounded text, final line ending without including note bodies.
+- Confirmation forms preserve the beginning and end of long target labels, mark shortened or sanitized labels, and display a short identifying digest. Bounded replacement summaries also identify BOM, mixed line endings and Unicode display controls.
+- Add local CLI administration of recorded reviewer designations for existing vault-bound OAuth grants, with an explicit independent read grant and durable revocation history. Designations do not yet grant review access or enable browser approval.
+- Correlate verified vault-bound OAuth requests with their recorded grant internally, without changing existing authorization or approval decisions.
+- Recheck readable note versions immediately before governed persistence, refusing an observed stale version before snapshot or write effects. This does not make file replacement transactional against external writers.
+- Add an isolated Linux managed-vault deployment template and administrative preflight, separating vault files from private server state. Browser approval remains disabled.
+- Add an internal bounded, lossless UTF-8 review read with an optional Unix native primitive. Older native binaries report review unavailability; existing ordinary note reads and write confirmation are unchanged.
+- Add an internal exact replacement precondition to governed note persistence, comparing the target and both bounded versions after current content processing before effects. It does not confer confirmation or note-read authority.
+- Check the dedicated managed deployment's resolved configuration before runtime construction and refuse incompatible transport, identity, bridge, content-capture and selected mutation settings. This does not establish exclusive writer ownership or enable browser approval.
+- Restrict the dedicated managed service CLI to serving, authentication administration and basic help/version reporting, leaving ordinary deployments unchanged.
+- Require a native Linux process-lifetime advisory vault directory lease at dedicated managed startup, with no follower mode or JavaScript fallback. The trusted host must still exclude non-participating writers.
+- Keep scheduled trace retention in private cache storage for fresh managed deployments; legacy vault trace cleanup belongs to stopped-service provisioning. Ordinary deployments retain both trace cleanup paths.
+- Validate the dedicated Linux mount layout before acquiring the managed vault lease; this is a startup precondition, not host-side ownership attestation.
+- Bind internal review grant correlation and independent reviewer read-policy inspection to the verified OAuth resource. No review access or new confirmation authority is enabled.
+- Add internal immutable exact-replacement capture using bounded text and the existing readable note version. The capture does not authorize content access or perform any write.
+- Share ordinary note write planning without changing its confirmation requirement, and add internal bounded review history storage in the OAuth authority store. Decision lifecycle and browser approval remain disabled.
+- Require current account scope, grant persona and local client/callback registration evidence for internal review identity and reviewer read-policy checks, without changing ordinary OAuth authorization.
+- Recheck the original verified AS token's validity bound and signing-key eligibility during internal review identity correlation, without retaining bearer credentials.
+- Add private exact replacement preparation using the governed write plan and independent reviewer policy. This is an internal prerequisite; native confirmation and browser availability remain unchanged.
+- Verify current managed directory identities and mount layout at common synchronous storage mutation boundaries, preserving ordinary unmarked deployments. Host isolation and managed writer acceptance remain separate prerequisites.
+- Reserve terminal audit capacity at review-record admission, retain complete terminal histories and add internal interrupted-history recovery. Private pending storage applies bounded admission and expiry without accepting decisions or enabling browser approval.
+- Bound accepted review admissions across the original pending window, add terminal store shutdown and targeted private designation invalidation, and recover interrupted audit histories on owned managed service startup using SQLite WAL with full synchronization. Browser approval remains disabled.
+- Recheck the operator's idle session deadline and prepare separate, bounded user-verified passkey challenges for pending reviews. Challenge preparation neither accepts a decision nor permits execution.
+- Add private passkey assertion verification and credential-counter/audit transaction primitives, and require both requester note scopes in current review policy inspection. No approval credential or browser decision endpoint is enabled.
+- Add private account-scoped pending review invalidation for either requester or reviewer withdrawal. Live lifecycle integration and browser approval remain disabled.
+- Keep the private operator session binding after challenge expiry and invalidate pending review data when cleanup observes lost session authority. Browser approval remains disabled.
+- Add an internal read-only managed exact-effect consistency check requiring positive root ownership and the same current target and bounded replacement text. It is not an authorization or confirmation decision.
+- Retain the original private requester correlation lookup without a bearer credential; require matching current correlation at pending admission and cleanup. Full operation-policy revalidation and browser approval remain unavailable.
+- Re-resolve persona-bound requester vault and effective scope grants against the transport's configured persona map for private review correlation, without changing ordinary OAuth dispatch.
+- Recheck independent reviewer read-policy eligibility at private pending admission and cleanup using retained server policy inputs. No new confirmation prompt or decision route is enabled.
+- Add private note-scoped pending review invalidation for trusted mutation notifications. Live writer integration remains pending.
+- Coalesce identical outstanding private review comparisons without renewing the deadline or consuming another accepted admission. No decision reuse or browser delivery is enabled.
+- Add private requester-bound pending cancellation with mandatory terminal audit and ceremony cleanup. Transport integration remains pending.
+- Add private decline-only completion with single-use challenge verification, atomic credential-counter and terminal audit recording, and pending data cleanup. No approval or browser decision endpoint is enabled.
+- Suppress identical private declined comparisons during a provisional two-minute cooldown without retaining note bodies or granting execution authority.
+- Keep private pending reviews available through a backward clock step, a cancelled passkey prompt and a change of browser session by the same operator, and size the review history for a full retention window. Reviewer designations now require a requesting grant that can both read and write notes. Browser approval remains disabled.

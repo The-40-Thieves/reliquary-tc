@@ -49,8 +49,15 @@ import { anonymousGate, isAnonymousCandidate, mixedModeScopes } from "./anonymou
 import { corsMiddleware, corsOriginSet, type HttpAuthExtra } from "./cors";
 import { mountHealthz } from "./healthz";
 import { isHostAllowed, isOriginAllowed } from "./host-guard";
-import { type AuthRejectionDetail, bearer, resolveAuth } from "./http-auth";
+import {
+  type AuthRejectionDetail,
+  bearer,
+  createReviewIdentitySource,
+  resolveAuth,
+  resolveReviewRequester,
+} from "./http-auth";
 import { serveListenExtension } from "./http-listen-extensions";
+import { mountHttpReviewBrowser, type PrivateReviewBrowserOptions } from "./http-review-browser";
 import { ANONYMOUS_BODY_BOUNDS, AUTHENTICATED_BODY_BOUNDS, readMcpBody } from "./mcp-body";
 import { type ServerHandle, serveHono } from "./serve";
 import { mountVaultSyncWebhook, type VaultSyncWebhookOptions } from "./vault-sync-webhook";
@@ -117,6 +124,8 @@ export interface HttpAppOptions {
   /** oauth.db, the bundled authorization server's store (`auth.as`). Absent -> the operator routes
    *  (`/oauth/login`, `/oauth/setup`, ...) are not mounted. `wireTransports` supplies it. */
   oauthDb?: Database;
+  /** Internal browser composition seam for the managed lifecycle. */
+  privateReviewBrowser?: PrivateReviewBrowserOptions;
   /** The operator routes' revocation registry and reset audit (`auth.as`); `wireTransports` supplies both. */
   operator?: Pick<AsOperatorDeps, "registry" | "audit">;
   /** The server's cache directory: where the per-server secret that keys the HITL codec lives
@@ -247,6 +256,7 @@ function contextFromAuthInfo(
       authenticated: authInfo.extra?.anonymous !== true,
       ...(extra?.verified === true ? { authVerified: true } : {}),
       ...(extra?.authClient !== undefined ? { authClient: extra.authClient } : {}),
+      ...(extra?.reviewCaller !== undefined ? { reviewCaller: extra.reviewCaller } : {}),
       // CallerContext uses a concrete Set, rather than visibility's iterable.
       grantedScopes: new Set(visibility.grantedScopes),
       // Effective persona scopes are already resolved; carry the persona and visibility mask.
@@ -410,6 +420,7 @@ export function createHttpApp(opts: HttpAppOptions): HttpApp {
   // mode or jwt-without-key-source.
   const verifier: TokenVerifier | null =
     opts.verifier ?? buildJwtVerifier(opts.auth, opts.authRegistry, opts.oauthDb);
+  const reviewIdentity = createReviewIdentitySource(opts);
 
   // MCP 2025-11-25 / RFC 9728 Protected Resource Metadata (THE-278). Public, non-secret discovery,
   // served only when the operator configured a resource URI + authorization server(s). The document
@@ -440,9 +451,35 @@ export function createHttpApp(opts: HttpAppOptions): HttpApp {
   });
   // Operator identity first, so its unclaimed-server refusal guards the routes mounted after it.
   let asRouteDeps: AsRouteDeps | undefined;
+  let reviewBrowser: ReturnType<typeof mountHttpReviewBrowser>;
   if (opts.oauthDb !== undefined) {
     const secret = httpServerSecret(opts.cacheDir);
-    mountAsOperator(app, { auth: opts.auth, db: opts.oauthDb, secret, clientIp, ...opts.operator });
+    reviewBrowser = mountHttpReviewBrowser(
+      app,
+      opts.auth,
+      opts.oauthDb,
+      secret,
+      clientIp,
+      opts.privateReviewBrowser,
+      (c) =>
+        resolveReviewRequester(
+          c.req.header("authorization"),
+          opts.auth,
+          verifier,
+          opts.personas,
+          reviewIdentity,
+        ),
+    );
+    mountAsOperator(app, {
+      auth: opts.auth,
+      db: opts.oauthDb,
+      secret,
+      clientIp,
+      ...opts.operator,
+      ...(reviewBrowser
+        ? { browser: reviewBrowser.browser, reviewAvailable: reviewBrowser.available }
+        : {}),
+    });
     if (opts.authRegistry !== undefined) {
       asRouteDeps = {
         db: opts.oauthDb,
@@ -495,6 +532,7 @@ export function createHttpApp(opts: HttpAppOptions): HttpApp {
       opts.auth,
       verifier,
       opts.personas,
+      reviewIdentity,
     );
     // `auth.anonymousDiscovery: "list"`: ONLY a request that carried no bearer token at all can be
     // admitted for discovery (a bad token keeps its 401, so an expired one still triggers a refresh),
@@ -576,6 +614,7 @@ export function createHttpApp(opts: HttpAppOptions): HttpApp {
         toolVisibility: authz.toolVisibility,
         verified: authz.verified,
         authClient: authz.authClient,
+        reviewCaller: authz.reviewCaller,
         surface: surfaceName,
         ...(authz.anonymous ? { anonymous: true } : {}),
       },
@@ -628,6 +667,7 @@ export function createHttpApp(opts: HttpAppOptions): HttpApp {
   // The handler is the APP's now; closing it is a shutdown concern. Resource updates travel on the
   // vault registry's `changes` bus, not `notify`, which nothing in production calls.
   const close = async (): Promise<void> => {
+    reviewBrowser?.close();
     closing.abort();
     await handler.close();
   };
@@ -657,19 +697,29 @@ export type HttpHandle = ServerHandle & {
  * bun-smoke/dual-http-servers.test.ts — both must actually be reachable from `bun test bun-smoke`;
  * see design note for the THE-730 gap where one of them was not.
  */
-export function startHttp(
+export async function startHttp(
   opts: HttpAppOptions & { host: string; port: number },
 ): Promise<HttpHandle> {
   const { app, notify, close } = createHttpApp(opts);
-  return serveHono(app, { host: opts.host, port: opts.port }).then((handle) => ({
+  let handle: ServerHandle;
+  try {
+    handle = await serveHono(app, { host: opts.host, port: opts.port });
+  } catch (error) {
+    await close();
+    throw error;
+  }
+  return {
     ...handle,
     notify,
     // Close the MCP handler BEFORE the socket: it aborts in-flight modern exchanges, and doing it
     // after would leave a `subscriptions/listen` stream holding a connection the server is trying
     // to shut down. Previously the handler was closed per request, so nothing owned this.
     close: async () => {
-      await close();
-      await handle.close();
+      try {
+        await close();
+      } finally {
+        await handle.close();
+      }
     },
-  }));
+  };
 }

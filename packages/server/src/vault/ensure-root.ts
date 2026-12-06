@@ -8,6 +8,7 @@
 // component fails EEXIST rather than being followed); anything already at the path is left alone.
 import { lstatSync, mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
+import { requireManagedWriteOwnership } from "./managed-write-ownership";
 
 export type EnsureVaultRootOutcome = "created" | "skipped";
 
@@ -45,6 +46,7 @@ export function ensureEnvVaultRoot(
   if (!parentStat.isDirectory()) return "skipped";
 
   try {
+    requireManagedWriteOwnership();
     mkdirSync(target, { mode: 0o750 });
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
