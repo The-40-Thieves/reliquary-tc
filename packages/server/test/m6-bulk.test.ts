@@ -199,6 +199,75 @@ describe("bulk_set_property", () => {
     expect(out.failed).toBe(1);
     expect(out.results.find((r) => !r.ok)?.error?.code).toBe("note_not_found");
   });
+
+  // GH #1648: a backfill whose value differs per note is one confirmed call, not one per value.
+  it("sets a different value on each note from `items`", async () => {
+    v = makeM6Vault({
+      files: { "a.md": "---\narea: old\n---\nA", "b.md": "B", "c.md": "C" },
+      register,
+    });
+    const out = data<{ succeeded: number; results: { path: string; prev_value: unknown }[] }>(
+      await v.callConfirmed("bulk_set_property", {
+        vault: "test",
+        key: "area",
+        items: [
+          { path: "a.md", value: "alpha" },
+          { path: "b.md", value: 7 },
+          { path: "c.md", value: null },
+        ],
+      }),
+    );
+    expect(out.succeeded).toBe(3);
+    expect(out.results.map((r) => r.path)).toEqual(["a.md", "b.md", "c.md"]);
+    expect(out.results[0]?.prev_value).toBe("old");
+    expect(v.read("a.md")).toContain("area: alpha");
+    expect(v.read("b.md")).toContain("area: 7");
+    expect(v.read("c.md")).toMatch(/area:( null)?\n/);
+  });
+
+  it.each([
+    ["both `paths` and `items`", { paths: ["a.md"], items: [{ path: "a.md", value: 2 }] }],
+    ["`items` with a shared `value`", { value: 1, items: [{ path: "a.md", value: 2 }] }],
+    ["neither `paths` nor `items`", { value: 1 }],
+    ["`paths` without a `value`", { paths: ["a.md"] }],
+    [
+      "the same path twice in `items`",
+      {
+        items: [
+          { path: "a.md", value: 1 },
+          { path: "a.md", value: 2 },
+        ],
+      },
+    ],
+  ])("refuses %s and writes nothing", async (_name, shape) => {
+    v = makeM6Vault({ files: { "a.md": "A" }, register });
+    const r = await v.callConfirmed("bulk_set_property", { vault: "test", key: "k", ...shape });
+    expect(errOf(r).code).toBe("validation_error");
+    expect(v.read("a.md")).toBe("A");
+  });
+
+  it("applies the folder ACL to every path in `items`", async () => {
+    v = makeM6Vault({
+      files: { "open.md": "O", "locked/a.md": "L" },
+      acl: { rules: [{ glob: "locked/**", scopes: ["admin:locked"] }] },
+      register,
+    });
+    const r = await v.callConfirmed(
+      "bulk_set_property",
+      {
+        vault: "test",
+        key: "k",
+        items: [
+          { path: "open.md", value: 1 },
+          { path: "locked/a.md", value: 2 },
+        ],
+      },
+      { grantedScopes: new Set(["read:notes", "write:notes", "bulk:notes"]) },
+    );
+    expect(errOf(r).code).toBe("acl_denied");
+    expect(v.read("locked/a.md")).toBe("L");
+    expect(v.read("open.md")).toBe("O");
+  });
 });
 
 describe("bulk throttle (token bucket)", () => {
