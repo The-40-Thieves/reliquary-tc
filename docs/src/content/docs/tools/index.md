@@ -236,9 +236,21 @@ behavior is unchanged. Optional arguments refine a scan:
   are compared by their spelling; a rename counts as a new path. The server does not store or
   authenticate a prior scan, and an incomplete baseline may over-report changes.
 
+- `include_attribution: true`: add `attribution`, one row per orphan on the returned page with
+  the last write the server recorded for it: `written_at`, `tool`, `writer` (with
+  `writer_source`: `verified` for a token-verified principal, `unauthenticated` for a label
+  nobody proved) and `agent` (what the client said about itself, which can be false). The fields
+  are null when no write was recorded, and an edit made outside the server is never seen. With
+  `group_by`, each group also carries `writers`, a count per writer over the whole result. This
+  needs `read:provenance` as well as `read:notes`; without it the call still succeeds and
+  `attribution_warning` says the data was left out. The lookup is one bounded pass over the
+  provenance chain, and `attribution_warning` also says when that budget ran out.
+
 All of these options work on the caller's readable graph, not the whole vault if access is
-restricted. Use `get_provenance` on an orphan for recorded writer and time information (requires
-`read:provenance` as well as `read:notes`).
+restricted. When it is, the result carries `scope_limited: true`: links from notes the caller
+cannot read are not counted, so some results may not be real orphans. The flag comes from the
+caller's own grants and says nothing about how much is hidden. Use `get_provenance` on an orphan
+for its full recorded history (requires `read:provenance` as well as `read:notes`).
 
 ## Property links (Obsidian parity)
 
@@ -351,6 +363,12 @@ suggested_action, tool, tool_args?, evidence? }`, where `tool` is the tool that 
 `duplicate_chunks`, `missing_sources`, `coverage_gap` (from the latest persisted gap report) and
 `near_duplicate`. A check that cannot run (no rollup yet, no embeddings) is listed under `skipped`
 instead of failing the call. `response_format: "concise"` drops `detail`, `tool_args` and `evidence`.
+An `orphan` proposal names the folder's own index note when the caller can read one (a note named
+like its folder, or an `index` or `README` note, in the orphan's folder or the nearest folder above it,
+never the vault root and never the generated wiki index): `tool` is `patch_note` and `tool_args` is a
+ready call that appends a link to the orphan. With no such note it points at `suggest_links`. A note
+matched by `ignore_link_sources` is never proposed.
+`orphans: { exclude, ignore_link_sources }` passes those two `find_orphans` filters to the check.
 
 **Access rules.** Both tools honour the read ACL (a note the caller cannot read behaves exactly like a
 missing one) and Obsidian's Excluded files: an excluded note still counts as a link target and as

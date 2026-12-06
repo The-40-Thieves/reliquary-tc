@@ -3,15 +3,23 @@
 // and links-tools.ts never import each other.
 import { VaultId, VaultPath } from "@the-40-thieves/reliquary-tc-shared";
 import { z } from "zod";
-import type { ToolDefinition } from "../../mcp/registry";
+import type { CallerContext, ToolDefinition } from "../../mcp/registry";
 import { DEFAULT_SCAN_LIMIT, nextOffsetCursor, offsetOf } from "../../util/paginate";
 import { drainYielding, type ScanSteps } from "../../util/scan-steps";
+import { readEnumerationUnrestricted } from "../../vault/acl-read-filter";
 import { statNote } from "../../vault/notes-io";
 import { normalizeVaultPath, resolveVaultPath } from "../../vault/paths";
 import { readRefusalShape } from "../read-refusals";
 import { ScanWarnings, scanWarningsShape } from "../scan-warnings";
 import { scanOrphansSteps } from "../wiki-scan";
 import { defineTool } from "./define";
+import {
+  type Attribution,
+  attributionShape,
+  loadAttribution,
+  WriterCounts,
+  WriterTally,
+} from "./orphans-attribution";
 import type { M1Deps } from "./shared";
 
 /** group_by=folder: one entry per top-level folder ("/" for notes at the vault root). `oldest` and
@@ -24,6 +32,8 @@ const FolderGroups = z.array(
     count: z.number().int(),
     oldest: z.string().nullable(),
     newest: z.string().nullable(),
+    /** include_attribution only: the last recorded writer of each orphan in the group, counted. */
+    writers: WriterCounts.optional(),
   }),
 );
 
@@ -36,8 +46,10 @@ export function* groupByFolderSteps(
   root: string,
   orphans: string[],
   byPattern = false,
+  writer?: Attribution["writer"],
 ): ScanSteps<FolderGroup[]> {
   const groups = new Map<string, FolderGroup>();
+  const tallies = new Map<string, WriterTally>();
   for (const p of orphans) {
     yield;
     const slash = p.indexOf("/");
@@ -59,7 +71,13 @@ export function* groupByFolderSteps(
       if (g.newest === null || mtime > g.newest) g.newest = mtime;
     }
     groups.set(key, g);
+    if (writer) {
+      const tally = tallies.get(key) ?? new WriterTally();
+      tally.add(writer(p));
+      tallies.set(key, tally);
+    }
   }
+  for (const [key, tally] of tallies) (groups.get(key) as FolderGroup).writers = tally.out();
   return [...groups.values()].sort(
     (a, b) =>
       b.count - a.count ||
@@ -77,7 +95,40 @@ const FindOrphansOutput = z.object({
   next_cursor: z.string().nullable(),
   orphans: z.array(z.string()),
   groups: FolderGroups.optional(),
+  ...attributionShape,
+  /** Set only from the caller's own grants: its read access does not cover the whole vault. */
+  scope_limited: z.literal(true).optional(),
 });
+
+/** The optional parts of the answer: groups, attribution and the scope hint. Groups cover the
+ *  whole result, so their writer counts do too; the attribution rows cover the page. */
+async function extrasFor(
+  deps: M1Deps,
+  ctx: CallerContext,
+  v: { id: string; root: string },
+  input: { group_by?: "folder" | "folder_pattern" | undefined; include_attribution: boolean },
+  orphans: string[],
+  page: string[],
+): Promise<Pick<z.infer<typeof FindOrphansOutput>, "groups" | "scope_limited" | AttributionKey>> {
+  const grouped = input.group_by !== undefined;
+  const attribution = input.include_attribution
+    ? await loadAttribution(deps, ctx, v, grouped ? orphans : page)
+    : undefined;
+  const steps = groupByFolderSteps(
+    v.root,
+    orphans,
+    input.group_by === "folder_pattern",
+    attribution?.writer,
+  );
+  return {
+    ...(grouped ? { groups: await drainYielding(steps, ctx.signal) } : {}),
+    ...(attribution?.rows ? { attribution: attribution.rows(page) } : {}),
+    ...(attribution?.warning ? { attribution_warning: attribution.warning } : {}),
+    ...(readEnumerationUnrestricted(ctx.acl, ctx.grantedScopes) ? {} : { scope_limited: true }),
+  };
+}
+
+type AttributionKey = keyof typeof attributionShape;
 
 export function buildOrphansTools(deps: M1Deps): ToolDefinition[] {
   return [
@@ -85,7 +136,7 @@ export function buildOrphansTools(deps: M1Deps): ToolDefinition[] {
       name: "find_orphans",
       domain: "links",
       description:
-        "Find notes that nothing else links to (optionally also requiring no outgoing links); a link in a property counts. A note whose frontmatter is not valid YAML does not fail the scan: its body is still read and it is named in `warnings`. group_by=folder adds `groups`: the orphan count and oldest/newest mtime per top-level folder, over the whole result.",
+        "Find notes that nothing else links to (optionally also requiring no outgoing links); a link in a property counts. A note whose frontmatter is not valid YAML does not fail the scan: its body is still read and it is named in `warnings`. group_by=folder adds `groups`: the orphan count and oldest/newest mtime per top-level folder, over the whole result. include_attribution adds `attribution`: for each orphan on the returned page, the last write this server recorded (written_at, tool, writer, and agent as the client reported it), or nulls when none was recorded; with group_by each group also gets `writers`, a count per writer. It needs read:provenance; without it the call still succeeds and `attribution_warning` says so. scope_limited=true means your read access does not cover the whole vault: links from notes you cannot read are not counted, so some results may not be real orphans.",
       inputSchema: z
         .object({
           vault: VaultId,
@@ -93,6 +144,10 @@ export function buildOrphansTools(deps: M1Deps): ToolDefinition[] {
           limit: z.number().int().positive().max(5000).default(DEFAULT_SCAN_LIMIT),
           cursor: z.string().optional(),
           require_no_outgoing: z.boolean().default(false),
+          include_attribution: z
+            .boolean()
+            .default(false)
+            .describe("Add the last recorded writer and write time per orphan on the page."),
           group_by: z
             .enum(["folder", "folder_pattern"])
             .optional()
@@ -149,13 +204,6 @@ export function buildOrphansTools(deps: M1Deps): ToolDefinition[] {
           ctx.signal,
         );
         const orphans = baseline ? scanned.filter((p) => !baseline.has(p)) : scanned;
-        const groups =
-          input.group_by !== undefined
-            ? await drainYielding(
-                groupByFolderSteps(v.root, orphans, input.group_by === "folder_pattern"),
-                ctx.signal,
-              )
-            : undefined;
         const skip = offsetOf(input.cursor);
         const page = orphans.slice(skip, skip + input.limit);
         const truncated = orphans.length > skip + input.limit;
@@ -167,7 +215,7 @@ export function buildOrphansTools(deps: M1Deps): ToolDefinition[] {
           truncated,
           next_cursor: nextOffsetCursor(skip, page.length, truncated),
           orphans: page,
-          ...(groups !== undefined ? { groups } : {}),
+          ...(await extrasFor(deps, ctx, v, input, orphans, page)),
         };
       },
     }),
