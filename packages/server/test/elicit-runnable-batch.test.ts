@@ -43,6 +43,49 @@ describe("localLaunchFor", () => {
   });
 });
 
+describe("a Windows launch", () => {
+  const win = (execPath: string, target: string) =>
+    localLaunchFor({
+      argv: ["bun", "C:appdistcli.js"],
+      execPath,
+      exists: () => true,
+      target,
+      platform: "win32",
+    });
+  const parts = { hash: "abc123", tool: "t", caller: "stdio" };
+
+  it("writes paths with forward slashes, so a plain path needs no quoting in any shell", () => {
+    const launch = win("C:Tools\bun.exe", "D:\vaultconfig.json");
+    expect(launch).toEqual({
+      command: ["C:/Tools/bun.exe", "C:/app/dist/cli.js"],
+      target: "D:/vault/config.json",
+      windows: true,
+    });
+    setLocalLaunch(launch);
+    expect(renderElicitMintCommand(parts)).toBe(
+      "C:/Tools/bun.exe C:/app/dist/cli.js elicit --hash abc123 --tool t --caller stdio " +
+        "--config D:/vault/config.json",
+    );
+  });
+
+  it("uses the PowerShell call operator when the executable has to be quoted", () => {
+    setLocalLaunch(win("C:Program Files\bun\bun.exe", "D:\vault"));
+    expect(renderElicitMintCommand(parts).startsWith("& 'C:/Program Files/bun/bun.exe' ")).toBe(
+      true,
+    );
+  });
+
+  it("leaves a POSIX path with a backslash in it alone", () => {
+    const launch = localLaunchFor({
+      argv: ["bun"],
+      execPath: "/opt/odd\name/bun",
+      exists: () => false,
+      platform: "linux",
+    });
+    expect(launch).toEqual({ command: ["/opt/odd\name/bun"] });
+  });
+});
+
 describe("recordLocalLaunch", () => {
   const env = {
     argv: ["bun", "/opt/app/dist/cli.js"],
