@@ -46,6 +46,9 @@ import { ConciseableExplainAnswerOutput } from "./schemas";
 
 /** Widest window the caller may ask to explain, so one call cannot walk the whole retrieval log. */
 const MAX_WINDOW_MS = 24 * 60 * 60 * 1000;
+/** Retrieval rows read per page, and the most one call reads while looking for rows it may keep. */
+const SCAN_PAGE = 200;
+const MAX_SCANNED_ROWS = 2000;
 
 interface RetrievalRow {
   chunk_id: string;
@@ -115,18 +118,16 @@ export function createExplainAnswerTool(deps: M7Deps): ToolDefinition {
           ? { clause: "r.session_id = ?", params: [input.session_id] as unknown[] }
           : { clause: "r.retrieved_at BETWEEN ? AND ?", params: [input.since, until] as unknown[] };
 
-      const rows = edb
-        .prepare(
-          `SELECT r.chunk_id, r.retrieved_at, r.surface_type, r.query_text, r.rank_in_results,
+      const page = edb.prepare(
+        `SELECT r.chunk_id, r.retrieved_at, r.surface_type, r.query_text, r.rank_in_results,
                   r.session_id, r.cited_in_response, r.citation_score, r.citation_state,
                   p.vault_id AS recorded_vault
              FROM chunk_retrievals r
              LEFT JOIN retrieval_policy p ON p.event_group = r.event_group
             WHERE ${scope.clause} AND r.caller IS ? AND (p.vault_id IS NULL OR p.vault_id = ?)
-            ORDER BY r.retrieved_at DESC, r.rank_in_results ASC
-            LIMIT ?`,
-        )
-        .all(...scope.params, ctx.caller, v.id, input.limit) as RetrievalRow[];
+            ORDER BY r.retrieved_at DESC, r.rank_in_results ASC, r.id ASC
+            LIMIT ? OFFSET ?`,
+      );
 
       // Resolve paths from the AUTHORED store. A chunk_id with no row here is genuinely gone
       // (the note was edited or deleted and re-chunked), which the lineage reports rather than
@@ -137,16 +138,28 @@ export function createExplainAnswerTool(deps: M7Deps): ToolDefinition {
         readableRel(ctx.acl, a, ctx.grantedScopes),
       );
       const retrievals: LineageRetrievalRow[] = [];
-      for (const { recorded_vault, ...r } of rows) {
-        const path = pathOf(r.chunk_id);
-        // Layer 0: vault. The log has no vault column; the search call's policy row carries it. A
-        // retrieval with no recorded vault counts only if its chunk resolves here, because an
-        // unresolved one cannot be told apart from another vault's chunk.
-        if (recorded_vault === null && path === null) continue;
-        // Layer 2: readability. An unreadable path is dropped entirely — never relabelled, never
-        // counted. `null` here means "no longer exists", which is a different claim.
-        if (path !== null && !readableIndexed(path)) continue;
-        retrievals.push({ ...r, path });
+      // Rows are dropped below, so the limit counts kept rows: read pages until it is met.
+      for (let offset = 0; offset < MAX_SCANNED_ROWS; offset += SCAN_PAGE) {
+        const rows = page.all(
+          ...scope.params,
+          ctx.caller,
+          v.id,
+          SCAN_PAGE,
+          offset,
+        ) as RetrievalRow[];
+        for (const { recorded_vault, ...r } of rows) {
+          if (retrievals.length >= input.limit) break;
+          const path = pathOf(r.chunk_id);
+          // Layer 0: vault. The log has no vault column; the search call's policy row carries it.
+          // A retrieval with no recorded vault counts only if its chunk resolves here, because an
+          // unresolved one cannot be told apart from another vault's chunk.
+          if (recorded_vault === null && path === null) continue;
+          // Layer 2: readability. An unreadable path is dropped entirely — never relabelled,
+          // never counted. `null` here means "no longer exists", which is a different claim.
+          if (path !== null && !readableIndexed(path)) continue;
+          retrievals.push({ ...r, path });
+        }
+        if (rows.length < SCAN_PAGE || retrievals.length >= input.limit) break;
       }
 
       const episodes = edb
