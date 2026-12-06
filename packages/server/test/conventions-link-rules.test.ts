@@ -124,7 +124,11 @@ describe("which links each rule judges", () => {
     ["no link to the folder's index note", "see [[target]] and [[Other]]", [PARENT]],
     ["a link in a parent property", '---\nup: "[[far]]"\n---\nbody', []],
     ["a link in another property", '---\nrelated: "[[far]]"\n---\nbody', [PARENT]],
-    ["a dangling link in a property", '---\nparent: "[[ghost]]"\n---\n', [["link_dangling", "ghost"]]],
+    [
+      "a dangling link in a property",
+      '---\nparent: "[[ghost]]"\n---\n',
+      [["link_dangling", "ghost"]],
+    ],
   ])("%s", async (_name, text, expected) => {
     expect(await judged("F/n.md", text)).toEqual(expected);
   });
@@ -150,7 +154,9 @@ describe("which links each rule judges", () => {
 const TREE = {
   "SCHEMA.md": ALL("block"),
   "Narrow/SCHEMA.md": links("    parent: [source]\n    severity: { dangling: warn }"),
-  "Free/SCHEMA.md": links("    style: null\n    dangling: true\n    parent: false\n    severity: null"),
+  "Free/SCHEMA.md": links(
+    "    style: null\n    dangling: true\n    parent: false\n    severity: null",
+  ),
 };
 const effectiveLinks = (r: ToolResult): unknown =>
   r.ok ? (r.data as { effective: { links?: unknown } }).effective.links : r.error.code;
@@ -235,7 +241,10 @@ describe("an edit is refused only for the bad links it adds", () => {
       ["link_dangling", "old-style.md"],
     ]);
     expect(flagsOf(kept).every((w) => w.level === "block")).toBe(true);
-    const appended = await hh.call("append_note", { path: "Strict/old.md", content: "And [[t]].\n" });
+    const appended = await hh.call("append_note", {
+      path: "Strict/old.md",
+      content: "And [[t]].\n",
+    });
     expect(targets(flagsOf(appended))).toHaveLength(3);
   });
 

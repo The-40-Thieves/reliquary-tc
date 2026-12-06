@@ -133,14 +133,12 @@ export class NoteNames {
   };
 }
 
-/** The names of every note the caller may read: one walk of the vault, so a caller keeps the result. */
-export function readableNoteNames(
+/** Every note the caller may read: one walk of the vault, so a caller keeps the result. */
+export function readableNotePaths(
   root: string,
   acl: FolderAcl | undefined,
   grantedScopes: Iterable<string>,
-): NoteNames {
+): string[] {
   const notes = drainSteps(walkVaultSteps(root, { extensions: [".md"] }));
-  return new NoteNames(
-    notes.filter((e) => readableEntry(acl, e, grantedScopes)).map((e) => e.relPath),
-  );
+  return notes.filter((e) => readableEntry(acl, e, grantedScopes)).map((e) => e.relPath);
 }

@@ -4,8 +4,8 @@ description: Set folder rules in SCHEMA.md, choose which violations block a writ
 ---
 
 A folder can declare rules for the notes in it: which frontmatter properties are required, which values
-and tags are allowed, how files are named, which note types and file types belong there, and how serious
-each violation is. The rules live in a `SCHEMA.md` file.
+and tags are allowed, how files are named, which note types and file types belong there, how notes link
+to each other, and how serious each violation is. The rules live in a `SCHEMA.md` file.
 A rule set marked `block` refuses a write that would add a violation. Every other violation is reported
 as a warning on the write's result.
 
@@ -143,6 +143,57 @@ caller cannot see is not reported. The rule lists the vault's notes once per cal
 costs time on a large vault. A move keeps its own name: the note is not compared with the place it left.
 A copy that keeps the name creates a second note of that name, and breaks the rule.
 
+### Links
+
+Use `conventions.links` to say how the notes in a folder link to other notes: <!-- config-path:ignore -->
+
+```yaml
+conventions:
+  version: 1
+  links:
+    style: wikilink
+    dangling: false
+    parent: true
+    severity:
+      dangling: block
+      "*": warn
+```
+
+| Key | What it does |
+| --- | --- |
+| `style` | `wikilink` means a link to another note must be a wikilink. A Markdown link to a note, such as `[text](note.md)`, breaks the rule (`link_not_wikilink`). |
+| `dangling` | `false` means every link to a note must resolve to a note (`link_dangling`). |
+| `parent` | `true` means every note needs a parent link (`link_parent_missing`): a link in its `up` or `parent` property, or a link to its folder's index note. A list of property names replaces `up` and `parent`. |
+| `severity` | `warn` or `block` for every link rule, or a map with `style`, `dangling`, `parent` and `"*"`. Defaults to `warn`. |
+
+A child layer replaces a rule or removes it: `style: null`, `dangling: true`, and `parent: false` or `[]`.
+
+The rules judge links in the note's body and in its properties. A link to a note is an internal link whose
+target has no file extension or ends in `.md`. These are never judged:
+
+- an external URL such as `https://example.com` or `mailto:`, and an anchor in the same note (`[top](#top)`);
+- a link or embed of an attachment, which is any target with another extension (`![[diagram.png]]`,
+  `[spec](spec.pdf)`), whether or not the file exists;
+- a link inside a fenced code block or inline code.
+
+A folder's index note is the note named like its folder (`Projects/Projects.md`), or `index.md` or `README.md` <!-- config-path:ignore -->
+in it, in any case. An index note needs no parent link itself. A link in a parent property counts even when its
+target does not exist; `dangling: false` covers that.
+
+`dangling` and the index-note half of `parent` resolve a link the way Obsidian does, by path or by note name,
+over the notes the caller may read. A link to a note the caller cannot read is reported exactly like a link to
+a note that does not exist, so neither a warning nor a refused write reveals a hidden note. The two rules
+list the vault's notes once per call that needs them, which costs time on a large vault. `style` needs no
+listing. A note may link to itself, and in one `bulk_create_notes` call a note may link to a note created
+earlier in the same call, but not to one created later.
+
+Each warning of `style` and `dangling` names one link target in `values`. That target is the identity of the
+violation: an edit that keeps a bad link passes a `block` rule, and an edit that adds a link to a different bad
+target is refused. `parent` has one violation per note.
+
+Not checked yet: whether an index note lists every note in its folder, and what a rename does to links and
+aliases. `move_note` already rewrites the links that point at a moved note.
+
 ### Worked example: a child folder relaxes its parent
 
 The vault root `SCHEMA.md` sets the rules for the whole vault:
@@ -217,6 +268,9 @@ its value; the note's type is not part of the identity. So:
   `block` rule passes, and so does moving it to another folder under the same rule with its name unchanged.
   Creating a note with such a name, or renaming any note to one (also from another name that broke the rule),
   is refused.
+- **Link rules are identified by the link target.** Editing a note that already has a bad link passes. Adding
+  a link to another bad target is refused, and so is moving or copying a note with bad links into a folder
+  whose `block` rule its source folder did not have.
 
 ### Moves and copies
 
@@ -293,6 +347,7 @@ caller cannot read; for `restore_note`; and when a gate fault failed open.
 
 To find violations across a folder, run `lint_wiki` with `checks: ["conventions"]`. Each note with a violation gets
 a `conventions` proposal. A note whose name or folder breaks a rule gets a proposal to rename or move it with
-`move_note`; nothing is renamed automatically. Proposals for notes with a blocking violation come first, and their `detail` says how many
+`move_note`; nothing is renamed automatically. A note that breaks a link rule gets a proposal to fix its links
+with `patch_note`; no link is rewritten automatically. Proposals for notes with a blocking violation come first, and their `detail` says how many
 violations are blocking, for example `2 folder convention(s) broken (1 blocking): ...`. A layer with problems gets a
 separate `conventions_file` proposal. Run it with `checks: ["conventions_file"]` if you want only the layer problems.

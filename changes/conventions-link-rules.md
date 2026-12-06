@@ -1,0 +1,4 @@
+---
+type: Added
+---
+- **Folder conventions can now govern links.** In a `SCHEMA.md` `conventions:` block, `links.style: wikilink` flags a Markdown link to another note, `links.dangling: false` flags a link that resolves to no note, and `links.parent` requires every note to carry a parent link: a link in its `up` or `parent` property (or the properties you list), or a link to its folder's index note. The rules inherit like the other rule groups, are reported as `warn` or refuse the write as `block` through `links.severity`, are checked on creates, edits, moves, copies and the bulk tools, and appear in `get_conventions` and the `lint_wiki` conventions sweep. External URLs, attachments and links inside code are not judged. A link to a note the caller cannot read is reported exactly like a link to a note that does not exist. An edit that keeps a bad link passes a `block` rule; an edit that adds one is refused.

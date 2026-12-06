@@ -268,6 +268,20 @@ describe("what a write already had is not counted again", () => {
     expect(itemErrors(r)).toEqual([undefined, "convention_blocked"]);
   });
 
+  it("a link resolves to a note the same bulk call created before it, not to one it creates after", async () => {
+    const v = vaultFor(CASES[5] as RuleCase, "block");
+    const r = await v.callConfirmed("bulk_create_notes", {
+      vault: "test",
+      items: [
+        { path: "Strict/first.md", content: "x\n" },
+        { path: "Strict/second.md", content: "[[first]]\n" },
+        { path: "Strict/third.md", content: "[[fourth]]\n" },
+        { path: "Strict/fourth.md", content: "y\n" },
+      ],
+    });
+    expect(itemErrors(r)).toEqual([undefined, undefined, "convention_blocked", undefined]);
+  });
+
   it("a name only a note the caller cannot read has is not reported", async () => {
     const v = vaultOf(
       { "Strict/SCHEMA.md": unique.rules("block"), "Secret/taken.md": "s\n" },

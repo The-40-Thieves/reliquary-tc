@@ -4,6 +4,7 @@ import { MAX_SCAN_WARNINGS } from "../util/scan-caps";
 import { parseNoteLenient } from "../vault/frontmatter";
 import { normalizeVaultPath } from "../vault/paths";
 import { compileFilenamePattern } from "./filename-pattern";
+import { PARENT_PROPERTIES } from "./links";
 import {
   CONVENTIONS_KEY,
   CONVENTIONS_VERSION,
@@ -22,7 +23,9 @@ const KNOWN_TOP = new Set([
   "searchable",
   "placement",
   "filenames",
+  "links",
 ]);
+const KNOWN_LINKS = new Set(["style", "dangling", "parent", "severity"]);
 const KNOWN_FILENAMES = new Set(["pattern", "unique", "severity"]);
 const KNOWN_PLACEMENT = new Set(["types", "severity", "allowed_types", "file_types"]);
 const KNOWN_FRONTMATTER = new Set(["type_key", "required", "values", "severity", "types"]);
@@ -267,19 +270,59 @@ function parseFilenames(raw: unknown, layer: ConventionsLayer, warnings: string[
   if (raw.unique === null || typeof raw.unique === "boolean") layer.filenameUnique = !!raw.unique;
   else if (raw.unique !== undefined)
     warnings.push("`conventions.filenames.unique` must be true or false; ignored");
+  const severity = groupSeverity(raw.severity, "filenames", "pattern/unique", warnings);
+  if (severity !== undefined) layer.filenameSeverity = severity;
+}
+
+/** The `severity:` of a rule group: one level for all its rules (`"*"`), or a map of rule to level.
+ *  Undefined when it sets nothing. */
+function groupSeverity(
+  raw: unknown,
+  group: string,
+  rules: string,
+  warnings: string[],
+): Record<string, Severity | null> | undefined {
+  const where = `\`conventions.${group}.severity\``;
   const severity = nullMap<Severity | null>();
-  if (isRecord(raw.severity))
-    parseSeverity(raw.severity, "`conventions.filenames.severity`", severity, warnings);
-  else if (raw.severity === null) severity["*"] = null;
-  else if (raw.severity !== undefined) {
-    const level = SEVERITIES.find((s) => s === scalarText(raw.severity)?.toLowerCase());
+  if (isRecord(raw)) parseSeverity(raw, where, severity, warnings);
+  else if (raw === null) severity["*"] = null;
+  else if (raw !== undefined) {
+    const level = SEVERITIES.find((s) => s === scalarText(raw)?.toLowerCase());
     if (level !== undefined) severity["*"] = level;
-    else
-      warnings.push(
-        "`conventions.filenames.severity` must be warn or block, or a map of pattern/unique to one; dropped",
-      );
+    else warnings.push(`${where} must be warn or block, or a map of ${rules} to one; dropped`);
   }
-  if (Object.keys(severity).length > 0) layer.filenameSeverity = severity;
+  return Object.keys(severity).length > 0 ? severity : undefined;
+}
+
+/** `links:` the link syntax notes use for each other (`style: wikilink`), whether a link may point
+ *  at no note (`dangling: false` forbids it), and the parent link every note needs (`parent: true`,
+ *  or the properties it may sit in). `null` removes an inherited rule. */
+function parseLinks(raw: unknown, layer: ConventionsLayer, warnings: string[]): void {
+  if (raw === undefined || raw === null) return;
+  if (!isRecord(raw)) {
+    warnings.push("`conventions.links` must be a map; ignored");
+    return;
+  }
+  for (const key of Object.keys(raw))
+    if (!KNOWN_LINKS.has(key))
+      warnings.push(`\`conventions.links.${key}\` is not supported yet; ignored`);
+  if (raw.style === null) layer.linkStyle = null;
+  else if (scalarText(raw.style)?.toLowerCase() === "wikilink") layer.linkStyle = "wikilink";
+  else if (raw.style !== undefined)
+    warnings.push("`conventions.links.style` must be wikilink; ignored");
+  if (raw.dangling === null || typeof raw.dangling === "boolean")
+    layer.danglingLinks = raw.dangling !== false;
+  else if (raw.dangling !== undefined)
+    warnings.push("`conventions.links.dangling` must be true or false; ignored");
+  const parent =
+    typeof raw.parent === "boolean"
+      ? raw.parent
+        ? PARENT_PROPERTIES
+        : []
+      : textList(raw.parent, "`conventions.links.parent`", warnings, SCHEMA_LIMITS.fieldsPerType);
+  if (parent !== undefined) layer.linkParent = parent;
+  const severity = groupSeverity(raw.severity, "links", "style/dangling/parent", warnings);
+  if (severity !== undefined) layer.linkSeverity = severity;
 }
 
 /** Parse one SCHEMA.md's text. `path` is recorded on the layer and is diagnostic-only. Warnings are
@@ -340,6 +383,7 @@ function parseLayer(text: string, path: string): ParsedConventionsLayer {
     types: nullMap(),
   };
   parseFilenames(block.filenames, layer, warnings);
+  parseLinks(block.links, layer, warnings);
   if (block.placement !== undefined) parsePlacement(block.placement, layer, warnings);
   const frontmatter = block.frontmatter;
   const searchable = textList(

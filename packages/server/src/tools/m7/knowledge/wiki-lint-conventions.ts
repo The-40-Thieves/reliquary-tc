@@ -3,6 +3,7 @@
 // once. The scan returns plain proposals; wiki-lint.ts is their only caller, so this module never imports
 // it.
 import { checkNote, judges } from "../../../conventions/check";
+import { hasLinkRules } from "../../../conventions/links";
 import { NoteNames } from "../../../conventions/naming";
 import { type ConventionsScope, resolveConventions } from "../../../conventions/resolve";
 import {
@@ -13,6 +14,12 @@ import {
 import { capWarningsOut, MAX_SCAN_WARNINGS } from "../../../util/scan-caps";
 import type { ScanSteps } from "../../../util/scan-steps";
 import { type Frontmatter, parseNoteLenient } from "../../../vault/frontmatter";
+import {
+  buildVaultIndex,
+  extractNoteLinks,
+  resolveTarget,
+  type VaultIndex,
+} from "../../../vault/links";
 import { isValidTag } from "../../../vault/tags";
 import type { ReadRefusals } from "../../read-refusals";
 import { readableNotesSteps } from "../../wiki-scan";
@@ -78,11 +85,14 @@ function noteProposal(
   const misnamed = has("filename_pattern", "filename_not_unique");
   const misplaced =
     misnamed || has("placement_not_allowed", "type_not_allowed_here", "file_type_not_allowed");
+  const mislinked = has("link_not_wikilink", "link_dangling", "link_parent_missing");
   const fixFirst = misnamed
     ? "Rename the note with move_note so its file name follows the folder's conventions (get_conventions lists them), then re-run lint_wiki."
     : misplaced
       ? "Review the destination folder's conventions and move the note to an allowed folder, then re-run lint_wiki."
-      : "Fix the frontmatter to match the folder's conventions (get_conventions lists them), then re-run lint_wiki.";
+      : mislinked
+        ? "Fix the note's links to match the folder's conventions (get_conventions lists them): write links to notes as wikilinks, point each at a note that exists, and add the parent link. Then re-run lint_wiki."
+        : "Fix the frontmatter to match the folder's conventions (get_conventions lists them), then re-run lint_wiki.";
   return {
     kind: "conventions",
     subject: path,
@@ -91,7 +101,7 @@ function noteProposal(
       blocking > 0
         ? `${fixFirst} Edits that keep these violations still pass; an edit that adds a violation marked block, including a different disallowed value, is refused (convention_blocked).`
         : fixFirst,
-    tool: fix?.tool ?? (misplaced ? "move_note" : "update_frontmatter"),
+    tool: fix?.tool ?? (misplaced ? "move_note" : mislinked ? "patch_note" : "update_frontmatter"),
     ...(fix ? { tool_args: fix.tool_args } : {}),
     evidence: { warnings: kept, ...(warnings_omitted ? { warnings_omitted } : {}) },
   };
@@ -144,8 +154,13 @@ export function* conventionsScanSteps(
   const inScope = (p: string): boolean =>
     folder === undefined || folder === "" || p.startsWith(`${folder}/`);
   const paths = yield* readableNotesSteps(scope.root, scope.acl, scope.grantedScopes, folder);
-  // The unique-name rule is vault-wide: a lint of one folder lists the whole vault's names, once.
+  // The unique-name rule and link resolution are vault-wide: a lint of one folder lists the whole
+  // vault's notes, once, and only when a rule that needs them is set.
+  let all: string[] | undefined;
   let names: NoteNames | undefined;
+  let index: VaultIndex | undefined;
+  const resolve = (target: string): string | undefined =>
+    index === undefined ? undefined : resolveTarget(index, target).target_path;
   for (const rel of paths) {
     yield;
     if (!keep(rel)) continue;
@@ -166,14 +181,18 @@ export function* conventionsScanSteps(
       if (!judges(eff, rel)) continue;
       const raw = refusals.readBounded(scope.root, rel, NOTE_MAX_BYTES);
       if (raw === null) continue;
-      const fm = parseNoteLenient(raw, rel).frontmatter;
-      if (eff.filenameUnique && names === undefined)
-        names = new NoteNames(
+      const note = parseNoteLenient(raw, rel);
+      const fm = note.frontmatter;
+      const linked = hasLinkRules(eff);
+      if ((eff.filenameUnique || linked) && all === undefined)
+        all =
           folder === undefined || folder === ""
             ? paths
-            : yield* readableNotesSteps(scope.root, scope.acl, scope.grantedScopes),
-        );
-      const warnings = checkNote(eff, rel, fm, names?.other);
+            : yield* readableNotesSteps(scope.root, scope.acl, scope.grantedScopes);
+      if (eff.filenameUnique && all !== undefined) names ??= new NoteNames(all);
+      if (linked && all !== undefined) index ??= buildVaultIndex(all);
+      const links = linked ? { links: extractNoteLinks(note), resolve } : undefined;
+      const warnings = checkNote(eff, rel, fm, names?.other, links);
       if (warnings.length === 0) continue;
       const proposal = noteProposal(scope.vaultId, rel, warnings, fm);
       // A note with a blocking violation is proposed before the warn-only ones: its fix is the one an edit needs.
