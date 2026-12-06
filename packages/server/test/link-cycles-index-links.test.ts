@@ -1,9 +1,8 @@
 // find_link_cycles `index_names` (Refs #1332): links between a folder's index note and the notes
 // in that folder or below are left out of the loops, so the loops worth fixing are not buried.
 import { afterEach, describe, expect, it } from "vitest";
+import { type CycleResult, rings, scanCycles } from "./link-cycles-test-helpers";
 import { makeTestVault, type TestVault } from "./m1-helpers";
-
-type Cycles = { total: number; cycles: string[][]; ignored_index_links?: number };
 
 const links = (...targets: string[]): string => targets.map((t) => `[[${t}]]`).join(" ");
 
@@ -21,14 +20,15 @@ function hubFolder(folder: string, index: string): Record<string, string> {
 let v: TestVault;
 afterEach(() => v?.cleanup());
 
-async function scan(files: Record<string, string>, input: Record<string, unknown> = {}) {
-  v = makeTestVault({ files });
-  const r = await v.call("find_link_cycles", { vault: "test", limit: 100, ...input });
-  if (!r.ok) throw new Error(JSON.stringify(r));
-  return r.data as Cycles;
+async function scan(
+  files: Record<string, string>,
+  input: Record<string, unknown> = {},
+): Promise<CycleResult> {
+  const run = await scanCycles(files, input);
+  v = run.v;
+  return run.d;
 }
 
-const rings = (d: Cycles): string[] => d.cycles.map((c) => c.slice(0, -1).join(" > ")).sort();
 const ONLY_NOTES = ["area/Alpha.md > area/Beta.md > area/Gamma.md"];
 
 describe("find_link_cycles: index_names", () => {

@@ -6,15 +6,12 @@ import { drainSteps } from "../src/util/scan-steps";
 
 type Graph = Map<string, Set<string>>;
 
-/** mulberry32: a small deterministic generator, uniform in [0, 1). */
+/** A linear congruential generator (Numerical Recipes constants), uniform in [0, 1). */
 function seeded(seed: number): () => number {
-  let a = seed >>> 0;
+  let state = seed >>> 0;
   return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 2 ** 32;
   };
 }
 

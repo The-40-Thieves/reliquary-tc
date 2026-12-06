@@ -1,9 +1,8 @@
 // find_link_cycles `property` (Refs #1332): loops in one frontmatter property's links, such as
 // `superseded_by`, where A replaced by B and B replaced by A is a data error.
 import { afterEach, describe, expect, it } from "vitest";
-import { makeTestVault, type TestVault } from "./m1-helpers";
-
-type Cycles = { total: number; cycles: string[][]; skipped_shorter: number };
+import { type CycleResult, rings, scanCycles } from "./link-cycles-test-helpers";
+import type { TestVault } from "./m1-helpers";
 
 const withProps = (props: Record<string, string[]>, body = ""): string => {
   const lines = Object.entries(props).map(
@@ -33,14 +32,12 @@ const FILES: Record<string, string> = {
 let v: TestVault;
 afterEach(() => v?.cleanup());
 
-async function scan(input: Record<string, unknown> = {}): Promise<Cycles> {
-  v = makeTestVault({ files: FILES });
-  const r = await v.call("find_link_cycles", { vault: "test", limit: 100, ...input });
-  if (!r.ok) throw new Error(JSON.stringify(r));
-  return r.data as Cycles;
+async function scan(input: Record<string, unknown> = {}): Promise<CycleResult> {
+  const run = await scanCycles(FILES, input);
+  v = run.v;
+  return run.d;
 }
 
-const rings = (d: Cycles): string[] => d.cycles.map((c) => c.slice(0, -1).join(" > ")).sort();
 const PROPERTY_LOOPS = ["Old A.md > Old B.md", "Ring A.md > Ring B.md > Ring C.md"];
 
 describe("find_link_cycles: property", () => {
