@@ -70,7 +70,7 @@ describe("a Windows launch", () => {
 
   it("uses the PowerShell call operator when the executable has to be quoted", () => {
     setLocalLaunch(win(String.raw`C:\Program Files\bun\bun.exe`, String.raw`D:\vault`));
-    expect(renderElicitMintCommand(parts).startsWith("& 'C:/Program Files/bun/bun.exe' ")).toBe(
+    expect(renderElicitMintCommand(parts).startsWith('& "C:/Program Files/bun/bun.exe" ')).toBe(
       true,
     );
   });
