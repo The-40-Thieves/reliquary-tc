@@ -77,7 +77,9 @@ describe("find_link_cycles: include_context", () => {
       text: "[[Prop C]]",
     });
   });
+});
 
+describe("find_link_cycles: include_context, which link is reported", () => {
   it("returns the first of several links to the same note and counts the rest in more", async () => {
     const d = await scan(
       ring(
@@ -108,7 +110,9 @@ describe("find_link_cycles: include_context", () => {
     expect(link).toMatchObject({ line: 5, text: "real [[Code B]]" });
     expect(link).not.toHaveProperty("more");
   });
+});
 
+describe("find_link_cycles: include_context, bounds", () => {
   it("gives context only to the loops on the returned page", async () => {
     const files = { ...POINTERS, ...ring("Zed", "[[Zed B]]\n", "[[Zed C]]\n", "[[Zed A]]\n") };
     const d = await scan(files, { limit: 1 });
@@ -141,7 +145,9 @@ describe("find_link_cycles: include_context", () => {
     expect(JSON.stringify(off)).toBe(JSON.stringify(withFlag));
     expect(Object.keys(without)).not.toContain("link_context");
   });
+});
 
+describe("find_link_cycles: include_context, access", () => {
   it("never takes text from a note the caller may not read", async () => {
     const d = await scan(
       {
@@ -159,7 +165,9 @@ describe("find_link_cycles: include_context", () => {
     expect(JSON.stringify(d)).not.toContain("TOPSECRET");
     expect(JSON.stringify(d)).not.toContain("private/");
   });
+});
 
+describe("find_link_cycles: include_context, with property", () => {
   it("in property mode the context is the property line", async () => {
     const files = ring(
       "Ring",
@@ -175,7 +183,7 @@ describe("find_link_cycles: include_context", () => {
       text: 'superseded_by: "[[Ring B]]"',
       property: "superseded_by",
     });
-    // Only the property's own links count: the `related` one is not one of the two more.
+    // Only the links written in the property count: the `related` one does not add to `more`.
     expect(contextOf(d, "Ring B.md")).toMatchObject({
       line: 3,
       property: "Superseded_By",
@@ -186,7 +194,9 @@ describe("find_link_cycles: include_context", () => {
     expect(contextOf(every, "Ring A.md")).toMatchObject({ line: 2, more: 1 });
     expect(contextOf(every, "Ring B.md")).toMatchObject({ line: 3, more: 2 });
   });
+});
 
+describe("find_link_cycles: include_context, with index_names", () => {
   it("with index_names the loops are the same and each gains its context", async () => {
     const files = {
       "docs/index.md": "[[docs/Page A]]\n",
@@ -209,7 +219,9 @@ describe("find_link_cycles: include_context", () => {
       "see [[docs/Page A]]",
     ]);
   });
+});
 
+describe("find_link_cycles: include_context, byte budget", () => {
   it("stops adding text at the byte budget and says so", async () => {
     const line = "é".repeat(LINK_CONTEXT_TEXT_CAP - 12);
     const files: Record<string, string> = {};
