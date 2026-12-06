@@ -248,9 +248,11 @@ the refusal names the server's own executable and the config or vault folder it 
 `reliquary-tc` is not on `PATH` or the config lives only in the server's environment. Any
 other caller is shown the short `reliquary-tc elicit …` form, with no local path. On Windows
 the paths are written with forward slashes so they need no quoting, and a path with a space
-is double-quoted, which Command Prompt, PowerShell and Git Bash all read. The one exception
-is an executable path that contains a space: it is given PowerShell's call operator
-(`& "…"`), so paste that form into PowerShell, or drop the `& ` in Command Prompt.
+is double-quoted, which Command Prompt, PowerShell and Git Bash all read. Two cases have no
+spelling that every shell reads: an executable path with a space (PowerShell needs the call
+operator, `& "…"`), and a path containing `$`, a backtick or `%` (single-quoted, so PowerShell
+and Git Bash do not expand it). For those the `confirm with:` line targets PowerShell and
+Git Bash, and a second line, `in Command Prompt:`, gives the spelling for `cmd.exe`.
 
 To confirm several refused calls at once, give one `--hash` per call. Every hash must have
 a raised request, or nothing is minted. The output is then one `<args_hash> <token>` line

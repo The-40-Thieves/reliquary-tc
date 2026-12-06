@@ -7,6 +7,7 @@ import { z } from "zod";
 import {
   approvalDeliveryMessage,
   approvalUnavailableMessage,
+  cmdMintCommandFromDetails,
   mintCommandFromDetails,
   REMOTE_APPROVAL_GUIDANCE,
   shellQuote,
@@ -178,6 +179,7 @@ function renderElicitInstruction(details: Record<string, unknown> | undefined): 
   // `tool` is sanitized the same way defensively, though it is registry-derived, never caller data.
   const safeTool = sanitizeDisplayText(tool);
   const command = mintCommandFromDetails(details);
+  const cmdCommand = cmdMintCommandFromDetails(details);
   const path = details?.path;
   const target = typeof path === "string" ? ` on ${JSON.stringify(sanitizeDisplayText(path))}` : "";
   return (
@@ -189,6 +191,7 @@ function renderElicitInstruction(details: Record<string, unknown> | undefined): 
     `${mintCondition}\n` +
     (cancelled ? `${REMOTE_APPROVAL_GUIDANCE}\n` : "") +
     `confirm with: ${command}` +
+    (cmdCommand ? `\nin Command Prompt: ${cmdCommand}` : "") +
     (command?.includes(" --config")
       ? ""
       : "\n(reads RELIQUARY_TC_CONFIG if set; otherwise add --config <path> or a vault/config path " +
