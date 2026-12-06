@@ -4,6 +4,7 @@
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import type { ErrorJSON } from "@the-40-thieves/reliquary-tc-shared";
 import { z } from "zod";
+import { describeConfirmationScope } from "./confirm-scope";
 import {
   approvalDeliveryMessage,
   approvalUnavailableMessage,
@@ -178,7 +179,10 @@ function renderElicitInstruction(details: Record<string, unknown> | undefined): 
   // `tool` is sanitized the same way defensively, though it is registry-derived, never caller data.
   const safeTool = sanitizeDisplayText(tool);
   const path = details?.path;
-  const target = typeof path === "string" ? ` on ${JSON.stringify(sanitizeDisplayText(path))}` : "";
+  const covered = describeConfirmationScope(details?.scope);
+  const target =
+    (typeof path === "string" ? ` on ${JSON.stringify(sanitizeDisplayText(path))}` : "") +
+    (covered !== undefined ? ` (${covered})` : "");
   return (
     notObtained +
     `This call needs the user's approval. Ask the user now whether to allow ${safeTool}${target}. ` +

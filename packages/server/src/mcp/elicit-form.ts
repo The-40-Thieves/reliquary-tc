@@ -26,6 +26,9 @@ import { type ErrorJSON, err, type MorgianaEventData } from "@the-40-thieves/rel
 import type { ElicitCodec, ElicitRequestState } from "../elicit-request-state";
 import { type HitlSource, recordHitlOffer } from "../hitl-telemetry";
 import { callerHash } from "../throttle";
+// THE-1106 fix round 1 (check:duplicate-exports): reuse tasks.ts's copy rather than declaring a
+// second one — this module and tasks.ts independently needed the SAME SEP-2575 fact.
+import { describeConfirmationScope } from "./confirm-scope";
 import {
   type ApprovalUnavailable,
   approvalDeliveryMessage,
@@ -33,8 +36,6 @@ import {
   mintCommandFromDetails,
   REMOTE_APPROVAL_GUIDANCE,
 } from "./elicit-command";
-// THE-1106 fix round 1 (check:duplicate-exports): reuse tasks.ts's copy rather than declaring a
-// second one — this module and tasks.ts independently needed the SAME SEP-2575 fact.
 import type { CallerContext } from "./registry";
 import { MODERN_PROTOCOL_VERSION } from "./tasks";
 
@@ -218,6 +219,7 @@ export function buildConfirmElicitationParams(
   proposedContentBytes?: number,
   proposedContentFinalLineEnding?: unknown,
   proposedContentDisplayFlags?: unknown,
+  scope?: unknown,
 ): {
   mode: "form";
   message: string;
@@ -233,6 +235,8 @@ export function buildConfirmElicitationParams(
   const safeName = JSON.stringify(sanitizeDisplayText(name));
   const vault = vaultId !== undefined ? ` (vault: ${summarizeConfirmTarget(vaultId)})` : "";
   const target = path !== undefined ? ` (target: ${summarizeConfirmTarget(path)})` : "";
+  const covered = describeConfirmationScope(scope);
+  const covers = covered !== undefined ? ` (covers: ${covered})` : "";
   const summary = replacementSummary(
     proposedContentBytes,
     proposedContentFinalLineEnding,
@@ -240,7 +244,7 @@ export function buildConfirmElicitationParams(
   );
   return {
     mode: "form",
-    message: `Confirm ${safeName}: this call changes vault content and needs approval${vault}${target}.${summary}`,
+    message: `Confirm ${safeName}: this call changes vault content and needs approval${vault}${target}${covers}.${summary}`,
     requestedSchema: {
       type: "object",
       properties: {
@@ -372,6 +376,7 @@ export async function offerInputRequired(
       proposed_content_bytes?: unknown;
       proposed_content_final_line_ending?: unknown;
       proposed_content_display_flags?: unknown;
+      scope?: unknown;
     };
   };
   const argsHash = details.details?.args_hash;
@@ -412,6 +417,7 @@ export async function offerInputRequired(
             : undefined,
           details.details?.proposed_content_final_line_ending,
           details.details?.proposed_content_display_flags,
+          details.details?.scope,
         ),
       },
     },
