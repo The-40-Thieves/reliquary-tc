@@ -110,6 +110,23 @@ describe("find_orphans include_attribution", () => {
     expect(rows.get("pub/a.md")).toMatchObject({ writer: null, written_at: null });
   });
 
+  it("a record that names a path without changing it is not that path's write", async () => {
+    const f = await make();
+    f.add({ paths: ["pub/a.md"], verified: { principal: "bob" }, ts: CLOCK0 + 10 });
+    f.add({
+      paths: [
+        { path: "pub/a.md", before: "aa", after: "aa" },
+        { path: "pub/b.md", before: "absent", after: "aa" },
+      ],
+      tool: "copy_note",
+      verified: { principal: "carol" },
+      ts: CLOCK0 + 20,
+    });
+    const rows = byPath(await orphans(f, { include_attribution: true, folder: "pub" }));
+    expect(rows.get("pub/a.md")).toMatchObject({ writer: "bob" });
+    expect(rows.get("pub/b.md")).toMatchObject({ writer: "carol", tool: "copy_note" });
+  });
+
   it("group_by adds writer counts per group over the whole result", async () => {
     const f = await make();
     seed(f);

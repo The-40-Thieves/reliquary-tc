@@ -153,6 +153,23 @@ describe("lint_wiki orphans options", () => {
     expect([...p.keys()].sort()).toEqual(["keep/a.md", "moc/list.md", "templates/t.md"]);
   });
 
+  it("never proposes an index note whose links the scan ignores", async () => {
+    const p = await orphanProposals(
+      {
+        files: {
+          "top/top.md": "# Top\n",
+          "top/daily/daily.md": "# Daily\n",
+          "top/daily/a.md": "a",
+          "lone/lone.md": "# Lone\n",
+          "lone/b.md": "b",
+        },
+      },
+      { orphans: { ignore_link_sources: ["top/daily/daily.md", "lone/**"] } },
+    );
+    expect(p.get("top/daily/a.md")?.tool_args).toMatchObject({ path: "top/top.md" });
+    expect(p.get("lone/b.md")).toMatchObject({ tool: "suggest_links" });
+  });
+
   it("refuses an unknown key", async () => {
     h = makeWikiHarness({ files });
     const r = await h.call("lint_wiki", { orphans: { folder: "x" } });

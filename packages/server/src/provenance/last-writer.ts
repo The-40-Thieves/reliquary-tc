@@ -38,19 +38,33 @@ function noteRow(
   wanted: ReadonlySet<string>,
   found: LastWrites["found"],
 ): void {
-  let body: ProvenanceBody;
-  try {
-    body = JSON.parse(row.body) as ProvenanceBody;
-  } catch {
-    return; // a tampered row: `provenance verify` reports it, attribution does not guess
-  }
+  const body = parseBody(row.body);
   // `pending` is a commit announced, not one that happened; its `ok` / `error` record is newer.
-  if (!Array.isArray(body.paths) || body.outcome === "pending") return;
-  for (const entry of body.paths) {
-    const path = canonicalRecordPath(entry?.path);
+  if (body === undefined || body.outcome === "pending") return;
+  for (const entry of body.paths as unknown[]) {
+    if (!isObject(entry)) continue;
+    const path = canonicalRecordPath(entry.path);
     if (path === undefined || !wanted.has(path) || found.has(path)) continue;
+    // A path named but left as it was (copy_note's source) was read, not written.
+    if (entry.before === entry.after) continue;
     found.set(path, entry.after === DIGEST_ABSENT ? null : { ts: row.ts, body });
   }
+}
+
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
+
+/** Undefined for a row that is not a record: `provenance verify` reports it, attribution does
+ *  not guess from it. */
+function parseBody(raw: string): ProvenanceBody | undefined {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+  if (!isObject(parsed) || !Array.isArray(parsed.paths)) return undefined;
+  const whole = ["verified", "unauthenticated", "self_reported"].every((k) => isObject(parsed[k]));
+  return whole ? (parsed as unknown as ProvenanceBody) : undefined;
 }
 
 /** One step per SEQ_SPAN rows, so drainYielding hands the event loop back on a long chain. */

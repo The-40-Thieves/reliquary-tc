@@ -50,31 +50,28 @@ const TRUNCATED =
   "attribution stopped at the provenance row budget (provenance.query.maxScanRows): a null writer may be a write older than the rows examined.";
 
 function writerOf(body: ProvenanceBody): Writer {
-  const agent = body.self_reported?.agent ?? body.self_reported?.client?.name ?? null;
-  const verified = body.verified?.principal;
+  const agent = body.self_reported.agent ?? body.self_reported.client?.name ?? null;
+  const verified = body.verified.principal;
   if (verified !== undefined) return { writer: verified, writer_source: "verified", agent };
-  const claimed = body.unauthenticated?.principal;
+  const claimed = body.unauthenticated.principal;
   if (claimed !== undefined) return { writer: claimed, writer_source: "unauthenticated", agent };
   return { ...NOBODY, agent };
 }
 
-export interface Attribution {
+/** `writer` and `rows` are absent when the caller may not see provenance. */
+export type Attribution = Partial<ReturnType<typeof lookupsOver>> & {
   /** Why the data is missing or partial; absent when it is complete. */
   warning?: string;
-  /** Absent when the caller may not see provenance. */
-  writer?: (path: string) => Writer;
-  rows?: (page: readonly string[]) => Row[];
-}
+};
 
-function attributionOver(scan: LastWrites): Attribution {
+function lookupsOver(scan: LastWrites) {
   const hit = (path: string) => scan.found.get(canonicalRecordPath(path) ?? "") ?? null;
   return {
-    ...(scan.scanTruncated ? { warning: TRUNCATED } : {}),
-    writer: (path) => {
+    writer: (path: string): Writer => {
       const w = hit(path);
       return w ? writerOf(w.body) : NOBODY;
     },
-    rows: (page) =>
+    rows: (page: readonly string[]): Row[] =>
       page.map((path) => {
         const w = hit(path);
         return w
@@ -87,6 +84,10 @@ function attributionOver(scan: LastWrites): Attribution {
           : { path, written_at: null, tool: null, ...NOBODY };
       }),
   };
+}
+
+function attributionOver(scan: LastWrites): Attribution {
+  return { ...(scan.scanTruncated ? { warning: TRUNCATED } : {}), ...lookupsOver(scan) };
 }
 
 /** The last recorded write of each of `paths`, as this caller may see it. One bounded pass over

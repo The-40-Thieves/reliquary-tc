@@ -364,9 +364,10 @@ suggested_action, tool, tool_args?, evidence? }`, where `tool` is the tool that 
 `near_duplicate`. A check that cannot run (no rollup yet, no embeddings) is listed under `skipped`
 instead of failing the call. `response_format: "concise"` drops `detail`, `tool_args` and `evidence`.
 An `orphan` proposal names the folder's own index note when the caller can read one (a note named
-like its folder, `index.md` or `README.md`, in the orphan's folder or the nearest folder above it,
+like its folder, or an `index` or `README` note, in the orphan's folder or the nearest folder above it,
 never the vault root and never the generated wiki index): `tool` is `patch_note` and `tool_args` is a
-ready call that appends a link to the orphan. With no such note it points at `suggest_links`.
+ready call that appends a link to the orphan. With no such note it points at `suggest_links`. A note
+matched by `ignore_link_sources` is never proposed.
 `orphans: { exclude, ignore_link_sources }` passes those two `find_orphans` filters to the check.
 
 **Access rules.** Both tools honour the read ACL (a note the caller cannot read behaves exactly like a

@@ -10,7 +10,7 @@
 // could use to act on it (the caller decides). Notes Obsidian's Excluded files hides from the index
 // are never the SUBJECT of a proposal, but they still count as link sources and targets.
 
-import type { FolderAcl } from "../../../acl";
+import { type FolderAcl, globPredicate } from "../../../acl";
 import { tableExists } from "../../../db/introspect";
 import type { Database } from "../../../db/types";
 import { readLatestGapReport } from "../../../experiential/gaps";
@@ -316,12 +316,17 @@ export async function runWikiLint(
       )
     ).filter(subjectOk);
     if (orphans.length === 0) return undefined;
+    const ignored = (input.orphans?.ignoreLinkSources ?? []).map((g) =>
+      globPredicate(g, env.caseInsensitive ?? false),
+    );
     const indexOf = indexNoteFinder({
       notes: await drainYielding(readableNotesSteps(env.root, env.acl, env.grantedScopes), signal),
       patchable: (p) =>
         !isGeneratedWikiPath(p, env.wikiFolders ?? env.wikiFolder, env.caseInsensitive) &&
-        !isRaw(p),
-      read: (p) => warnings.refusals.read(env.root, p),
+        !isRaw(p) &&
+        !ignored.some((match) => match(p)),
+      root: env.root,
+      refusals: warnings.refusals,
     });
     // Only the proposals that are kept get an index lookup; the rest are cut by the cap.
     push(
