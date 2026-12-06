@@ -83,7 +83,7 @@ export function createLintWikiTool(deps: M7Deps): ToolDefinition {
     name: "lint_wiki",
     domain: "knowledge",
     description:
-      "Wiki health check in ONE call: lint a folder (or the whole vault) and get a list of PROPOSED fixes, each with a suggested action and the tool that applies it. Combines find_orphans, find_unresolved_links (property links included), list_contradictions (open rows only), note_quality_report (stale / duplicated notes), audit_provenance (notes missing `sources`), gap_report (topics with no good page) and a NEW near-duplicate pass over note-level embeddings that finds pages restating the same topic (so you merge or link instead of keeping two), optionally with an LLM judge (judge=true) that reads each near-duplicate pair and adds a verdict (same_topic / overlapping / different) to the proposal. Also reports the SCHEMA.md conventions a note breaks (`conventions`) and the layers with file warnings (`conventions_file`), and link loops of 3 to 10 notes (`cycles`, as find_link_cycles lists them). Use it for periodic wiki upkeep, after a batch of writes, or when asked to clean up, audit or dedupe a wiki. Read-only: it never writes and never blocks anything; apply the proposals with the named tool yourself. A check that cannot run (no rollup, no embeddings) is listed under `skipped` rather than failing the call. Respects the read ACL and Obsidian's Excluded files (an excluded note is never the subject of a proposal, but still counts as a link source and target). The wiki folder's generated index.md and log.md are never the subject of a proposal and their links count for nothing; a hand-edited or foreign one is reported as a `generated_page` proposal. Pick checks with `checks`; response_format=concise returns {kind, subject, related, suggested_action, tool} per proposal without detail, tool_args and evidence.",
+      "Wiki health check in ONE call: lint a folder (or the whole vault) and get a list of PROPOSED fixes, each with a suggested action and the tool that applies it. Combines find_orphans, find_unresolved_links (property links included), list_contradictions (open rows only), note_quality_report (stale / duplicated notes), audit_provenance (notes missing `sources`), gap_report (topics with no good page) and a NEW near-duplicate pass over note-level embeddings that finds pages restating the same topic (so you merge or link instead of keeping two), optionally with an LLM judge (judge=true) that reads each near-duplicate pair and adds a verdict (same_topic / overlapping / different) to the proposal. Also reports the SCHEMA.md conventions a note breaks (`conventions`) and the layers with file warnings (`conventions_file`), and link loops of 3 to 10 notes (`cycles`, as find_link_cycles lists them). Use it for periodic wiki upkeep, after a batch of writes, or when asked to clean up, audit or dedupe a wiki. Read-only: it never writes and never blocks anything; apply the proposals with the named tool yourself. A check that cannot run (no rollup, no embeddings) is listed under `skipped` rather than failing the call. Respects the read ACL and Obsidian's Excluded files (an excluded note is never the subject of a proposal, but still counts as a link source and target). The wiki folder's generated index.md and log.md are never the subject of a proposal and their links count for nothing; a hand-edited or foreign one is reported as a `generated_page` proposal. An `orphan` proposal names the folder's own index note when you can read one (a note named like its folder, index.md or README.md, in the orphan's folder or the nearest folder above it, never the generated wiki index) and carries a ready patch_note call that appends the link; with none it points at suggest_links. Pick checks with `checks`; response_format=concise returns {kind, subject, related, suggested_action, tool} per proposal without detail, tool_args and evidence.",
     inputSchema: z
       .object({
         vault: VaultId,
@@ -96,6 +96,16 @@ export function createLintWikiTool(deps: M7Deps): ToolDefinition {
           .optional()
           .describe("Which checks to run. Default: all."),
         limit_per_check: z.number().int().positive().max(500).default(20),
+        orphans: z
+          .object({
+            exclude: z.array(z.string()).max(64).optional(),
+            ignore_link_sources: z.array(z.string()).max(64).optional(),
+          })
+          .strict()
+          .optional()
+          .describe(
+            "Orphans check only, as in find_orphans: `exclude` exempts candidate paths (globs); `ignore_link_sources` names readable source paths whose links do not rescue orphans (globs).",
+          ),
         min_similarity: z
           .number()
           .min(0)
@@ -168,6 +178,14 @@ export function createLintWikiTool(deps: M7Deps): ToolDefinition {
           limitPerCheck: input.limit_per_check,
           minSimilarity: input.min_similarity,
           maxNotes: input.max_notes,
+          ...(input.orphans
+            ? {
+                orphans: {
+                  exclude: input.orphans.exclude,
+                  ignoreLinkSources: input.orphans.ignore_link_sources,
+                },
+              }
+            : {}),
         },
         ctx.signal,
       );

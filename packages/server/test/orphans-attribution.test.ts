@@ -4,13 +4,14 @@ import { afterEach, describe, expect, it } from "vitest";
 import { CLOCK0 } from "./provenance-helpers";
 import { queryFixture } from "./provenance-query-helpers";
 
-const cleanups: Array<() => void> = [];
-afterEach(() => {
-  for (const c of cleanups.splice(0)) c();
-});
-
 type Fx = Awaited<ReturnType<typeof queryFixture>>;
 type Row = Record<string, unknown>;
+
+let open: Fx | undefined;
+afterEach(() => {
+  open?.cleanup();
+  open = undefined;
+});
 
 const FILES = {
   "pub/a.md": "a",
@@ -21,9 +22,8 @@ const FILES = {
 };
 
 async function make(opts: Parameters<typeof queryFixture>[0] = {}): Promise<Fx> {
-  const f = await queryFixture({ files: FILES, ...opts });
-  cleanups.push(f.cleanup);
-  return f;
+  open = await queryFixture({ files: FILES, ...opts });
+  return open;
 }
 
 /** pub/a.md: bob then alice (alice is last). pub/b.md: a stdio agent. pub/c.md: never recorded.
