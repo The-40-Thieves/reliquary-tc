@@ -259,8 +259,14 @@ function allowedOf(eff: EffectiveConventions, w: ConventionWarning): string[] {
 }
 
 /** The values a warning names, one per key: value_not_allowed names several, the others one. */
-const valuesOf = (w: ConventionWarning): string[] =>
-  w.code === "value_not_allowed" ? (w.values ?? []) : [""];
+const NAME_CODES = new Set(["filename_pattern", "filename_not_unique"]);
+
+/** What tells two violations of one rule apart: the value, or for a rule about the file's name, the
+ *  name (a rename to another bad name is a new violation; a move that keeps the name is not). */
+const valuesOf = (w: ConventionWarning): string[] => {
+  if (w.code === "value_not_allowed") return w.values ?? [];
+  return [NAME_CODES.has(w.code) ? w.path.slice(w.path.lastIndexOf("/") + 1) : ""];
+};
 
 /** Identity of a violation for the write check: (code, property, value). The type is not part of it: a
  *  type change must not relabel a violation that was already there. */

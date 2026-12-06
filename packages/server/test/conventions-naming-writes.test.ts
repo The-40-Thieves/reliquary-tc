@@ -202,6 +202,15 @@ describe("what a write already had is not counted again", () => {
     expect(v.read(pattern.bad.path)).toBe("new\n");
   });
 
+  it("a rename to another bad name is a new violation; a move that keeps the name is not", async () => {
+    const v = vaultFor(pattern, "block", { [pattern.bad.path]: "old\n" });
+    const move = (to: string) =>
+      confirmed(v, "move_note", { vault: "test", from: pattern.bad.path, to });
+    expect(codeOf(await move("Strict/Worse Name.md"))).toBe("convention_blocked");
+    expect(v.read(pattern.bad.path)).toBe("old\n");
+    expect(codeOf(await move("Strict/Sub/Bad Name.md"))).toBe("ok");
+  });
+
   it("a move keeps its own name: the source is not the other note", async () => {
     const v = vaultFor(unique, "block", { "Inbox/solo.md": "x\n" });
     const r = await confirmed(v, "move_note", {

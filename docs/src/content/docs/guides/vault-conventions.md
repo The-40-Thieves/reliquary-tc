@@ -212,9 +212,10 @@ its value; the note's type is not part of the identity. So:
   Any edit to it that leaves a block violation is refused, and `lint_wiki` skips such notes.
 - **An existing note with broken YAML** has only the global `required` list as its baseline, because its type cannot
   be read, so a fix that adds those properties passes.
-- **A rename in place passes**, even when the note already breaks a rule: its baseline is itself.
+- **A rename in place passes** for the frontmatter rules, even when the note already breaks one: its baseline is itself.
 - **File-name and folder rules follow the same baseline.** Editing a note whose name already breaks a
-  `block` rule passes. Creating a note with such a name, or moving or renaming a compliant note into one,
+  `block` rule passes, and so does moving it to another folder under the same rule with its name unchanged.
+  Creating a note with such a name, or renaming any note to one (also from another name that broke the rule),
   is refused.
 
 ### Moves and copies
@@ -223,7 +224,7 @@ A move or copy is judged against its destination. The note's violations in its s
 a violation that was already a blocking violation under the source folder's rules does not count again; one that was
 only a warning there does.
 
-- A rename within a folder passes.
+- A rename within a folder passes, unless the new name itself breaks a `block` file-name rule.
 - Moving a note into a stricter folder can be refused, if the note breaks a `block` rule there that it did not break
   where it was.
 - A copy or move that overwrites an existing destination uses the source as the baseline, not the note it replaces.
