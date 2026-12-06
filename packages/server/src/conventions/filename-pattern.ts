@@ -98,10 +98,11 @@ function count(text: string): number | undefined {
 
 /** The bounds of a `{...}` body: `n`, `n,` or `n,m`. */
 function bounds(body: string): { min: number; max: number } {
-  const [first = "", second, ...rest] = body.split(",");
-  const min = count(first);
+  const parts = body.split(",");
+  const second = parts.at(1);
+  const min = count(parts.at(0) ?? "");
   const max = second === undefined ? min : second === "" ? Infinity : count(second);
-  if (min === undefined || max === undefined || rest.length > 0)
+  if (min === undefined || max === undefined || parts.length > 2)
     return refuse("a { count is not {n}, {n,} or {n,m}");
   if (max < min || min > MAX_COUNT || (max !== Infinity && max > MAX_COUNT))
     return refuse(`a { count is out of order or over ${MAX_COUNT}`);
