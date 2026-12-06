@@ -47,6 +47,26 @@ interface ReviewChallenge extends ReviewPasskeyBinding {
   readonly choice: "approve" | "decline";
 }
 
+type ReviewPasskeyOptions = NonNullable<Awaited<ReturnType<typeof createReviewPasskeyOptions>>>;
+
+type VerifiedAssertion = NonNullable<Awaited<ReturnType<typeof verifyReviewPasskeyAssertion>>>;
+
+function challengeOf(
+  guard: Readonly<SessionGuard>,
+  choice: "approve" | "decline",
+  party: ReviewChallenge["rp"],
+  generated: ReviewPasskeyOptions,
+): ReviewChallenge {
+  return Object.freeze({
+    challenge: generated.options.challenge,
+    session: guard,
+    choice,
+    rp: party,
+    credentialIds: Object.freeze(generated.options.allowCredentials?.map((c) => c.id) ?? []),
+    expiresAt: generated.expiresAt,
+  });
+}
+
 function sameCaller(a: ReviewCallerIdentity, b: ReviewCallerIdentity): boolean {
   return (
     a.callerSub === b.callerSub &&
@@ -68,12 +88,25 @@ function reviewIsCurrent(prepared: PreparedWriteNoteReview, now: number): boolea
     return (
       current !== undefined &&
       sameCaller(current, caller) &&
-      prepared.reviewerIsCurrent(now) === true &&
+      prepared.reviewerIsCurrent(now) &&
       managedReviewBaselineMatches(prepared.effect)
     );
   } catch {
     return false;
   }
+}
+
+function admissionQuotaExceeded(
+  admissions: readonly Admission[],
+  copy: PreparedWriteNoteReview,
+): boolean {
+  let callers = 0;
+  let vaults = 0;
+  for (const existing of admissions) {
+    if (existing.callerSub === copy.caller.callerSub) callers++;
+    if (existing.vault === copy.effect.vaultId) vaults++;
+  }
+  return callers >= MAX_CALLER_PENDING || vaults >= MAX_VAULT_PENDING;
 }
 
 function samePendingComparison(a: PreparedWriteNoteReview, b: PreparedWriteNoteReview): boolean {
@@ -135,13 +168,7 @@ export class PendingReviewStore {
           : undefined;
       }
       if (this.#admissions.length >= MAX_PENDING) return undefined;
-      let callers = 0;
-      let vaults = 0;
-      for (const existing of this.#admissions) {
-        if (existing.callerSub === copy.caller.callerSub) callers++;
-        if (existing.vault === copy.effect.vaultId) vaults++;
-      }
-      if (callers >= MAX_CALLER_PENDING || vaults >= MAX_VAULT_PENDING) return undefined;
+      if (admissionQuotaExceeded(this.#admissions, copy)) return undefined;
       const reviewId = randomUUID();
       const auditId = randomUUID();
       appendReviewAudit(this.db, {
@@ -245,6 +272,25 @@ export class PendingReviewStore {
     );
   }
 
+  #ceremonyStillCurrent(
+    reviewId: string,
+    review: PendingReview,
+    guard: Readonly<SessionGuard>,
+    generated: ReviewPasskeyOptions | undefined,
+    current: number,
+  ): generated is ReviewPasskeyOptions {
+    if (
+      !generated ||
+      this.#closed ||
+      this.#pending.get(reviewId) !== review ||
+      !this.#isRequested(review) ||
+      generated.expiresAt <= current ||
+      !sessionIsCurrent(this.db, guard, current)
+    )
+      return false;
+    return true;
+  }
+
   /** Private presentation with current account labels, never grant or session identifiers. */
   presentWithIdentity(reviewId: string, session: Readonly<SessionGuard>, now: number) {
     if (this.#closed) return undefined;
@@ -346,28 +392,9 @@ export class PendingReviewStore {
         );
         const current = now();
         this.expire(current);
-        if (
-          !generated ||
-          this.#closed ||
-          this.#pending.get(reviewId) !== review ||
-          !this.#isRequested(review) ||
-          generated.expiresAt <= current ||
-          !sessionIsCurrent(this.db, guard, current)
-        )
+        if (!this.#ceremonyStillCurrent(reviewId, review, guard, generated, current))
           return undefined;
-        this.#challenges.set(
-          reviewId,
-          Object.freeze({
-            challenge: generated.options.challenge,
-            session: guard,
-            choice,
-            rp: party,
-            credentialIds: Object.freeze(
-              generated.options.allowCredentials?.map((c) => c.id) ?? [],
-            ),
-            expiresAt: generated.expiresAt,
-          }),
-        );
+        this.#challenges.set(reviewId, challengeOf(guard, choice, party, generated));
         return { ...generated.options, timeout: generated.expiresAt - current };
       } finally {
         this.#ceremonyInFlight.delete(reviewId);
@@ -424,44 +451,55 @@ export class PendingReviewStore {
         const current = now();
         this.expire(current);
         if (!verified || this.#closed || this.#pending.get(reviewId) !== review) return false;
-        const until = current + (choice === "approve" ? APPROVED_LIFETIME_MS : DECLINE_COOLDOWN_MS);
-        if (!Number.isSafeInteger(until)) return false;
-        const comparison = choice === "decline" ? this.#comparisonKey(review.prepared) : undefined;
-        try {
-          commitReviewAuditWith(
-            this.db,
-            {
-              auditId: review.auditId,
-              designationId: review.prepared.designationId,
-              event: choice === "approve" ? "approved" : "declined",
-              at: current,
-            },
-            () =>
-              reviewIsCurrent(review.prepared, current) &&
-              this.#isRequested(review) &&
-              advanceReviewCredentialCounter(this.db, verified, challenge.session, current),
-          );
-        } catch {
-          this.#remove(current, "invalidated", (pending) => pending === review);
-          return false;
-        }
-        if (choice === "approve") {
-          this.#approved.set(
-            reviewId,
-            Object.freeze({ approvedAt: current, expiresAt: Math.min(review.expiresAt, until) }),
-          );
-        } else {
-          this.#discard(reviewId);
-          this.#rememberTerminal(review, "declined", current);
-          if (comparison !== undefined) this.#declines.set(comparison, until);
-        }
-        return true;
+        return this.#recordDecision(reviewId, review, challenge, choice, verified, current);
       } finally {
         this.#ceremonyInFlight.delete(reviewId);
       }
     } catch {
       return false;
     }
+  }
+
+  #recordDecision(
+    reviewId: string,
+    review: PendingReview,
+    challenge: ReviewChallenge,
+    choice: "approve" | "decline",
+    verified: VerifiedAssertion,
+    current: number,
+  ): boolean {
+    const until = current + (choice === "approve" ? APPROVED_LIFETIME_MS : DECLINE_COOLDOWN_MS);
+    if (!Number.isSafeInteger(until)) return false;
+    const comparison = choice === "decline" ? this.#comparisonKey(review.prepared) : undefined;
+    try {
+      commitReviewAuditWith(
+        this.db,
+        {
+          auditId: review.auditId,
+          designationId: review.prepared.designationId,
+          event: choice === "approve" ? "approved" : "declined",
+          at: current,
+        },
+        () =>
+          reviewIsCurrent(review.prepared, current) &&
+          this.#isRequested(review) &&
+          advanceReviewCredentialCounter(this.db, verified, challenge.session, current),
+      );
+    } catch {
+      this.#remove(current, "invalidated", (pending) => pending === review);
+      return false;
+    }
+    if (choice === "approve") {
+      this.#approved.set(
+        reviewId,
+        Object.freeze({ approvedAt: current, expiresAt: Math.min(review.expiresAt, until) }),
+      );
+    } else {
+      this.#discard(reviewId);
+      this.#rememberTerminal(review, "declined", current);
+      if (comparison !== undefined) this.#declines.set(comparison, until);
+    }
+    return true;
   }
 
   expire(now: number): number {

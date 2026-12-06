@@ -21,9 +21,7 @@ function boundedText(text: string, max: number): boolean {
   return bytes.length <= max && bytes.toString("utf8") === text;
 }
 
-export function copyPrepared(
-  prepared: PreparedWriteNoteReview,
-): PreparedWriteNoteReview | undefined {
+function preparedIsWellFormed(prepared: PreparedWriteNoteReview): boolean {
   const {
     caller,
     effect,
@@ -54,7 +52,23 @@ export function copyPrepared(
     !boundedText(effect.before, MAX_REVIEW_TEXT_BYTES) ||
     !boundedText(effect.after, MAX_REVIEW_TEXT_BYTES)
   )
-    return undefined;
+    return false;
+  return true;
+}
+
+export function copyPrepared(
+  prepared: PreparedWriteNoteReview,
+): PreparedWriteNoteReview | undefined {
+  if (!preparedIsWellFormed(prepared)) return undefined;
+  const {
+    caller,
+    effect,
+    designationId,
+    operatorSub,
+    currentCaller,
+    reviewerIsCurrent,
+    operationFingerprint,
+  } = prepared;
   return Object.freeze({
     designationId,
     operatorSub,

@@ -136,7 +136,7 @@ export function commitReviewAuditWith(
 ): void {
   try {
     inWriteTransaction(db, "review_audit", () => {
-      if (update() !== true) unavailable();
+      if (!update()) unavailable();
       appendInTransaction(db, record);
     });
   } catch {

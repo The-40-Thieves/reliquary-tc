@@ -87,36 +87,54 @@ export function addReviewerDesignation(
     if (caller.vaults !== undefined && !caller.vaults.includes(grant.vault)) return undefined;
     if (narrowScopes(reviewer, ["read:notes"]).length === 0) return undefined;
     if (narrowScopes(caller, ["write:notes"]).length === 0) return undefined;
-    const existing = db
-      .prepare(
-        `SELECT ${columns} FROM reviewer_designations
-          WHERE operator_sub = ? AND grant_id = ? AND vault = ? AND operation = 'write_note'
-            AND revoked_at IS NULL`,
-      )
-      .get(operator.sub, input.grantId, grant.vault) as ReviewerDesignation | undefined;
-    if (existing) return existing.readGrantId === input.readGrantId ? existing : undefined;
-    const count = db.prepare("SELECT COUNT(*) AS n FROM reviewer_designations").get() as {
-      n: number;
-    };
-    if (count.n >= 10_000) return undefined;
-    const id = randomUUID();
-    return db
-      .prepare(
-        `INSERT INTO reviewer_designations
-          (id, operator_sub, grant_id, read_grant_id, caller_sub, client_id, vault, operation, created_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, 'write_note', ?) RETURNING ${columns}`,
-      )
-      .get(
-        id,
-        operator.sub,
-        input.grantId,
-        input.readGrantId,
-        grant.sub,
-        grant.clientId,
-        grant.vault,
-        input.now,
-      ) as ReviewerDesignation | undefined;
+    return insertReviewerDesignation(
+      db,
+      input,
+      operator.sub,
+      grant.sub,
+      grant.clientId,
+      grant.vault,
+    );
   });
+}
+
+function insertReviewerDesignation(
+  db: Database,
+  input: { grantId: string; readGrantId: string; now: number },
+  operatorSub: string,
+  grantSub: string,
+  clientId: string,
+  vault: string,
+): ReviewerDesignation | undefined {
+  const existing = db
+    .prepare(
+      `SELECT ${columns} FROM reviewer_designations
+        WHERE operator_sub = ? AND grant_id = ? AND vault = ? AND operation = 'write_note'
+          AND revoked_at IS NULL`,
+    )
+    .get(operatorSub, input.grantId, vault) as ReviewerDesignation | undefined;
+  if (existing) return existing.readGrantId === input.readGrantId ? existing : undefined;
+  const count = db.prepare("SELECT COUNT(*) AS n FROM reviewer_designations").get() as {
+    n: number;
+  };
+  if (count.n >= 10_000) return undefined;
+  const id = randomUUID();
+  return db
+    .prepare(
+      `INSERT INTO reviewer_designations
+        (id, operator_sub, grant_id, read_grant_id, caller_sub, client_id, vault, operation, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 'write_note', ?) RETURNING ${columns}`,
+    )
+    .get(
+      id,
+      operatorSub,
+      input.grantId,
+      input.readGrantId,
+      grantSub,
+      clientId,
+      vault,
+      input.now,
+    ) as ReviewerDesignation | undefined;
 }
 
 /** Preserve the administrative history; repeated revocation leaves the original timestamp intact. */
@@ -149,54 +167,11 @@ export function reviewerReadPolicyMatches(
   },
 ): boolean {
   const { caller, operatorSub } = input;
-  if (!input.acl) return false;
   try {
-    const match = db
-      .prepare(
-        `SELECT writer.scope, writer.redirect_uri AS writerRedirect,
-                reader.client_id AS readerClient, reader.redirect_uri AS readerRedirect
-          FROM reviewer_designations d
-          JOIN grants writer ON writer.id = d.grant_id
-          JOIN grants reader ON reader.id = d.read_grant_id
-          WHERE d.id = ? AND d.revoked_at IS NULL AND d.operation = 'write_note'
-            AND d.operator_sub = ? AND d.grant_id = ? AND d.caller_sub = ?
-            AND d.client_id = ? AND d.vault = ?
-            AND writer.revoked_at IS NULL AND writer.sub = d.caller_sub
-            AND writer.client_id = d.client_id AND writer.vault = d.vault AND writer.resource = ?
-            AND reader.revoked_at IS NULL AND reader.sub = d.operator_sub
-            AND reader.vault = d.vault AND reader.resource = writer.resource
-            AND reader.scope = 'read:notes' AND reader.persona IS NULL`,
-      )
-      .get(
-        input.designationId,
-        operatorSub,
-        caller.grantId,
-        caller.callerSub,
-        caller.clientId,
-        caller.vault,
-        caller.resource,
-      ) as
-      | { scope: string; writerRedirect: string; readerClient: string; readerRedirect: string }
-      | undefined;
+    const match = readReviewerPairMatch(db, input.designationId, operatorSub, caller);
     if (!match || !grantsAll(match.scope.split(/\s+/), ["read:notes", "write:notes"])) return false;
-    const writerClient = readCurrentAsClient(db, input.as, caller.clientId, input.now);
-    const readerClient = readCurrentAsClient(db, input.as, match.readerClient, input.now);
-    if (
-      !writerClient ||
-      !readerClient ||
-      !redirectUriAllowed(writerClient.redirectUris, match.writerRedirect) ||
-      !redirectUriAllowed(readerClient.redirectUris, match.readerRedirect)
-    )
-      return false;
-    const readerBounds = accountBounds(db, operatorSub);
-    const writerBounds = accountBounds(db, caller.callerSub);
-    if (!readerBounds || !writerBounds) return false;
-    if (readerBounds.vaults !== undefined && !readerBounds.vaults.includes(caller.vault))
-      return false;
-    if (writerBounds.vaults !== undefined && !writerBounds.vaults.includes(caller.vault))
-      return false;
-    if (!narrowScopes(readerBounds, ["read:notes"]).length) return false;
-    if (narrowScopes(writerBounds, ["read:notes", "write:notes"]).length !== 2) return false;
+    if (!reviewerClientsAllow(db, input.as, caller, match, input.now)) return false;
+    if (!reviewerBoundsAllow(db, operatorSub, caller)) return false;
     return callerMayReadNote(
       { acl: input.acl, grantedScopes: ["read:notes"] },
       input.root,
@@ -205,4 +180,76 @@ export function reviewerReadPolicyMatches(
   } catch {
     return false;
   }
+}
+
+type ReviewerPairMatch = {
+  scope: string;
+  writerRedirect: string;
+  readerClient: string;
+  readerRedirect: string;
+};
+
+function readReviewerPairMatch(
+  db: Database,
+  designationId: string,
+  operatorSub: string,
+  caller: ReviewCallerIdentity,
+): ReviewerPairMatch | undefined {
+  return db
+    .prepare(
+      `SELECT writer.scope, writer.redirect_uri AS writerRedirect,
+              reader.client_id AS readerClient, reader.redirect_uri AS readerRedirect
+        FROM reviewer_designations d
+        JOIN grants writer ON writer.id = d.grant_id
+        JOIN grants reader ON reader.id = d.read_grant_id
+        WHERE d.id = ? AND d.revoked_at IS NULL AND d.operation = 'write_note'
+          AND d.operator_sub = ? AND d.grant_id = ? AND d.caller_sub = ?
+          AND d.client_id = ? AND d.vault = ?
+          AND writer.revoked_at IS NULL AND writer.sub = d.caller_sub
+          AND writer.client_id = d.client_id AND writer.vault = d.vault AND writer.resource = ?
+          AND reader.revoked_at IS NULL AND reader.sub = d.operator_sub
+          AND reader.vault = d.vault AND reader.resource = writer.resource
+          AND reader.scope = 'read:notes' AND reader.persona IS NULL`,
+    )
+    .get(
+      designationId,
+      operatorSub,
+      caller.grantId,
+      caller.callerSub,
+      caller.clientId,
+      caller.vault,
+      caller.resource,
+    ) as ReviewerPairMatch | undefined;
+}
+
+function reviewerClientsAllow(
+  db: Database,
+  as: NonNullable<ServerConfig["auth"]["as"]>,
+  caller: ReviewCallerIdentity,
+  match: ReviewerPairMatch,
+  now: number,
+): boolean {
+  const writerClient = readCurrentAsClient(db, as, caller.clientId, now);
+  const readerClient = readCurrentAsClient(db, as, match.readerClient, now);
+  if (!writerClient || !readerClient) return false;
+  return (
+    redirectUriAllowed(writerClient.redirectUris, match.writerRedirect) &&
+    redirectUriAllowed(readerClient.redirectUris, match.readerRedirect)
+  );
+}
+
+function reviewerBoundsAllow(
+  db: Database,
+  operatorSub: string,
+  caller: ReviewCallerIdentity,
+): boolean {
+  const readerBounds = accountBounds(db, operatorSub);
+  const writerBounds = accountBounds(db, caller.callerSub);
+  if (!readerBounds || !writerBounds) return false;
+  if (readerBounds.vaults !== undefined && !readerBounds.vaults.includes(caller.vault))
+    return false;
+  if (writerBounds.vaults !== undefined && !writerBounds.vaults.includes(caller.vault))
+    return false;
+  if (!narrowScopes(readerBounds, ["read:notes"]).length) return false;
+  return narrowScopes(writerBounds, ["read:notes", "write:notes"]).length === 2;
 }

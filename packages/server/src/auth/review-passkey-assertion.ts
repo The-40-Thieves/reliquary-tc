@@ -39,51 +39,99 @@ export async function verifyReviewPasskeyAssertion(
 ) {
   try {
     const started = now();
-    if (
-      !Number.isSafeInteger(started) ||
-      started < 0 ||
-      !Number.isSafeInteger(binding.expiresAt) ||
-      started >= binding.expiresAt ||
-      !sameSession(binding.session, session) ||
-      !sessionIsCurrent(db, binding.session, started)
-    )
-      return undefined;
+    if (!assertionStartAllowed(db, binding, session, started)) return undefined;
     const response = parseAuthenticationBody(body);
     if (!response || !binding.credentialIds.includes(response.id)) return undefined;
     const credential = findCredential(db, response.id);
     if (!credential || credential.sub !== binding.session.sub) return undefined;
     const verified = await verifyAssertion(binding.rp, response, credential, binding.challenge);
     const current = now();
-    if (
-      !Number.isSafeInteger(current) ||
-      current < started ||
-      current >= binding.expiresAt ||
-      !sessionIsCurrent(db, binding.session, current) ||
-      !sameCredential(credential, findCredential(db, credential.credentialId))
-    )
-      return undefined;
-    return Object.freeze({
-      session: Object.freeze({
-        idHash: binding.session.idHash,
-        sub: binding.session.sub,
-        credentialGen: binding.session.credentialGen,
-      }),
-      verifiedAt: current,
-      expiresAt: binding.expiresAt,
-      credential: Object.freeze({
-        credentialId: credential.credentialId,
-        sub: credential.sub,
-        publicKey: credential.publicKey,
-        createdAt: credential.createdAt,
-        deviceType: credential.deviceType,
-        signCount: credential.signCount,
-      }),
-      newCounter: verified.newCounter,
-      backedUp: verified.backedUp,
-    });
+    if (!assertionCompletionAllowed(db, binding, started, current, credential)) return undefined;
+    return freezeVerifiedAssertion(binding, credential, verified, current);
   } catch {
     return undefined;
   }
+}
+
+type AssertionVerification = Awaited<ReturnType<typeof verifyAssertion>>;
+
+interface FrozenVerifiedAssertion {
+  readonly session: {
+    readonly idHash: SessionGuard["idHash"];
+    readonly sub: SessionGuard["sub"];
+    readonly credentialGen: SessionGuard["credentialGen"];
+  };
+  readonly verifiedAt: number;
+  readonly expiresAt: number;
+  readonly credential: Pick<
+    StoredCredential,
+    "credentialId" | "sub" | "publicKey" | "createdAt" | "deviceType" | "signCount"
+  >;
+  readonly newCounter: AssertionVerification["newCounter"];
+  readonly backedUp: AssertionVerification["backedUp"];
+}
+
+function assertionStartAllowed(
+  db: Database,
+  binding: ReviewPasskeyBinding,
+  session: Readonly<SessionGuard>,
+  started: number,
+): boolean {
+  if (
+    !Number.isSafeInteger(started) ||
+    started < 0 ||
+    !Number.isSafeInteger(binding.expiresAt) ||
+    started >= binding.expiresAt ||
+    !sameSession(binding.session, session) ||
+    !sessionIsCurrent(db, binding.session, started)
+  )
+    return false;
+  return true;
+}
+
+function assertionCompletionAllowed(
+  db: Database,
+  binding: ReviewPasskeyBinding,
+  started: number,
+  current: number,
+  credential: StoredCredential,
+): boolean {
+  if (
+    !Number.isSafeInteger(current) ||
+    current < started ||
+    current >= binding.expiresAt ||
+    !sessionIsCurrent(db, binding.session, current) ||
+    !sameCredential(credential, findCredential(db, credential.credentialId))
+  )
+    return false;
+  return true;
+}
+
+function freezeVerifiedAssertion(
+  binding: ReviewPasskeyBinding,
+  credential: StoredCredential,
+  verified: AssertionVerification,
+  current: number,
+): FrozenVerifiedAssertion {
+  return Object.freeze({
+    session: Object.freeze({
+      idHash: binding.session.idHash,
+      sub: binding.session.sub,
+      credentialGen: binding.session.credentialGen,
+    }),
+    verifiedAt: current,
+    expiresAt: binding.expiresAt,
+    credential: Object.freeze({
+      credentialId: credential.credentialId,
+      sub: credential.sub,
+      publicKey: credential.publicKey,
+      createdAt: credential.createdAt,
+      deviceType: credential.deviceType,
+      signCount: credential.signCount,
+    }),
+    newCounter: verified.newCounter,
+    backedUp: verified.backedUp,
+  });
 }
 
 type VerifiedReviewAssertion = NonNullable<
