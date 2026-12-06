@@ -79,7 +79,7 @@ function windowsQuote(value: string): string {
   return WINDOWS_EXPANDED.test(value) ? shellQuote(value) : `"${value}"`;
 }
 
-function launchQuote(launch: LocalLaunch): (value: string) => string {
+function launchQuote(launch: LocalLaunch): typeof shellQuote {
   return launch.windows ? windowsQuote : shellQuote;
 }
 
