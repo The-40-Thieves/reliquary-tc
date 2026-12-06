@@ -1,6 +1,8 @@
 // The link rules of a conventions layer (`links.style`, `links.dangling`, `links.parent`): how the
 // block is parsed, which links each rule judges, how the rules inherit, what an edit adds, what a
 // caller with a narrow read ACL learns, and where get_conventions and lint_wiki show them.
+import { linkSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
 import type { ToolResult } from "@the-40-thieves/reliquary-tc-shared";
 import { describe, expect, it } from "vitest";
 import { checkNote } from "../src/conventions/check";
@@ -291,6 +293,16 @@ describe("a caller learns nothing about notes it cannot read", () => {
     const lint = await hh.data("lint_wiki", { checks: ["conventions"] });
     expect(JSON.stringify(lint)).not.toContain("Secret");
     expect(targets(lint.proposals[0].evidence.warnings)).toEqual(targets(flags));
+  });
+
+  it("a hard link to the hidden note, which read_note refuses, is no link target either", async () => {
+    const hh = makeWikiHarness({ conventions: true, files: files("warn"), acl: narrow });
+    mkdirSync(join(hh.v.root, "Strict", "Linked"), { recursive: true });
+    linkSync(
+      join(hh.v.root, "Secret", "hidden.md"),
+      join(hh.v.root, "Strict", "Linked", "hidden.md"),
+    );
+    expect(targets(flagsOf(await create(hh)))).toHaveLength(2);
   });
 
   it("under a block rule both links refuse the write; a caller who can read the note keeps it", async () => {

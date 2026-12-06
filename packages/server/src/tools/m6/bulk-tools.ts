@@ -568,10 +568,8 @@ export function buildBulkTools(deps: M6Deps): ToolDefinition[] {
               // The write gate judges each moved note against its source (before the batch removes it), and
               // each planned rewrite as the batch will write it, before any trash or snapshot, so a refused
               // batch touches nothing on disk.
-              for (const m of p.moved) {
-                noteWriteOrigin(m.toRel, m.fromRel);
-                preflightNoteWrite(m.toAbs, m.content);
-              }
+              for (const m of p.moved) noteWriteOrigin(m.toRel, m.fromRel);
+              for (const m of p.moved) preflightNoteWrite(m.toAbs, m.content);
               preflightRewrites(p.rewrites);
               for (const r of p.rewrites) snapshots.capture(r.rel, r.raw);
               // On overwrite, soft-delete each clobbered destination first (recoverable, restored

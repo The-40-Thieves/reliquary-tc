@@ -7,13 +7,12 @@ import { classificationFold } from "../vault/case-sensitivity";
 import { type Frontmatter, fmHas } from "../vault/frontmatter";
 import { frontmatterTags, normalizeTag, tagMatches } from "../vault/tags";
 import { hasLinkRules, LINK_TARGET_CODES, linkWarnings, type NoteLinks } from "./links";
-import { hasNamingRules, namingWarnings } from "./naming";
+import { hasNamingRules, type NameLookup, namingWarnings } from "./naming";
 import { scalarText } from "./parse";
 import type {
   ConventionWarning,
   EffectiveConventions,
   EffectiveTypeRules,
-  NameLookup,
   Severity,
   SourcedValues,
 } from "./schema";
@@ -285,28 +284,26 @@ const keyOf = (w: ConventionWarning, value: string): string =>
  * counts. `undefined` beforeFm is a new note (every blocking violation counts); `null` is a note whose
  * YAML is broken, judged as checkNote(eff, path, null). A partial fix, or an edit that adds nothing,
  * returns none. `origin` is the note a move or copy came from: `beforeFm` is judged under its own rules
- * (origin.eff, origin.path), and the keys of the two sets are compared across the two. `moved` says the
- * origin goes away, so it is not "another note of this name". `links` carries the links of the note
- * before and after, for the link rules. Pure but for the lookups.
+ * (origin.eff, origin.path), and the keys of the two sets are compared across the two. `links` carries
+ * the note's links before and after, for the link rules. Pure but for the lookups; `names` already
+ * leaves out the notes the call moves away.
  */
 export function blockingDelta(
   eff: EffectiveConventions,
   path: string,
   beforeFm: Frontmatter | null | undefined,
   afterFm: Frontmatter | null,
-  origin?: { eff: EffectiveConventions; path: string; moved?: boolean },
+  origin?: { eff: EffectiveConventions; path: string },
   names?: NameLookup,
   links?: { before: NoteLinks; after: NoteLinks },
 ): ConventionWarning[] {
   const o = origin ?? { eff, path };
-  const blocking = (...args: Parameters<typeof checkNote>) =>
-    checkNote(...args).filter((w) => w.level === "block");
-  const leaving = origin?.moved ? origin.path : undefined;
-  const lookup = names && ((p: string) => names(p, leaving));
-  const after = blocking(eff, path, afterFm, lookup, links?.after);
+  const blocking = (e: EffectiveConventions, p: string, fm: Frontmatter | null, l?: NoteLinks) =>
+    checkNote(e, p, fm, names, l).filter((w) => w.level === "block");
+  const after = blocking(eff, path, afterFm, links?.after);
   if (beforeFm === undefined) return after;
   const before = new Set(
-    blocking(o.eff, o.path, beforeFm, names, links?.before).flatMap((w) =>
+    blocking(o.eff, o.path, beforeFm, links?.before).flatMap((w) =>
       valuesOf(w).map((v) => keyOf(w, v)),
     ),
   );

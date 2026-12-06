@@ -147,14 +147,6 @@ export const CONVENTION_CODES = [
   "link_parent_missing",
 ] as const;
 
-/** Another readable note that has the name of `path`, if any: the `filenames.unique` lookup. A check
- *  made without one gives no verdict on that rule. `except` is a note that is about to move away. */
-export type NameLookup = (path: string, except?: string) => string | undefined;
-
-/** The readable note a link target resolves to, if any: the lookup of `links.dangling` and of the
- *  index-note half of `links.parent`. A check made without one gives no verdict on either. */
-export type LinkLookup = (target: string) => string | undefined;
-
 export const ConventionWarningSchema = z.object({
   path: z.string(),
   code: z.enum(CONVENTION_CODES),

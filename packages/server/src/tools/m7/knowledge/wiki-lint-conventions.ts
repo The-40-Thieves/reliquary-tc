@@ -3,7 +3,7 @@
 // once. The scan returns plain proposals; wiki-lint.ts is their only caller, so this module never imports
 // it.
 import { checkNote, judges } from "../../../conventions/check";
-import { hasLinkRules } from "../../../conventions/links";
+import { hasLinkRules, noteLookup } from "../../../conventions/links";
 import { NoteNames } from "../../../conventions/naming";
 import { type ConventionsScope, resolveConventions } from "../../../conventions/resolve";
 import {
@@ -14,12 +14,7 @@ import {
 import { capWarningsOut, MAX_SCAN_WARNINGS } from "../../../util/scan-caps";
 import type { ScanSteps } from "../../../util/scan-steps";
 import { type Frontmatter, parseNoteLenient } from "../../../vault/frontmatter";
-import {
-  buildVaultIndex,
-  extractNoteLinks,
-  resolveTarget,
-  type VaultIndex,
-} from "../../../vault/links";
+import { buildVaultIndex, extractNoteLinks, type VaultIndex } from "../../../vault/links";
 import { isValidTag } from "../../../vault/tags";
 import type { ReadRefusals } from "../../read-refusals";
 import { readableNotesSteps } from "../../wiki-scan";
@@ -159,8 +154,10 @@ export function* conventionsScanSteps(
   let all: string[] | undefined;
   let names: NoteNames | undefined;
   let index: VaultIndex | undefined;
-  const resolve = (target: string): string | undefined =>
-    index === undefined ? undefined : resolveTarget(index, target).target_path;
+  const resolve = noteLookup(() => {
+    index ??= buildVaultIndex(all ?? paths);
+    return index;
+  });
   for (const rel of paths) {
     yield;
     if (!keep(rel)) continue;
@@ -190,9 +187,8 @@ export function* conventionsScanSteps(
             ? paths
             : yield* readableNotesSteps(scope.root, scope.acl, scope.grantedScopes);
       if (eff.filenameUnique && all !== undefined) names ??= new NoteNames(all);
-      if (linked && all !== undefined) index ??= buildVaultIndex(all);
       const links = linked ? { links: extractNoteLinks(note), resolve } : undefined;
-      const warnings = checkNote(eff, rel, fm, names?.other, links);
+      const warnings = checkNote(eff, rel, fm, names?.excluding(new Set()), links);
       if (warnings.length === 0) continue;
       const proposal = noteProposal(scope.vaultId, rel, warnings, fm);
       // A note with a blocking violation is proposed before the warn-only ones: its fix is the one an edit needs.

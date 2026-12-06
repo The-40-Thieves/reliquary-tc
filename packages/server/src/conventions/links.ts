@@ -17,8 +17,13 @@
 //
 // Identity: `style` and `dangling` give one warning per distinct target, so the write gate can tell
 // a bad link the note already had from one the write adds (blockingDelta keys on the target).
-import { type ExtractedLink, normalizeLinkTarget } from "../vault/links";
-import type { ConventionWarning, EffectiveConventions, LinkLookup, Severity } from "./schema";
+import {
+  type ExtractedLink,
+  normalizeLinkTarget,
+  resolveTarget,
+  type VaultIndex,
+} from "../vault/links";
+import type { ConventionWarning, EffectiveConventions, Severity } from "./schema";
 
 /** The properties `links.parent: true` reads a parent link from. */
 export const PARENT_PROPERTIES = ["up", "parent"];
@@ -28,6 +33,16 @@ export const LINK_TARGET_CODES: ReadonlySet<string> = new Set([
   "link_not_wikilink",
   "link_dangling",
 ]);
+
+/** The lookup of `links.dangling` and of the index-note half of `links.parent`: the note a link
+ *  target resolves to among the notes of `index()`, which are the notes the caller may read. */
+export const noteLookup =
+  (index: () => VaultIndex) =>
+  (target: string): string | undefined =>
+    resolveTarget(index(), target).target_path;
+
+/** A check made without one gives no verdict on the rules that resolve a target. */
+export type LinkLookup = ReturnType<typeof noteLookup>;
 
 /** What the link rules read of one note: its links, and the lookup that resolves a target. */
 export interface NoteLinks {
@@ -69,7 +84,7 @@ function targetOf(link: ExtractedLink): NoteTarget | undefined {
     }
   }
   if (target === "") return undefined;
-  const extension = EXTENSION.exec(target)?.[1]?.toLowerCase();
+  const extension = EXTENSION.exec(target)?.at(1)?.toLowerCase();
   return { link, target, note: extension === undefined || extension === "md" };
 }
 
@@ -131,8 +146,8 @@ export function linkWarnings(
   note: NoteLinks | undefined,
 ): ConventionWarning[] {
   if (note === undefined || !hasLinkRules(eff)) return [];
-  const level = (rule: string): Severity =>
-    eff.linkSeverity?.[rule]?.value ?? eff.linkSeverity?.["*"]?.value ?? "warn";
+  const levels = new Map(Object.entries(eff.linkSeverity ?? {}));
+  const level = (rule: string): Severity => (levels.get(rule) ?? levels.get("*"))?.value ?? "warn";
   const base = { path, property: "links" };
   const targets = note.links.flatMap((l) => targetOf(l) ?? []);
   const toNotes = targets.filter((t) => t.note);

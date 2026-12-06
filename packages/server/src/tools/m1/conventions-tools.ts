@@ -131,6 +131,12 @@ function effectiveOf(eff: EffectiveConventions, withSource: boolean, budget = In
     return out;
   };
   const level = (s: SourcedSeverity) => (withSource ? s : { value: s.value });
+  // Only when set, so a vault with no severity keeps today's exact output.
+  const levels = (severity: Record<string, SourcedSeverity>) => {
+    const shown = new Map<string, ReturnType<typeof level>>();
+    for (const [rule, s] of Object.entries(severity)) shown.set(rule, level(s));
+    return shown.size > 0 ? { severity: Object.fromEntries(shown) } : {};
+  };
   const rules = (
     values: Record<string, SourcedValues>,
     required: SourcedValues | undefined,
@@ -138,10 +144,7 @@ function effectiveOf(eff: EffectiveConventions, withSource: boolean, budget = In
   ) => ({
     ...(required ? { required: list(required) } : {}),
     values: lists(values),
-    // Only when set, so a vault with no severity keeps today's exact output.
-    ...(Object.keys(severity).length > 0
-      ? { severity: Object.fromEntries(Object.entries(severity).map(([k, s]) => [k, level(s)])) }
-      : {}),
+    ...levels(severity),
   });
   const placement = lists(eff.placement ?? {});
   // The whole-list rules, charged against the same byte budget as the per-key lists.
@@ -153,31 +156,22 @@ function effectiveOf(eff: EffectiveConventions, withSource: boolean, budget = In
   });
   const { pattern, parent, ...folder } = whole;
   const origin = (s: { source: string }) => (withSource ? s : {});
-  const linkLevels = Object.entries(eff.linkSeverity ?? {});
   const links = {
     ...(eff.linkStyle ? { style: { value: "wikilink" as const, ...origin(eff.linkStyle) } } : {}),
     ...(eff.linkDangling
       ? { dangling: { value: false as const, ...origin(eff.linkDangling) } }
       : {}),
-    ...(parent ? { parent } : {}),
-    ...(linkLevels.length > 0
-      ? { severity: Object.fromEntries(linkLevels.map(([k, s]) => [k, level(s)])) }
-      : {}),
+    ...(eff.linkParent ? { parent } : {}),
+    ...levels(eff.linkSeverity ?? {}),
   };
-  const nameLevels = Object.entries(eff.filenameSeverity ?? {});
   const unique = eff.filenameUnique;
+  const filenames = {
+    ...(eff.filenamePatterns ? { pattern } : {}),
+    ...(unique ? { unique: { value: true, ...(withSource ? unique : {}) } } : {}),
+    ...levels(eff.filenameSeverity ?? {}),
+  };
   return {
-    ...(pattern || unique || nameLevels.length > 0
-      ? {
-          filenames: {
-            ...(pattern ? { pattern } : {}),
-            ...(unique ? { unique: { value: true, ...(withSource ? unique : {}) } } : {}),
-            ...(nameLevels.length > 0
-              ? { severity: Object.fromEntries(nameLevels.map(([k, s]) => [k, level(s)])) }
-              : {}),
-          },
-        }
-      : {}),
+    ...(Object.keys(filenames).length > 0 ? { filenames } : {}),
     ...(Object.keys(placement).length + Object.keys(folder).length > 0
       ? {
           placement: {
