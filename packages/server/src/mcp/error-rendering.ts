@@ -8,6 +8,7 @@ import { describeConfirmationScope } from "./confirm-scope";
 import {
   approvalDeliveryMessage,
   approvalUnavailableMessage,
+  cmdMintCommandFromDetails,
   mintCommandFromDetails,
   REMOTE_APPROVAL_GUIDANCE,
   shellQuote,
@@ -178,6 +179,8 @@ function renderElicitInstruction(details: Record<string, unknown> | undefined): 
   // contain: the quoting cannot be forged by ANY character. Omitted when the error carried none.
   // `tool` is sanitized the same way defensively, though it is registry-derived, never caller data.
   const safeTool = sanitizeDisplayText(tool);
+  const command = mintCommandFromDetails(details);
+  const cmdCommand = cmdMintCommandFromDetails(details);
   const path = details?.path;
   const covered = describeConfirmationScope(details?.scope);
   const target =
@@ -191,9 +194,12 @@ function renderElicitInstruction(details: Record<string, unknown> | undefined): 
       : "If they approve, run the command below and retry the same call with elicit_token: <token>. ") +
     `${mintCondition}\n` +
     (cancelled ? `${REMOTE_APPROVAL_GUIDANCE}\n` : "") +
-    `confirm with: ${mintCommandFromDetails(details)}\n` +
-    "(reads RELIQUARY_TC_CONFIG if set; otherwise add --config <path> or a vault/config path " +
-    "positional argument)"
+    `confirm with: ${command}` +
+    (cmdCommand ? `\nin Command Prompt: ${cmdCommand}` : "") +
+    (command?.includes(" --config")
+      ? ""
+      : "\n(reads RELIQUARY_TC_CONFIG if set; otherwise add --config <path> or a vault/config path " +
+        "positional argument)")
   );
 }
 

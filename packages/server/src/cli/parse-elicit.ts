@@ -2,7 +2,7 @@
 // parse-compact.ts documents: the parse branch no longer fits under biome's noExcessiveLinesPerFile
 // floor on args.ts. No dependency on args.ts, so importing it FROM args.ts creates no cycle.
 import { CliError } from "./cli-error";
-import { flagValue, positional } from "./flag-value";
+import { flagValue, flagValues, positional } from "./flag-value";
 
 /** `elicit` mints a single-use HITL confirmation token bound to an args_hash an elicit_required
  *  error returned — see cli/commands/elicit-mint.ts for the full design. No `ttl` field,
@@ -11,6 +11,8 @@ export interface ElicitMintCommand {
   kind: "elicit-mint";
   configPath?: string;
   hash?: string;
+  /** Every distinct `--hash`, in order, when one run mints for more than one refused call. */
+  hashes?: string[];
   tool?: string;
   vault?: string;
   caller?: string;
@@ -30,10 +32,10 @@ export interface ElicitMintCommand {
 export function parseElicitMint(rest: string[]): ElicitMintCommand {
   const scan = [...rest];
   for (const f of ["--hash", "--tool", "--vault", "--caller", "--state-fp", "--config"]) {
-    const i = scan.indexOf(f);
-    if (i >= 0) scan.splice(i, 2);
+    for (let i = scan.indexOf(f); i >= 0; i = scan.indexOf(f)) scan.splice(i, 2);
   }
-  const hash = flagValue(rest, "--hash");
+  const hashes = [...new Set(flagValues(rest, "--hash"))];
+  const hash = hashes[0];
   const tool = flagValue(rest, "--tool");
   const vault = flagValue(rest, "--vault");
   const caller = flagValue(rest, "--caller");
@@ -46,10 +48,16 @@ export function parseElicitMint(rest: string[]): ElicitMintCommand {
   if (tool === undefined) {
     throw new CliError("elicit requires --tool (the tool name the confirmation is for)");
   }
+  if (hashes.length > 1 && stateFp !== undefined) {
+    throw new CliError(
+      "--state-fp names one request, so it cannot be combined with more than one --hash",
+    );
+  }
   const configPath = flagValue(rest, "--config") ?? positional(scan);
   return {
     kind: "elicit-mint",
     hash,
+    ...(hashes.length > 1 ? { hashes } : {}),
     tool,
     ...(configPath !== undefined ? { configPath } : {}),
     ...(vault !== undefined ? { vault } : {}),
