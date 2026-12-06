@@ -7,17 +7,17 @@ export const INDEX_NAMES_MAX = 32;
 /** Stands for the name of the folder a note sits in (a "folder note", `area/area.md`). */
 export const FOLDER_NAME_TOKEN = "{folder}";
 
-type NameMatch = (name: string, folder: string) => boolean;
-
 const fold = (s: string): string => s.normalize("NFC").toLowerCase();
 
-function nameMatcher(entry: string): NameMatch {
+/** Whether a note `name` (in `folder`) is one of the caller's index notes. */
+function nameMatcher(entry: string) {
   const wanted = entry.replace(/\.md$/i, "");
-  if (wanted === FOLDER_NAME_TOKEN)
-    return (name, folder) => folder !== "" && fold(name) === fold(folder);
-  const match = globPredicate(wanted, true);
-  return (name) => match(name);
+  const match = wanted === FOLDER_NAME_TOKEN ? undefined : globPredicate(wanted, true);
+  return (name: string, folder: string): boolean =>
+    match ? match(name) : folder !== "" && fold(name) === fold(folder);
 }
+
+type NameMatch = ReturnType<typeof nameMatcher>;
 
 /** The folder prefix an index note covers ("" at the vault root), or undefined for other notes. */
 function indexPrefix(path: string, matchers: NameMatch[]): string | undefined {
