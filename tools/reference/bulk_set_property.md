@@ -1,10 +1,10 @@
 ---
 title: "bulk_set_property"
-description: "Set one frontmatter property across many notes, with per-item results (prev_value)."
+description: "Set one frontmatter property across many notes, with per-item results (prev_value): `paths` with one shared `value`, or `items` of {path, value} for a value per note."
 editUrl: false
 ---
 
-Set one frontmatter property across many notes, with per-item results (prev_value). HITL-floored (bulk) and throttled; best-effort by default (stop_on_first_error opt-in). response_format=concise omits processed and duration_ms.
+Set one frontmatter property across many notes, with per-item results (prev_value): `paths` with one shared `value`, or `items` of \{path, value\} for a value per note. HITL-floored (bulk) and throttled; best-effort by default (stop_on_first_error opt-in). response_format=concise omits processed and duration_ms.
 
 | | |
 |---|---|
@@ -38,9 +38,12 @@ A single-use `elicit_token` (or a transport-verified confirmation) is required o
 |---|---|---|---|---|
 | `vault` | `string` |  | — | Vault id. May be omitted when only one vault is available. length 1–64; pattern `^[a-z0-9_-]+$` |
 | `idempotency_key` | `string` |  | — | length 1–128 |
-| `paths` | `string[]` | yes | — | items 1–500 |
+| `paths` | `string[]` |  | — | items 1–500 |
 | `key` | `string` | yes | — | length ≥ 1 |
-| `value` | `any` | yes | — | — |
+| `value` | `any` |  | — | — |
+| `items` | `object[]` |  | — | items 1–500 |
+| `items[].path` | `string` | with parent | — | length 1–1024 |
+| `items[].value` | `any` | with parent | — | — |
 | `max_concurrent` | `integer` |  | `4` | range 1–16 |
 | `stop_on_first_error` | `boolean` |  | `false` | — |
 | `elicit_token` | `string` |  | — | pattern `^[a-f0-9]{32}$` |
