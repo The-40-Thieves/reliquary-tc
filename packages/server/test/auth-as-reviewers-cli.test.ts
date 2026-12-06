@@ -80,11 +80,7 @@ async function seedReviewerGrants(cfg: Parsed): Promise<void> {
   }
 }
 
-async function reviewerCommand(
-  capture: { output: string },
-  configPath: string,
-  ...args: string[]
-) {
+async function reviewerCommand(capture: { output: string }, configPath: string, ...args: string[]) {
   capture.output = "";
   const parsed = parseCliArgs([
     "auth",

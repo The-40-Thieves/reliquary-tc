@@ -33,9 +33,9 @@ function expectOwnedRecheck(root: string, db: Db): PendingReviewStore {
   expect(managedReviewEffectMatches(effect, current)).toBe(true);
   expect(store.add(prepared, now)).toBeDefined();
   expect(store.expire(now)).toBe(0);
-  expect(
-    managedReviewEffectMatches(effect, { ...current, content: "# Another revision\n" }),
-  ).toBe(false);
+  expect(managedReviewEffectMatches(effect, { ...current, content: "# Another revision\n" })).toBe(
+    false,
+  );
   expect(readFileSync(path, "utf8")).toBe(before);
   writeNoteAtomic(path, "# Current agenda\n");
   expect(managedReviewEffectMatches(effect, current)).toBe(false);

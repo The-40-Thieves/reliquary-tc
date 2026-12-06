@@ -23,7 +23,8 @@ function recordDeliveryContext(vault: ReturnType<typeof makeTestVault>): unknown
 
 function writeRequest(surface: Surface, vaultId: string) {
   const input = { vault: vaultId, path: "agenda.md", content: "After", mode: "overwrite" };
-  const name = surface === "triad" ? "call_capability" : surface === "domain" ? "notes" : "write_note";
+  const name =
+    surface === "triad" ? "call_capability" : surface === "domain" ? "notes" : "write_note";
   const args =
     surface === "triad"
       ? { name: "write_note", args: input }

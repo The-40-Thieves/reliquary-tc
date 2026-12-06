@@ -169,7 +169,7 @@ describe("managed deployment configuration", () => {
   });
 });
 
-describe("managed deployment configuration", () => {
+describe("managed deployment configuration refusals", () => {
   it("refuses an invalid deployment marker without echoing it", () => {
     expect(() => assertManagedReviewConfig(config(), "invalid")).toThrow(
       "managed review deployment: incompatible deployment mode",

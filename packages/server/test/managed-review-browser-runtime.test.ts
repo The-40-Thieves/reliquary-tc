@@ -1,6 +1,6 @@
 import { get } from "node:http";
 import { ServerConfigSchema } from "@the-40-thieves/reliquary-tc-shared";
-import { type MockInstance, expect, it, vi } from "vitest";
+import { expect, it, type MockInstance, vi } from "vitest";
 import { FolderAcl } from "../src/acl";
 import { claimOperator, createSession } from "../src/auth/as-operator-store";
 import { openOauthDb } from "../src/auth/oauth-db";

@@ -103,7 +103,10 @@ function seedReviewerAccess(oauth: Db, vaultId: string) {
   return designation;
 }
 
-function reviewCallerFor(vaultId: string): { caller: ReturnType<typeof callerOf>; ctx: Partial<CallerContext> } {
+function reviewCallerFor(vaultId: string): {
+  caller: ReturnType<typeof callerOf>;
+  ctx: Partial<CallerContext>;
+} {
   const caller = callerOf(vaultId);
   const ctx: Partial<CallerContext> = {
     caller: caller.callerSub,
@@ -130,7 +133,12 @@ function callerOf(vaultId: string) {
   };
 }
 
-function reviewObserver(state: ReviewState, oauth: Db, v: Vault, as: As): WriteNoteConfirmationObserver {
+function reviewObserver(
+  state: ReviewState,
+  oauth: Db,
+  v: Vault,
+  as: As,
+): WriteNoteConfirmationObserver {
   return (plan, context) => {
     state.prepared = prepareWriteNoteReview(plan, context, {
       db: oauth,

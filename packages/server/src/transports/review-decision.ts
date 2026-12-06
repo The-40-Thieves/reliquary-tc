@@ -107,6 +107,7 @@ export function createReviewDecisionAdapter(
     for (const [key, value] of Object.entries(REVIEW_RESPONSE_HEADERS)) c.header(key, value);
     const unavailable = () => c.json({ error: "review_unavailable" }, 404);
     try {
+      if (choice !== "approve" && choice !== "decline") return unavailable();
       if (refusesDecisionRequest(c, browser, isActive, reviewId)) return unavailable();
       const csrf = c.req.header("x-review-csrf") ?? "";
       const session = browser.sessionOf(c);

@@ -58,9 +58,7 @@ function presentationApp(seed: Seed, mode: Mode) {
     ),
   );
   app.get("/fixture-form", (c) =>
-    c.text(
-      seed.browser.formToken(c, `review-present:${seed.reviewId}`, seed.browser.sessionOf(c)),
-    ),
+    c.text(seed.browser.formToken(c, `review-present:${seed.reviewId}`, seed.browser.sessionOf(c))),
   );
   return app;
 }
@@ -74,7 +72,12 @@ async function expectReviewPage(request: Req, seed: Seed, mode: Mode): Promise<s
   expect(html).toContain("Before meeting");
   expect(html).toContain("After meeting");
   expect(html).toContain("operator");
-  for (const privateValue of [seed.sessionId, seed.sub, seed.caller.grantId, seed.prepared.effect.root])
+  for (const privateValue of [
+    seed.sessionId,
+    seed.sub,
+    seed.caller.grantId,
+    seed.prepared.effect.root,
+  ])
     expect(html).not.toContain(privateValue);
   if (mode === "decision") {
     expect(html).toContain("Approve with passkey");

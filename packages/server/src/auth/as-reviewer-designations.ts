@@ -125,16 +125,9 @@ function insertReviewerDesignation(
         (id, operator_sub, grant_id, read_grant_id, caller_sub, client_id, vault, operation, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, 'write_note', ?) RETURNING ${columns}`,
     )
-    .get(
-      id,
-      operatorSub,
-      input.grantId,
-      input.readGrantId,
-      grantSub,
-      clientId,
-      vault,
-      input.now,
-    ) as ReviewerDesignation | undefined;
+    .get(id, operatorSub, input.grantId, input.readGrantId, grantSub, clientId, vault, input.now) as
+    | ReviewerDesignation
+    | undefined;
 }
 
 /** Preserve the administrative history; repeated revocation leaves the original timestamp intact. */
@@ -167,6 +160,7 @@ export function reviewerReadPolicyMatches(
   },
 ): boolean {
   const { caller, operatorSub } = input;
+  if (!input.acl) return false;
   try {
     const match = readReviewerPairMatch(db, input.designationId, operatorSub, caller);
     if (!match || !grantsAll(match.scope.split(/\s+/), ["read:notes", "write:notes"])) return false;

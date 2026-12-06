@@ -151,11 +151,7 @@ async function wireManagedRegistry(setup: Setup, cache: Cache): Promise<Wired> {
   return { registry, aclBox, memoryDefense, wiring, hooks };
 }
 
-function expectOwnershipAndCase(
-  setup: Setup,
-  w: Wired,
-  probe: { folding: boolean | null },
-): void {
+function expectOwnershipAndCase(setup: Setup, w: Wired, probe: { folding: boolean | null }): void {
   const { cfg, root, vaultRegistry } = setup;
   const { registry, aclBox, memoryDefense, wiring } = w;
   const currentPolicy = wiring.managedReviewPolicy;
@@ -383,11 +379,9 @@ function expectObserverFailure(
   events: () => unknown[],
 ): void {
   const path = join(root, "agenda.md");
-  const failure = vi
-    .spyOn(lifecycle.store, "invalidateWritePaths")
-    .mockImplementationOnce(() => {
-      throw new Error("fixture observer failure");
-    });
+  const failure = vi.spyOn(lifecycle.store, "invalidateWritePaths").mockImplementationOnce(() => {
+    throw new Error("fixture observer failure");
+  });
   try {
     writeNoteAtomic(path, "Before", false);
     expect(readFileSync(path, "utf8")).toBe("Before");
