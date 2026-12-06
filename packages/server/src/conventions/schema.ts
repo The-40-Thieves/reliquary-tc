@@ -129,10 +129,6 @@ export const CONVENTION_CODES = [
   "file_type_not_allowed",
 ] as const;
 
-/** Another readable note that has the name of `path`, if any: the `filenames.unique` lookup. A check
- *  made without one gives no verdict on that rule. `except` is a note that is about to move away. */
-export type NameLookup = (path: string, except?: string) => string | undefined;
-
 export const ConventionWarningSchema = z.object({
   path: z.string(),
   code: z.enum(CONVENTION_CODES),

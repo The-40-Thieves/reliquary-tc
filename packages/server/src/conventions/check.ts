@@ -6,13 +6,12 @@ import { MAX_SCAN_WARNINGS } from "../util/scan-caps";
 import { classificationFold } from "../vault/case-sensitivity";
 import { type Frontmatter, fmHas } from "../vault/frontmatter";
 import { frontmatterTags, normalizeTag, tagMatches } from "../vault/tags";
-import { hasNamingRules, namingWarnings } from "./naming";
+import { hasNamingRules, type NameLookup, namingWarnings } from "./naming";
 import { scalarText } from "./parse";
 import type {
   ConventionWarning,
   EffectiveConventions,
   EffectiveTypeRules,
-  NameLookup,
   Severity,
   SourcedValues,
 } from "./schema";
@@ -279,29 +278,24 @@ const keyOf = (w: ConventionWarning, value: string): string =>
  * counts. `undefined` beforeFm is a new note (every blocking violation counts); `null` is a note whose
  * YAML is broken, judged as checkNote(eff, path, null). A partial fix, or an edit that adds nothing,
  * returns none. `origin` is the note a move or copy came from: `beforeFm` is judged under its own rules
- * (origin.eff, origin.path), and the keys of the two sets are compared across the two. `moved` says the
- * origin goes away, so it is not "another note of this name". Pure but for `names`.
+ * (origin.eff, origin.path), and the keys of the two sets are compared across the two. Pure but for
+ * `names`, which already leaves out the notes the call moves away.
  */
 export function blockingDelta(
   eff: EffectiveConventions,
   path: string,
   beforeFm: Frontmatter | null | undefined,
   afterFm: Frontmatter | null,
-  origin?: { eff: EffectiveConventions; path: string; moved?: boolean },
+  origin?: { eff: EffectiveConventions; path: string },
   names?: NameLookup,
 ): ConventionWarning[] {
   const o = origin ?? { eff, path };
-  const blocking = (
-    e: EffectiveConventions,
-    p: string,
-    fm: Frontmatter | null,
-    lookup?: NameLookup,
-  ) => checkNote(e, p, fm, lookup).filter((w) => w.level === "block");
-  const leaving = origin?.moved ? origin.path : undefined;
-  const after = blocking(eff, path, afterFm, names && ((p) => names(p, leaving)));
+  const blocking = (e: EffectiveConventions, p: string, fm: Frontmatter | null) =>
+    checkNote(e, p, fm, names).filter((w) => w.level === "block");
+  const after = blocking(eff, path, afterFm);
   if (beforeFm === undefined) return after;
   const before = new Set(
-    blocking(o.eff, o.path, beforeFm, names).flatMap((w) => valuesOf(w).map((v) => keyOf(w, v))),
+    blocking(o.eff, o.path, beforeFm).flatMap((w) => valuesOf(w).map((v) => keyOf(w, v))),
   );
   const out: ConventionWarning[] = [];
   for (const w of after) {

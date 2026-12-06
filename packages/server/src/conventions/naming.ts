@@ -4,10 +4,10 @@
 import type { FolderAcl } from "../acl";
 import { MAX_SCAN_WARNINGS } from "../util/scan-caps";
 import { drainSteps } from "../util/scan-steps";
-import { readableEntry } from "../vault/acl-read-filter";
+import { memoizedReadableResolved } from "../vault/acl-read-filter";
 import { walkVaultSteps } from "../vault/paths";
 import { compileFilenamePattern, matchesFilename } from "./filename-pattern";
-import type { ConventionWarning, EffectiveConventions, NameLookup, Severity } from "./schema";
+import type { ConventionWarning, EffectiveConventions, Severity } from "./schema";
 
 /** True when the effective set carries a rule this module judges. */
 export const hasNamingRules = (eff: EffectiveConventions): boolean =>
@@ -39,8 +39,8 @@ function nameWarnings(
 ): ConventionWarning[] {
   const out: ConventionWarning[] = [];
   const name = fileName(path);
-  const level = (rule: string): Severity =>
-    eff.filenameSeverity?.[rule]?.value ?? eff.filenameSeverity?.["*"]?.value ?? "warn";
+  const levels = new Map(Object.entries(eff.filenameSeverity ?? {}));
+  const level = (rule: string): Severity => (levels.get(rule) ?? levels.get("*"))?.value ?? "warn";
   const patterns = eff.filenamePatterns;
   if (patterns && !matchesAny(patterns.values, name))
     out.push({
@@ -125,22 +125,29 @@ export class NoteNames {
     else this.byName.set(key, new Set([path]));
   }
 
-  /** Another note named like `path`: not `path` itself, and not `except` (a note about to move away). */
-  readonly other: NameLookup = (path, except) => {
-    for (const held of this.byName.get(nameKey(path)) ?? [])
-      if (held !== path && held !== except) return held;
-    return undefined;
-  };
+  /** The lookup over these names that leaves out `gone`, the notes about to move away. It answers
+   *  with another note named like `path` (never `path` itself), if there is one. */
+  excluding(gone: ReadonlySet<string>) {
+    return (path: string): string | undefined => {
+      for (const held of this.byName.get(nameKey(path)) ?? [])
+        if (held !== path && !gone.has(held)) return held;
+      return undefined;
+    };
+  }
 }
 
-/** The names of every note the caller may read: one walk of the vault, so a caller keeps the result. */
+/** Another readable note that has the name of a path, if any: the `filenames.unique` lookup. A check
+ *  made without one gives no verdict on that rule. */
+export type NameLookup = ReturnType<NoteNames["excluding"]>;
+
+/** The names of every note the caller may read, by read_note's own decision (so a hard-linked note
+ *  holds no name): one walk of the vault, so a caller keeps the result. */
 export function readableNoteNames(
   root: string,
   acl: FolderAcl | undefined,
   grantedScopes: Iterable<string>,
 ): NoteNames {
+  const readable = memoizedReadableResolved(acl, root, grantedScopes);
   const notes = drainSteps(walkVaultSteps(root, { extensions: [".md"] }));
-  return new NoteNames(
-    notes.filter((e) => readableEntry(acl, e, grantedScopes)).map((e) => e.relPath),
-  );
+  return new NoteNames(notes.map((e) => e.relPath).filter(readable));
 }

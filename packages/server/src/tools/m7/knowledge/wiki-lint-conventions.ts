@@ -173,7 +173,7 @@ export function* conventionsScanSteps(
             ? paths
             : yield* readableNotesSteps(scope.root, scope.acl, scope.grantedScopes),
         );
-      const warnings = checkNote(eff, rel, fm, names?.other);
+      const warnings = checkNote(eff, rel, fm, names?.excluding(new Set()));
       if (warnings.length === 0) continue;
       const proposal = noteProposal(scope.vaultId, rel, warnings, fm);
       // A note with a blocking violation is proposed before the warn-only ones: its fix is the one an edit needs.

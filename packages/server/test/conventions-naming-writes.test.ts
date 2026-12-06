@@ -1,6 +1,8 @@
 // The file-name and folder placement rules on the write paths the frontmatter rules are checked on:
 // a create, a move or copy into the folder, and the bulk tools. One table of rules, one set of
 // scenarios: a warn rule lets the write land with a warning, a block rule refuses it and writes nothing.
+import { linkSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
 import type { ToolResult } from "@the-40-thieves/reliquary-tc-shared";
 import { afterEach, describe, expect, it } from "vitest";
 import { registerM6Tools } from "../src/tools/m6";
@@ -243,6 +245,45 @@ describe("what a write already had is not counted again", () => {
       ],
     });
     expect(itemErrors(r)).toEqual([undefined, "convention_blocked"]);
+  });
+
+  it("a batch of moves is judged on the names it leaves behind", async () => {
+    const v = vaultFor(unique, "block", { "Inbox/foo.md": "f\n", "Inbox/bar.md": "b\n" });
+    const moves = [
+      { from: "Inbox/foo.md", to: "Strict/bar.md" },
+      { from: "Inbox/bar.md", to: "Strict/baz.md" },
+    ];
+    const dry = await v.callConfirmed("bulk_move_notes", { vault: "test", dry_run: true, moves });
+    expect(JSON.stringify(dry)).not.toContain("would_block");
+    const real = await v.callConfirmed("bulk_move_notes", { vault: "test", dry_run: false, moves });
+    expect(itemErrors(real)).toEqual([undefined, undefined]);
+    expect(v.read("Strict/bar.md")).toBe("f\n");
+    expect(v.read("Strict/baz.md")).toBe("b\n");
+  });
+
+  it("two moves of one batch onto one name: the second is refused", async () => {
+    const v = vaultFor(unique, "block", { "Inbox/a.md": "a\n", "Inbox/b.md": "b\n" });
+    const real = await v.callConfirmed("bulk_move_notes", {
+      vault: "test",
+      dry_run: false,
+      moves: [
+        { from: "Inbox/a.md", to: "Strict/same.md" },
+        { from: "Inbox/b.md", to: "Strict/Sub/same.md" },
+      ],
+    });
+    expect(itemErrors(real)).toContain("convention_blocked");
+  });
+
+  it("a hard-linked note, which read_note refuses, does not hold a name", async () => {
+    const v = vaultOf(
+      { "Strict/SCHEMA.md": unique.rules("block"), "Secret/taken.md": "s\n" },
+      { readPaths: ["Strict/**"], writePaths: ["Strict/**"] },
+    );
+    mkdirSync(join(v.root, "Strict", "Linked"), { recursive: true });
+    linkSync(join(v.root, "Secret", "taken.md"), join(v.root, "Strict", "Linked", "taken.md"));
+    const r = await create(v, unique.bad);
+    expect(warningsOf(r)).toEqual([]);
+    expect(JSON.stringify(r)).not.toContain("Linked");
   });
 
   it("a name only a note the caller cannot read has is not reported", async () => {

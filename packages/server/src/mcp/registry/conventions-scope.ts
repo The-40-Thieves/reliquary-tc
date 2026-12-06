@@ -8,13 +8,13 @@ import { realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { err } from "@the-40-thieves/reliquary-tc-shared";
 import { blockingDelta, checkNote, judges } from "../../conventions/check";
-import { type NoteNames, readableNoteNames } from "../../conventions/naming";
+import { type NameLookup, type NoteNames, readableNoteNames } from "../../conventions/naming";
 import {
   type ConventionsScope,
   evictConventionsLayer,
   resolveConventions,
 } from "../../conventions/resolve";
-import { CONVENTIONS_KEY, type NameLookup, NOTE_MAX_BYTES } from "../../conventions/schema";
+import { CONVENTIONS_KEY, NOTE_MAX_BYTES } from "../../conventions/schema";
 import { WIKI_SCHEMA_FILE } from "../../conventions/wiki-layout";
 import { capWarningsOut, MAX_SCAN_WARNINGS } from "../../util/scan-caps";
 import { createSliceYielder } from "../../util/scan-steps";
@@ -280,20 +280,19 @@ interface CheckState {
   passed: Set<string>;
 }
 
-/** The unique-name lookup of this call: the vault's readable notes plus the notes the call has passed. */
+/** The unique-name lookup of this call: the vault's readable notes plus the notes the call has passed,
+ *  less the notes it moves away (every source the call announced, so a batch is judged on the names it
+ *  leaves behind). A copy's source stays, so it still holds its name. */
 const namesOf =
   (st: CheckState, ctx: CallerContext, root: string): NameLookup =>
-  (path, except) => {
+  (path) => {
     if (st.names === undefined) {
       st.names = readableNoteNames(root, ctx.acl, ctx.grantedScopes);
       for (const rel of st.passed) st.names.add(rel);
     }
-    return st.names.other(path, except);
+    const gone = st.tool === "copy_note" ? [] : st.origins.values();
+    return st.names.excluding(new Set(gone))(path);
   };
-
-/** The note a move brought to `rel`: it has gone (or is about to), so it is no second note of that name. */
-const movedFrom = (st: CheckState, rel: string): string | undefined =>
-  st.tool === "copy_note" ? undefined : st.origins.get(rel);
 
 /** The frontmatter the gate already parsed for `rel`, when the write reported those same bytes: the
  *  annotate reuses it instead of reading and parsing the note again. Undefined otherwise. */
@@ -425,11 +424,7 @@ function addedBlocking(
   // under the destination's rules counts only if the source's own bytes did not have it under the
   // source's rules. A source the caller cannot read gets no verdict, so nothing of it shows.
   if (!callerMayReadNote(ctx, root, src)) return [];
-  const origin = {
-    eff: effOf(st, registry, ctx, root, src),
-    path: src,
-    moved: movedFrom(st, rel) === src,
-  };
+  const origin = { eff: effOf(st, registry, ctx, root, src), path: src };
   return blockingDelta(eff, rel, fm, fm, origin, names);
 }
 
@@ -512,8 +507,7 @@ export function conventionsChecker(registry: Pick<VaultRegistry, "resolve">): Co
         const fm = gated !== undefined ? gated.fm : frontmatterOf(ctx, root, rel, result);
         if (fm === undefined) continue;
         const eff = effOf(st, registry, ctx, root, rel);
-        const names = namesOf(st, ctx, root);
-        warnings.push(...checkNote(eff, rel, fm, (p) => names(p, movedFrom(st, rel))));
+        warnings.push(...checkNote(eff, rel, fm, namesOf(st, ctx, root)));
         for (const f of eff.fileWarnings) files.set(`${f.path}\0${f.message}`, f);
         filesOmitted = Math.max(filesOmitted, eff.fileWarningsOmitted);
       }
