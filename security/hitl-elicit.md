@@ -109,11 +109,12 @@ coupling alive.
 
 ## The `inputRequired` round trip, on stdio too {#the-inputrequired-round-trip-on-stdio-too}
 
-A client that advertises the MCP **elicitation** capability (`elicitation/create`,
-SEP-2260/2322) gets the confirmation as an actual protocol round trip — the server
+A client that supports form elicitation on a supported transport and protocol
+gets the confirmation as an actual protocol round trip — the server
 answers `inputRequired({ requestState, inputRequests: { confirm: … } })`, and the
-call completes once the human answers `accept` with `approve: true`. This works on
-**both** stdio and HTTP, and on **both** protocol eras:
+call completes once the human answers `accept` with `approve: true`. Modern
+connections support this over stdio and HTTP; legacy connections support it
+only over stdio with the opt-in shim:
 
 - On a MODERN (2026-07-28) connection, the client drives the round trip itself:
   it shows the form, resubmits the call echoing back `requestState` and the
@@ -127,6 +128,18 @@ call completes once the human answers `accept` with `approve: true`. This works 
   a server-initiated request over stateless HTTP is unverified against real
   clients and out of scope. A legacy-era HTTP session behaves exactly as it did
   before this mechanism existed: the plain `elicit_required` error below.
+
+The form identifies the affected vault and, when available, the target. For a
+note overwrite it gives the size of the proposed replacement in UTF-8 bytes,
+after content policy processing. It explicitly labels empty replacements and
+reports the final line ending when the bounded text inspector is available.
+It also reports BOM, mixed line endings and Unicode display controls in
+the proposed replacement when present. Long target labels retain their
+beginning and end, with shortened or sanitized labels explicitly marked
+and accompanied by a short identifying digest. This digest is for display
+only and confers no approval authority.
+This is a summary, not a content preview.
+Review the intended content separately before approving.
 
 Either way, nothing but `accept` with `approve: true` is an approval, and the call is
 never prompted a second time (a verified `requestState` alone proves the confirmation
@@ -157,18 +170,33 @@ where a confirmation prompt does not complete, a chat message expressing approva
 not a protocol confirmation. Stop the gated operation. The user must approve through a
 compatible client or contact the server operator for the existing operator-controlled
 approval process. Repeating the same call without obtaining approval does not resolve
-the refusal. Native ChatGPT approval support has not been verified against a real client.
-For compatibility reports, record the deployed server version, negotiated protocol
-version, transport, advertised elicitation modes, whether a prompt appeared, and
-whether the outcome was acceptance, decline, cancellation or no completed response.
-Report these facts without note contents, credentials, confirmation tokens or request
-state. A refusal alone does not identify which client or transport behavior caused it.
-The refusal's `details.approval_delivery` distinguishes `not_offered` (no prompt
-offered for this request), `cancelled` (client cancellation), `incomplete` (the
-server observed an unfinished confirmation round trip), and `declined` (a negative
-answer). These are diagnostic labels, not approval credentials. An incomplete
-round trip does not identify a particular transport error or prove the prompt
-appeared on the user's screen.
+the refusal. See the [interactive HTTP approval matrix](/getting-started/mcp-clients/#interactive-approval-over-http)
+for current client evidence and what to include in a compatibility report.
+
+The refusal's `details.approval_delivery`, when present, helps explain what happened:
+
+| Value | Meaning | Next step |
+|---|---|---|
+| `not_offered` | No prompt was offered for this request | Check protocol and client form support with the operator |
+| `cancelled` | The client cancelled; no affirmative answer was received | Stop; use a supported human approval interface if the user still wants the operation |
+| `incomplete` | The server observed an unfinished confirmation round trip | Stop; report the client and transport behavior |
+| `declined` | The confirmation received a negative answer | Stop; do not retry or seek a substitute approval |
+
+These are diagnostic labels, not approval credentials. Older server versions may omit
+the field; do not infer a particular outcome from its absence. A refusal alone does not
+identify the cause, and a server-side offer does not prove a prompt appeared on the
+user's screen.
+
+When `approval_delivery` is `not_offered`, `details.approval_unavailable` may
+identify a known limitation:
+
+| Value | Meaning |
+|---|---|
+| `delivery_unsupported` | The current connection cannot deliver the native confirmation round trip |
+| `form_not_declared` | The server could not establish form support for this request |
+
+These labels describe the request, not the entire client or vendor. They do not
+authorize a write. If neither label is present, the precise reason remains unknown.
 
 A client that declares a bare `elicitation: {}` capability (no `form`/`url` sub-key)
 is treated as supporting form mode — the 2025 spec's pre-mode default — not as
