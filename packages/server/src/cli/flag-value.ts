@@ -19,6 +19,23 @@ export function positional(args: string[]): string | undefined {
 // VaultConfigSchema.id has no character restriction), since the space form below must refuse a
 // following token starting with `-` (it would otherwise swallow the NEXT flag). error-rendering.ts's
 // `renderFlag` emits this form exactly when a value starts with `-`.
+/** Every value of a repeatable flag, in argv order, in either form `flagValue` accepts. */
+export function flagValues(args: string[], name: string): string[] {
+  const eqPrefix = `${name}=`;
+  const values: string[] = [];
+  args.forEach((arg, i) => {
+    if (arg.startsWith(eqPrefix)) {
+      values.push(arg.slice(eqPrefix.length));
+      return;
+    }
+    if (arg !== name) return;
+    const v = args[i + 1];
+    if (v === undefined || v.startsWith("-")) throw new CliError(`${name} requires a value`);
+    values.push(v);
+  });
+  return values;
+}
+
 export function flagValue(args: string[], name: string): string | undefined {
   const eqPrefix = `${name}=`;
   const eqToken = args.find((a) => a.startsWith(eqPrefix));

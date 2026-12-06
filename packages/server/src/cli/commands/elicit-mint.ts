@@ -173,6 +173,30 @@ export function mintElicitForRaisedRequest(
   plan: ElicitMintPlan,
   opts: { now?: () => number } = {},
 ): string {
+  assertRaisedRequest(db, plan, opts);
+  return mintElicitAudited(db, plan, opts);
+}
+
+/** One `elicit` run for several refused calls: every request is checked before any token is
+ *  minted, so a mistyped hash leaves nothing half-approved. */
+export function mintElicitBatch(
+  db: Database,
+  plans: ElicitMintPlan[],
+  opts: { now?: () => number } = {},
+): { plan: ElicitMintPlan; argsHash: string; token: string }[] {
+  for (const plan of plans) assertRaisedRequest(db, plan, opts);
+  return plans.map((plan) => ({
+    plan,
+    argsHash: plan.argsHash,
+    token: mintElicitAudited(db, plan, opts),
+  }));
+}
+
+function assertRaisedRequest(
+  db: Database,
+  plan: ElicitMintPlan,
+  opts: { now?: () => number },
+): void {
   const raised = (stateFp?: string) =>
     hasRaisedElicitRequest(db, plan.vaultId, plan.argsHash, plan.caller, opts.now, stateFp);
   if (!raised()) {
@@ -194,12 +218,42 @@ export function mintElicitForRaisedRequest(
         "returns, so the token binds to the state that was actually shown.",
     );
   }
-  return mintElicitAudited(db, plan, opts);
+}
+
+type Minted = { plan: ElicitMintPlan; token: string };
+
+function mintedJson({ plan, token }: Minted): Record<string, unknown> {
+  return {
+    token,
+    vault: plan.vaultId,
+    tool: plan.toolName,
+    args_hash: plan.argsHash,
+    caller: plan.caller,
+    ttlSeconds: plan.ttlSeconds,
+  };
+}
+
+/** One token prints as before: the object under --json, else the bare token. Several print one
+ *  per refused call: a JSON array, or `<args_hash> <token>` lines. */
+function writeMinted(minted: Minted[], json: boolean | undefined): void {
+  const single = minted.length === 1 ? minted[0] : undefined;
+  if (json) {
+    const body = single ? mintedJson(single) : minted.map(mintedJson);
+    process.stdout.write(`${JSON.stringify(body, null, 2)}\n`);
+    return;
+  }
+  for (const { plan, token } of minted) {
+    process.stderr.write(
+      `minted elicit token for tool=${plan.toolName} vault=${plan.vaultId} caller=${plan.caller} ` +
+        `ttl=${plan.ttlSeconds}s args_hash=${plan.argsHash}\n`,
+    );
+    process.stdout.write(single ? `${token}\n` : `${plan.argsHash} ${token}\n`);
+  }
 }
 
 export async function run_elicit_mint(cmd: ElicitMintCmd): Promise<void> {
   const cfg = resolveOrUsageExit(cmd.configPath);
-  const plan = planElicitMint(cfg, cmd);
+  const plans = (cmd.hashes ?? [cmd.hash]).map((hash) => planElicitMint(cfg, { ...cmd, hash }));
   // Not provisioned here, deliberately, matching metrics.ts/forget.ts: this command only makes
   // sense once a real server has already blocked a real call, and that server (serve or index)
   // already provisioned cache.db. mkdirSync alone covers the directory-not-yet-created case; a
@@ -208,36 +262,9 @@ export async function run_elicit_mint(cmd: ElicitMintCmd): Promise<void> {
   mkdirSync(cfg.cacheDir, { recursive: true });
   const db = await openConfiguredDatabase(cfg, "cache.db");
   try {
-    const token = mintElicitForRaisedRequest(db, plan);
-    if (cmd.json) {
-      // The token rides in this object too — --json is for a caller that is going to parse it out
-      // of stdout programmatically either way, same tradeoff `token mint --json` already makes.
-      process.stdout.write(
-        `${JSON.stringify(
-          {
-            token,
-            vault: plan.vaultId,
-            tool: plan.toolName,
-            args_hash: plan.argsHash,
-            caller: plan.caller,
-            ttlSeconds: plan.ttlSeconds,
-          },
-          null,
-          2,
-        )}\n`,
-      );
-      return;
-    }
-    // Same split as `token mint`: every human-facing line goes to stderr, the bare token alone on
-    // stdout, so `reliquary-tc elicit ... 2>/dev/null` (or piping the output straight into the
-    // retried tool call) never picks up anything but the secret. THE-826 hazard 5: the token must
-    // reach nowhere but stdout here — not the audit row above (which never carries it), not this
-    // stderr line, not argv (it is only ever produced by this command, never accepted as input).
-    process.stderr.write(
-      `minted elicit token for tool=${plan.toolName} vault=${plan.vaultId} caller=${plan.caller} ` +
-        `ttl=${plan.ttlSeconds}s args_hash=${plan.argsHash}\n`,
-    );
-    process.stdout.write(`${token}\n`);
+    // --json carries the token too, the same tradeoff `token mint --json` makes. Otherwise every
+    // human-facing line goes to stderr and only the token (THE-826 hazard 5) reaches stdout.
+    writeMinted(mintElicitBatch(db, plans), cmd.json);
   } finally {
     db.close?.();
   }

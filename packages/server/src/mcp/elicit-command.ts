@@ -1,6 +1,7 @@
 // The one place the `reliquary-tc elicit` mint command is rendered. Both channels a model can read
 // an `elicit_required` refusal from (the text block, error-rendering.ts, and the structured
 // `recovery`, elicit-form.ts) build it here, so they cannot drift apart.
+import { localLaunchForCaller } from "./elicit-launch";
 
 /** A bare token safe to interpolate into a shell command with no quoting at all. Deliberately
  *  narrow (alnum + a few path/id-shaped punctuation marks) — anything else, including a space,
@@ -83,11 +84,14 @@ export function renderElicitMintCommand(parts: {
   caller?: string;
   stateFp?: string;
 }): string {
+  const launch = localLaunchForCaller(parts.caller);
   return (
-    `reliquary-tc elicit ${renderFlag("--hash", parts.hash)} ${renderFlag("--tool", parts.tool)}` +
+    `${launch?.command.map(shellQuote).join(" ") ?? "reliquary-tc"} elicit ` +
+    `${renderFlag("--hash", parts.hash)} ${renderFlag("--tool", parts.tool)}` +
     (parts.vault !== undefined ? ` ${renderFlag("--vault", parts.vault)}` : "") +
     (parts.caller !== undefined ? ` ${renderFlag("--caller", parts.caller)}` : "") +
-    (parts.stateFp !== undefined ? ` ${renderFlag("--state-fp", parts.stateFp)}` : "")
+    (parts.stateFp !== undefined ? ` ${renderFlag("--state-fp", parts.stateFp)}` : "") +
+    (launch?.target !== undefined ? ` ${renderFlag("--config", launch.target)}` : "")
   );
 }
 

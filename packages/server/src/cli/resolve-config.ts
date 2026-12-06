@@ -120,6 +120,8 @@ export interface ResolvedServeConfig {
    *  config CAN carry one) would then refuse to load its own module. One resolution, one path,
    *  used everywhere it matters — not two derivations that could drift apart. */
   configFilePath: string | undefined;
+  /** What was resolved, absolute: the config file, or the vault folder for zero-config. */
+  target: string;
 }
 
 /**
@@ -161,6 +163,7 @@ export function resolveServeConfigWithProvenance(input?: string): ResolvedServeC
       planeEnabledExplicit: false,
       embeddingsProviderExplicit: false,
       configFilePath: undefined,
+      target: resolve(target),
     };
   }
   // Finding 4 (fix round, cross-vendor review): "residual poison" — a crash between claiming the
@@ -200,6 +203,7 @@ export function resolveServeConfigWithProvenance(input?: string): ResolvedServeC
     planeEnabledExplicit: isPlaneEnabledExplicit(raw),
     embeddingsProviderExplicit: isEmbeddingsProviderExplicit(raw),
     configFilePath: target,
+    target: resolve(target),
   };
 }
 

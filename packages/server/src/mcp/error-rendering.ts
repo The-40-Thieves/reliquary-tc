@@ -177,6 +177,7 @@ function renderElicitInstruction(details: Record<string, unknown> | undefined): 
   // contain: the quoting cannot be forged by ANY character. Omitted when the error carried none.
   // `tool` is sanitized the same way defensively, though it is registry-derived, never caller data.
   const safeTool = sanitizeDisplayText(tool);
+  const command = mintCommandFromDetails(details);
   const path = details?.path;
   const target = typeof path === "string" ? ` on ${JSON.stringify(sanitizeDisplayText(path))}` : "";
   return (
@@ -187,11 +188,14 @@ function renderElicitInstruction(details: Record<string, unknown> | undefined): 
       : "If they approve, run the command below and retry the same call with elicit_token: <token>. ") +
     `${mintCondition}\n` +
     (cancelled ? `${REMOTE_APPROVAL_GUIDANCE}\n` : "") +
-    `confirm with: ${mintCommandFromDetails(details)}\n` +
-    "(reads RELIQUARY_TC_CONFIG if set; otherwise add --config <path> or a vault/config path " +
-    "positional argument)"
+    `confirm with: ${command}` +
+    (command?.includes(" --config") ? "" : `\n${CONFIG_HINT}`)
   );
 }
+
+const CONFIG_HINT =
+  "(reads RELIQUARY_TC_CONFIG if set; otherwise add --config <path> or a vault/config path " +
+  "positional argument)";
 
 /** The offending-field detail to append after an error's headline sentence, or undefined when
  *  `details` carries nothing this can render (e.g. no `issues` array). THE-1042 (GH #935):

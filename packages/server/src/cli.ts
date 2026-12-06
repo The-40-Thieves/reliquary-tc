@@ -15,6 +15,8 @@
 
 // Must stay the first import: it maps the old env-variable prefix before anything reads it.
 import "./legacy-env-install";
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
 import { parseCliArgs } from "./cli/args";
 import { run_activation_recompute } from "./cli/commands/activation-recompute";
 import { run_auth } from "./cli/commands/auth";
@@ -59,8 +61,15 @@ import {
   shouldAttemptFirstRunFallback,
 } from "./cli/setup/first-run-fallback";
 import { type Cmd, resolveOrUsageExitWithProvenance } from "./cli/shared";
+import { recordLocalLaunch } from "./mcp/elicit-launch";
 import { buildServerRuntime } from "./runtime/server-runtime";
 import { installShutdownSignals } from "./runtime/shutdown";
+
+/** How this process was started, so a stdio client's refused call can name a mint command that
+ *  runs as printed (see mcp/elicit-launch.ts). */
+function launchEnv(target: string) {
+  return { argv: process.argv, execPath: process.execPath, exists: existsSync, target };
+}
 
 async function run_serve(cmd: Cmd<"serve">): Promise<void> {
   // PR B of GH #995's two-part follow-up: when there is NOTHING to boot from at all (no
@@ -78,6 +87,7 @@ async function run_serve(cmd: Cmd<"serve">): Promise<void> {
       declinedHint = formatFirstRunFallbackDeclinedHint(fallback.reason);
     } else {
       process.stderr.write(formatFirstRunSetupNotice(fallback));
+      recordLocalLaunch(fallback.config.transports, launchEnv(resolve(fallback.path)));
       const runtime = await buildServerRuntime(fallback.config, fallback.path, undefined, false);
       installShutdownSignals(runtime);
       await runtime.start();
@@ -95,10 +105,11 @@ async function run_serve(cmd: Cmd<"serve">): Promise<void> {
   // saw `resolveServeConfigWithProvenance`'s own default-path fallback (`~/.reliquary-tc/config.json`,
   // what `reliquary-tc setup` writes by convention) — so a bare `reliquary-tc` relying on that
   // fallback loaded a real config while the module hatch's trust root stayed `undefined`.
-  const { config, planeEnabledExplicit, configFilePath } = resolveOrUsageExitWithProvenance(
+  const { config, planeEnabledExplicit, configFilePath, target } = resolveOrUsageExitWithProvenance(
     cmd.input,
     declinedHint,
   );
+  recordLocalLaunch(config.transports, launchEnv(target));
   const runtime = await buildServerRuntime(config, configFilePath, undefined, planeEnabledExplicit);
   installShutdownSignals(runtime);
   await runtime.start();

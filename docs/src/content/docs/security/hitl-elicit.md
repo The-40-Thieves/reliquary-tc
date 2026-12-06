@@ -225,7 +225,8 @@ from the command line:
 reliquary-tc elicit --hash <args_hash> --tool <tool_name> [--vault <id>] [--caller <id>] [--state-fp <fp>]
 ```
 
-- **`--hash`** is the `args_hash` the `elicit_required` error's `details` carried.
+- **`--hash`** is the `args_hash` the `elicit_required` error's `details` carried. Repeat it
+  to confirm several refused calls in one run (see below).
 - **`--tool`** names the tool the confirmation is for (recorded for audit; the binding
   itself is the args_hash, which already encodes the tool name).
 - **`--vault`** is required when the config lists more than one vault.
@@ -240,6 +241,17 @@ reliquary-tc elicit --hash <args_hash> --tool <tool_name> [--vault <id>] [--call
   otherwise approve the newer state; with the flag the mint is refused unless the flag
   names the retained request's own fingerprint (one that was never stored, or that a
   newer request replaced, is rejected).
+
+When the server is started over stdio with no HTTP transport, the `confirm with:` line in
+the refusal names the server's own executable and the config or vault folder it resolved
+(`<runtime> <script> elicit … --config <path>`), so it runs as printed even when
+`reliquary-tc` is not on `PATH` or the config lives only in the server's environment. Any
+other caller is shown the short `reliquary-tc elicit …` form, with no local path.
+
+To confirm several refused calls at once, give one `--hash` per call. Every hash must have
+a raised request, or nothing is minted. The output is then one `<args_hash> <token>` line
+per call (a JSON array with `--json`); `--state-fp` names a single request and is refused
+with more than one `--hash`.
 
 The command prints the token, and nothing else, to stdout; send the same call again with
 `elicit_token: <token>` and it proceeds. The token carries every property the mechanism

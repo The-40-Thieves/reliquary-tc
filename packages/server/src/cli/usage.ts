@@ -386,8 +386,8 @@ Usage:
                                           Does not grant note access or enable browser approval.
   reliquary-tc auth as reviewers revoke <designation id> [--config <path>] [--json]
                                           Revoke the designation while retaining its administrative history.
-  reliquary-tc elicit [path] --hash <args_hash> --tool <name> [--vault <id>] [--caller <id>]
-                        [--state-fp <fp>] [--json]
+  reliquary-tc elicit [path] --hash <args_hash> [--hash <args_hash> ...] --tool <name>
+                        [--vault <id>] [--caller <id>] [--state-fp <fp>] [--json]
                                           Mint a single-use HITL confirmation token bound to the
                                           args_hash an elicit_required error returned —
                                           the route to a token for a client that cannot complete the
