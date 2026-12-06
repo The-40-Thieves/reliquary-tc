@@ -73,11 +73,14 @@ import {
   preflightRewrites,
   unreadableOut,
 } from "./bulk-move-plan";
+import {
+  BulkConcurrency,
+  BulkSetPropertyInput,
+  setPropertyTargets,
+} from "./bulk-set-property-input";
 import type { M6Deps } from "./shared";
 
 // ── schemas ────────────────────────────────────────────────────────────────────
-
-const BulkConcurrency = z.number().int().min(1).max(16).default(4);
 
 const CreateItem = z.object({
   path: VaultPath,
@@ -92,20 +95,6 @@ const BulkCreateInput = z
     vault: VaultId,
     items: z.array(CreateItem).min(1).max(200),
     bulk_idempotency_key: z.string().min(1).max(128).optional(),
-    max_concurrent: BulkConcurrency,
-    stop_on_first_error: z.boolean().default(false),
-    elicit_token: ElicitToken.optional(),
-    ...ResponseFormatInput,
-  })
-  .strict();
-
-const BulkSetPropertyInput = z
-  .object({
-    vault: VaultId,
-    idempotency_key: z.string().min(1).max(128).optional(),
-    paths: z.array(VaultPath).min(1).max(500),
-    key: z.string().min(1),
-    value: z.unknown(),
     max_concurrent: BulkConcurrency,
     stop_on_first_error: z.boolean().default(false),
     elicit_token: ElicitToken.optional(),
@@ -311,9 +300,10 @@ export function buildBulkTools(deps: M6Deps): ToolDefinition[] {
       acceptsIdempotencyKey: true,
       domain: "metadata",
       vaultArg: "vault",
-      pathAcl: (input) => input.paths.map((p) => ({ op: "write" as const, path: p })),
+      pathAcl: (input) =>
+        setPropertyTargets(input).map((t) => ({ op: "write" as const, path: t.path })),
       description:
-        "Set one frontmatter property across many notes, with per-item results (prev_value). HITL-floored (bulk) and throttled; best-effort by default (stop_on_first_error opt-in). response_format=concise omits processed and duration_ms.",
+        "Set one frontmatter property across many notes, with per-item results (prev_value): `paths` with one shared `value`, or `items` of {path, value} for a value per note. HITL-floored (bulk) and throttled; best-effort by default (stop_on_first_error opt-in). response_format=concise omits processed and duration_ms.",
       inputSchema: BulkSetPropertyInput,
       outputSchema: BulkSetPropertyOutput,
       requiredScopes: ["write:notes", "bulk:notes"],
@@ -321,14 +311,14 @@ export function buildBulkTools(deps: M6Deps): ToolDefinition[] {
         const v = deps.vaultRegistry.resolve(input.vault);
         const mdConfig = deps.memoryDefense?.(v.id) ?? MEMORY_DEFENSE_OFF;
         const report = await runBulk(
-          input.paths,
+          setPropertyTargets(input),
           {
             maxConcurrent: clampConcurrency(input.max_concurrent),
             stopOnFirstError: input.stop_on_first_error,
             now: ctx.now,
           },
-          (path) => ({ path }),
-          (path) => {
+          ({ path }) => ({ path }),
+          ({ path, value }) => {
             const rel = normalizeVaultPath(path);
             const abs = resolveVaultPath(v.root, rel);
             enforcePathAcl(ctx.acl, "write", rel, v.root, ctx.grantedScopes);
@@ -339,9 +329,7 @@ export function buildBulkTools(deps: M6Deps): ToolDefinition[] {
             const parsed = parseNote(readNote(abs).raw, rel);
             const fm = { ...(parsed.frontmatter ?? {}) };
             const prev = Object.hasOwn(fm, input.key) ? fm[input.key] : null;
-            // Store an explicitly-supplied null as null; only a truly-absent value
-            // defaults to null (F5).
-            fm[input.key] = "value" in input ? input.value : null;
+            fm[input.key] = value;
             const body = serializeNote(fm, parsed.body, parsed.rawFrontmatter, {
               frontmatterEol: parsed.frontmatterEol,
               frontmatterAtEof: parsed.frontmatterAtEof,
