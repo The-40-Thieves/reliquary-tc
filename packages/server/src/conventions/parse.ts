@@ -24,7 +24,9 @@ const KNOWN_TOP = new Set([
   "placement",
   "filenames",
   "links",
+  "edits",
 ]);
+const KNOWN_EDITS = new Set(["require_prev_hash", "severity"]);
 const KNOWN_LINKS = new Set(["style", "dangling", "parent", "severity"]);
 const KNOWN_FILENAMES = new Set(["pattern", "unique", "severity"]);
 const KNOWN_PLACEMENT = new Set(["types", "severity", "allowed_types", "file_types"]);
@@ -325,6 +327,25 @@ function parseLinks(raw: unknown, layer: ConventionsLayer, warnings: string[]): 
   if (severity !== undefined) layer.linkSeverity = severity;
 }
 
+/** `edits:` whether an edit of an existing note must carry the note's hash (`require_prev_hash:
+ *  true`), and the level of that rule. `false` or `null` turns an inherited rule off. */
+function parseEdits(raw: unknown, layer: ConventionsLayer, warnings: string[]): void {
+  if (raw === undefined || raw === null) return;
+  if (!isRecord(raw)) {
+    warnings.push("`conventions.edits` must be a map; ignored");
+    return;
+  }
+  for (const key of Object.keys(raw))
+    if (!KNOWN_EDITS.has(key))
+      warnings.push(`\`conventions.edits.${key}\` is not supported yet; ignored`);
+  const required = raw.require_prev_hash;
+  if (required === null || typeof required === "boolean") layer.editPrevHash = required === true;
+  else if (required !== undefined)
+    warnings.push("`conventions.edits.require_prev_hash` must be true or false; ignored");
+  const severity = groupSeverity(raw.severity, "edits", "require_prev_hash", warnings);
+  if (severity !== undefined) layer.editSeverity = severity;
+}
+
 /** Parse one SCHEMA.md's text. `path` is recorded on the layer and is diagnostic-only. Warnings are
  *  capped at the scan cap, so a cached layer stays small whatever the file holds. */
 export function parseConventionsLayer(text: string, path: string): ParsedConventionsLayer {
@@ -384,6 +405,7 @@ function parseLayer(text: string, path: string): ParsedConventionsLayer {
   };
   parseFilenames(block.filenames, layer, warnings);
   parseLinks(block.links, layer, warnings);
+  parseEdits(block.edits, layer, warnings);
   if (block.placement !== undefined) parsePlacement(block.placement, layer, warnings);
   const frontmatter = block.frontmatter;
   const searchable = textList(

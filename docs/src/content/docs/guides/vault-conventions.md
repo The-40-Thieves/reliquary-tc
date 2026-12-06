@@ -5,7 +5,8 @@ description: Set folder rules in SCHEMA.md, choose which violations block a writ
 
 A folder can declare rules for the notes in it: which frontmatter properties are required, which values
 and tags are allowed, how files are named, which note types and file types belong there, how notes link
-to each other, and how serious each violation is. The rules live in a `SCHEMA.md` file.
+to each other, whether an edit must prove the note was read first, and how serious each violation is.
+The rules live in a `SCHEMA.md` file.
 A rule set marked `block` refuses a write that would add a violation. Every other violation is reported
 as a warning on the write's result.
 
@@ -194,6 +195,56 @@ target is refused. `parent` has one violation per note.
 Not checked yet: whether an index note lists every note in its folder, and what a rename does to links and
 aliases. `move_note` already rewrites the links that point at a moved note.
 
+### Read before edit
+
+Use `conventions.edits` to require that an edit of an existing note proves the caller read it: <!-- config-path:ignore -->
+
+```yaml
+conventions:
+  version: 1
+  edits:
+    require_prev_hash: true
+    severity: block
+```
+
+| Key | What it does |
+| --- | --- |
+| `require_prev_hash` | `true` means an edit of a note that already exists must carry that note's `content_hash` as `prev_hash`, the compare-and-swap input the write tools already take. An edit without it breaks the rule (`edit_without_prev_hash`). |
+| `severity` | `warn` or `block`, or a map with `require_prev_hash` and `"*"`. Defaults to `warn`. |
+
+A child layer turns the rule off with `require_prev_hash: false` or `null`.
+
+The hash comes from reading the note: `read_note` returns `content_hash`, and so does every write's result.
+With the rule at `warn`, an edit without `prev_hash` lands and carries the warning. At `block` it is refused
+with `convention_blocked`, and the message says to read the note and pass its hash. A `prev_hash` that is
+supplied but stale is the `concurrent_modification` error it always was; this rule only judges a missing one.
+
+What counts as an edit:
+
+- **A change to the content of an existing note counts**: an overwrite or upsert by `write_note`,
+  `append_note`, `patch_note`, `update_frontmatter`, `add_tag`, `remove_tag`, the table tools, the
+  active-file tools and `commit_wiki_page`. Each of these takes `prev_hash`. `commit_wiki_page` always
+  carries one for a page it overwrites and for every note it patches, so it always passes.
+- **Creating a note never counts**, whichever tool creates it.
+- **A move, a rename, a copy and a delete do not count**, including a move or copy that replaces an
+  existing destination. The links that a move rewrites in other notes do not count either.
+- **Some edit tools take no `prev_hash`**: `update_task`, `append_to_periodic_note`, `bulk_set_property`,
+  `bulk_create_notes` in `overwrite` or `upsert` mode over an existing note, and `execute_template` over
+  an existing target. They cannot carry the proof. At `warn` their edit lands with the warning. At `block`
+  it is refused, and the message names the tools that take a hash: read the note, then make the edit with
+  one of those. The bulk tools refuse one item at a time, as they do for every other rule.
+  `execute_template` hands the write to the Templater plugin, which the server cannot refuse, so it
+  reports the violation at its level on a write that went ahead.
+- **`restore_note` is never refused**, as for every other rule. Without `prev_hash` it reports the
+  violation as a warning.
+
+The rule reads nothing of the note. It asks only whether the note existed before the call and whether the
+call's `prev_hash` matched, so a caller who may write a note but not read it gets the same verdict as any
+other caller and learns nothing about the note's content. Such a caller cannot supply a `prev_hash` at all,
+so a `block` rule stops their edits in that folder. `SCHEMA.md` itself is never judged.
+
+`lint_wiki` reports nothing for this rule: it is about a call, and the sweep sees notes at rest.
+
 ### Worked example: a child folder relaxes its parent
 
 The vault root `SCHEMA.md` sets the rules for the whole vault:
@@ -271,6 +322,8 @@ its value; the note's type is not part of the identity. So:
 - **Link rules are identified by the link target.** Editing a note that already has a bad link passes. Adding
   a link to another bad target is refused, and so is moving or copying a note with bad links into a folder
   whose `block` rule its source folder did not have.
+- **A missing `prev_hash` is a violation of the call, not of the note.** No note has it before the write, so
+  under `edits.require_prev_hash` at `block` every edit of an existing note without a hash adds it and is refused. <!-- config-path:ignore -->
 
 ### Moves and copies
 

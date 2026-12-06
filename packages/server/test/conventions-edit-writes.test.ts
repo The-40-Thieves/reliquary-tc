@@ -180,9 +180,11 @@ describe("what the rule never judges", () => {
 
   it("a move, a copy over an existing note and a delete pass under a block rule", async () => {
     const files = { [NOTE]: "old\n", "inbox/src.md": "src\n", "notes/gone.md": "bye\n" };
-    await vault("block", files, async (v) => {
+    const linking = { ...files, "notes/ref.md": "see [[n]]\n" };
+    await vault("block", linking, async (v) => {
       const args = { vault: "test" };
       expectClean(await confirmedCall(v, "move_note", { ...args, from: NOTE, to: "notes/m.md" }));
+      expect(v.read("notes/ref.md")).toBe("see [[m]]\n");
       const copy = { ...args, from: "inbox/src.md", to: "notes/m.md", overwrite: true };
       expectClean(await confirmedCall(v, "copy_note", copy));
       expect(v.read("notes/m.md")).toBe("src\n");
@@ -329,6 +331,7 @@ describe("the bulk tools, which take no prev_hash", () => {
         moves,
       });
       expect(itemCodes(moved)).toEqual([undefined]);
+      expect(flagsOf(moved)).toEqual([]);
       expect(v.read("notes/moved.md")).toBe("old\n");
     } finally {
       v.cleanup();
@@ -355,7 +358,16 @@ describe("commit_wiki_page, whose patches each carry a hash", () => {
         ],
       });
       expect(codeOf(r)).toBe("ok");
-      expect(hh.v.read("wiki/Mentions.md")).toContain("[[Learning techniques]]");
+      const linked = hh.v.read("wiki/Mentions.md");
+      expect(linked).toContain("[[Learning techniques]]");
+      const again = await hh.v.call("commit_wiki_page", {
+        vault: "test",
+        topic: "Spaced repetition",
+        type: "concept",
+        page: { path: "wiki/Spaced repetition.md", body: "# Spaced repetition\n" },
+        patches: [{ path: "wiki/Mentions.md", prev_hash: contentHash(linked), operation: "link" }],
+      });
+      expect(codeOf(again)).toBe("ok");
     } finally {
       hh.v.cleanup();
     }

@@ -46,6 +46,10 @@ export interface ConventionsLayer {
   linkParent?: string[];
   /** Severity of `style`, `dangling` and `parent` (`"*"` = all); `null` removes the inherited leaf. */
   linkSeverity?: Record<string, Severity | null>;
+  /** `edits.require_prev_hash`: an edit of an existing note carries its hash; `false` turns it off. */
+  editPrevHash?: boolean;
+  /** Severity of `require_prev_hash` (`"*"` = the group); `null` removes the inherited leaf. */
+  editSeverity?: Record<string, Severity | null>;
   searchable?: string[];
   /** Vault-relative path of the SCHEMA.md this layer was read from. */
   path: string;
@@ -111,6 +115,9 @@ export interface EffectiveConventions {
   /** The properties a parent link may sit in, when every note needs a parent or index link. */
   linkParent?: SourcedValues;
   linkSeverity?: Record<string, SourcedSeverity>;
+  /** Present when an edit of an existing note must carry the note's hash as prev_hash. */
+  editPrevHash?: { source: string };
+  editSeverity?: Record<string, SourcedSeverity>;
   searchable?: SourcedValues;
   typeKey: string;
   typeKeySource: string;
@@ -145,6 +152,7 @@ export const CONVENTION_CODES = [
   "link_not_wikilink",
   "link_dangling",
   "link_parent_missing",
+  "edit_without_prev_hash",
 ] as const;
 
 export const ConventionWarningSchema = z.object({
