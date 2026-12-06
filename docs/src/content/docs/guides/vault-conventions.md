@@ -239,9 +239,9 @@ What counts as an edit:
   violation as a warning.
 
 The rule reads nothing of the note. It asks only whether the note existed before the call and whether the
-call's `prev_hash` matched, so a caller who may write a note but not read it gets the same verdict as any
-other caller and learns nothing about the note's content. Such a caller cannot supply a `prev_hash` at all,
-so a `block` rule stops their edits in that folder. `SCHEMA.md` itself is never judged.
+call's `prev_hash` matched. A caller who may write a note but not read it is exempt: such a caller cannot
+supply a `prev_hash` at all, so the rule neither warns nor refuses their edit, and they learn nothing about
+the note's content. `SCHEMA.md` itself is never judged.
 
 `lint_wiki` reports nothing for this rule: it is about a call, and the sweep sees notes at rest.
 

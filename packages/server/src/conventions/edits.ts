@@ -7,7 +7,7 @@
 // to report, and the write gate counts the violation as one the write adds whenever the call makes it.
 // A hash that is supplied and wrong is the CAS conflict the tools already raise; only a missing one
 // is judged here. Nothing is read of the note: the verdict rests on whether it existed and whether the
-// call proved a read, so a caller who may not read the note learns nothing of its bytes.
+// call proved a read. The gate exempts a caller who may not read the note: they cannot hold its hash.
 import type { ConventionWarning, EffectiveConventions } from "./schema";
 
 /** Edit tools that take `prev_hash`, named to a caller whose tool cannot carry one. */

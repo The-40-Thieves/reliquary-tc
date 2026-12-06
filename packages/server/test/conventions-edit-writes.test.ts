@@ -249,30 +249,22 @@ describe("what a caller with a narrow read ACL learns", () => {
   const append = (v: TestVault) =>
     v.call("append_note", { vault: "test", path: NOTE, content: "more\n" });
 
-  it("a caller who may write the note but not read it gets the same verdict, and no bytes", async () => {
+  it("a caller who may write the note but not read it is exempt, and gets no bytes", async () => {
     const acl = { readPaths: ["SCHEMA.md"], writePaths: ["**"] };
-    await vault(
-      "block",
-      { [NOTE]: SECRET },
-      async (v) => {
-        const r = await append(v);
-        expect(refusalOf(r).violations).toEqual([flag("block")]);
-        expect(JSON.stringify(r)).not.toContain("TOPSECRET");
-        expect(JSON.stringify(r)).not.toContain(contentHash(SECRET));
-        expect(v.read(NOTE)).toBe(SECRET);
-      },
-      { acl },
-    );
-    await vault(
-      "warn",
-      { [NOTE]: SECRET },
-      async (v) => {
-        const r = await append(v);
-        expect(flagsOf(r)).toEqual([flag("warn")]);
-        expect(JSON.stringify(r)).not.toContain("TOPSECRET");
-      },
-      { acl },
-    );
+    for (const level of ["block", "warn"] as const)
+      await vault(
+        level,
+        { [NOTE]: SECRET },
+        async (v) => {
+          const r = await append(v);
+          expect(r.ok).toBe(true);
+          expect(flagsOf(r)).toEqual([]);
+          expect(JSON.stringify(r)).not.toContain("TOPSECRET");
+          expect(JSON.stringify(r)).not.toContain(contentHash(SECRET));
+          expect(v.read(NOTE)).toContain("more");
+        },
+        { acl },
+      );
   });
 
   it("a caller who cannot read the layer is not under its rule", async () => {

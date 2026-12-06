@@ -500,6 +500,8 @@ function unreadEdit(
   if (CROSS_NOTE_REWRITE_TOOLS.has(st.tool) && !st.stamps.has(rel)) return [];
   const eff = effOf(st, registry, ctx, root, rel);
   if (!judgesEdits(eff, rel)) return [];
+  // A caller who may not read the note cannot hold its hash: the rule does not apply to them.
+  if (!callerMayReadNote(ctx, root, rel)) return [];
   if (atGate && !st.existed.has(rel)) st.existed.set(rel, stampOf(root, rel) !== null);
   if (!atGate && stampOf(root, rel) === null) return [];
   return editWarnings(eff, rel, {
