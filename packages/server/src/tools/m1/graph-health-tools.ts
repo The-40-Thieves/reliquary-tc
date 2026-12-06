@@ -10,14 +10,15 @@ import { ResponseFormatInput, resolveResponseFormat } from "../../util/response-
 import { drainYielding } from "../../util/scan-steps";
 import { enforcePathAcl } from "../../vault/acl-path";
 import { normalizeVaultPath } from "../../vault/paths";
-import { buildLinkGraphSteps, type LinkGraph } from "../link-graph";
+import { buildLinkGraphSteps, type LinkGraph, propertyGraph } from "../link-graph";
 import { readRefusalShape } from "../read-refusals";
 import { ScanWarnings, scanWarningsShape } from "../scan-warnings";
 import { scanProvenanceSteps } from "../wiki-scan";
 import { defineTool } from "./define";
+import { INDEX_NAMES_MAX, withoutIndexLinksSteps } from "./index-links";
 import {
   CYCLE_SCAN_WORK_CAP,
-  findBackEdgeCyclesSteps,
+  defaultCyclePage,
   findLinkCyclesSteps,
   LINT_CYCLE_MAX_LENGTH,
   LINT_CYCLE_MIN_LENGTH,
@@ -83,7 +84,11 @@ const FindLinkCyclesOutput = z.object({
   skipped_longer_truncated: z.boolean(),
   /** Cycles found but not reported because they run shorter than `min_length` links. */
   skipped_shorter: z.number().int(),
+  /** Links left out because they join an `index_names` note and a note under its folder. */
+  ignored_index_links: z.number().int().optional(),
 });
+
+const NOT_A_PATH = "a note name or glob, not a path";
 
 const GetLinkStrengthOutput = z.object({
   ...scanWarningsShape,
@@ -208,16 +213,7 @@ export function buildGraphHealthTools(deps: M1Deps): ToolDefinition[] {
         const orphans = g.notes.filter((p) => (g.inn.get(p)?.size ?? 0) === 0).length;
         const hubs = g.notes.filter((p) => (g.inn.get(p)?.size ?? 0) >= input.hub_threshold).length;
         const cycles = (
-          await drainYielding(
-            findBackEdgeCyclesSteps(g.out, {
-              limit: 100,
-              minLength: 2,
-              maxLength: Number.POSITIVE_INFINITY,
-              maxWork: CYCLE_SCAN_WORK_CAP,
-              countPastLimit: false,
-            }),
-            ctx.signal,
-          )
+          await drainYielding(findLinkCyclesSteps(g.out, defaultCyclePage(100)), ctx.signal)
         ).cycles.length;
         const orphanRatio = total ? orphans / total : 0;
         const unresolvedRatio = g.links ? g.unresolved / g.links : 0;
@@ -263,14 +259,26 @@ export function buildGraphHealthTools(deps: M1Deps): ToolDefinition[] {
       name: "find_link_cycles",
       domain: "links",
       description:
-        "Detect circular internal-link chains (a -> b -> ... -> a) in the readable note graph. Returns up to `limit` cycles as ordered path lists. Loops shorter than `min_length` links (default 3, which skips a note and the index it links back to) are skipped, as are loops longer than `max_length`. `folder` limits the cycle members to one folder.",
+        "Detect circular internal-link chains (a -> b -> ... -> a) in the readable note graph. Returns up to `limit` cycles as ordered path lists. Loops shorter than `min_length` links (default 3, which skips a note and the index it links back to) are skipped, as are loops longer than `max_length`. `folder` limits the cycle members to one folder. `index_names` lists index-note names or globs (for example `index`, `README`, or `{folder}` for a note named like its folder): links between such a note and the notes in its folder or below are left out, and `ignored_index_links` counts them. `property` names one frontmatter property (for example `superseded_by`): only links written in it count, and `min_length` then defaults to 2, since a pair there is a data error.",
       inputSchema: z
         .object({
           vault: VaultId,
           limit: z.number().int().positive().max(1000).default(10),
-          min_length: z.number().int().min(2).max(1000).default(LINT_CYCLE_MIN_LENGTH),
+          min_length: z.number().int().min(2).max(1000).optional(),
           max_length: z.number().int().min(2).max(1000).default(LINT_CYCLE_MAX_LENGTH),
           folder: VaultPath.optional(),
+          index_names: z
+            .array(
+              z
+                .string()
+                .min(1)
+                .max(200)
+                .refine((name) => !name.includes("/"), NOT_A_PATH),
+            )
+            .min(1)
+            .max(INDEX_NAMES_MAX)
+            .optional(),
+          property: z.string().trim().min(1).max(200).optional(),
         })
         .strict(),
       outputSchema: FindLinkCyclesOutput,
@@ -282,11 +290,15 @@ export function buildGraphHealthTools(deps: M1Deps): ToolDefinition[] {
           ctx.signal,
         );
         const folder = input.folder ? normalizeVaultPath(input.folder) : undefined;
-        const out = folder ? restrictToFolder(g.out, folder) : g.out;
+        const all = input.property ? propertyGraph(g, input.property) : g.out;
+        const scoped = folder ? restrictToFolder(all, folder) : all;
+        const structure = input.index_names
+          ? await drainYielding(withoutIndexLinksSteps(scoped, input.index_names), ctx.signal)
+          : undefined;
         const scan = await drainYielding(
-          findLinkCyclesSteps(out, {
+          findLinkCyclesSteps(structure?.out ?? scoped, {
             limit: input.limit,
-            minLength: input.min_length,
+            minLength: input.min_length ?? (input.property ? 2 : LINT_CYCLE_MIN_LENGTH),
             maxLength: input.max_length,
             maxWork: CYCLE_SCAN_WORK_CAP,
             countPastLimit: true,
@@ -304,6 +316,7 @@ export function buildGraphHealthTools(deps: M1Deps): ToolDefinition[] {
           skipped_longer: scan.skippedLonger,
           skipped_longer_truncated: scan.skippedLongerTruncated,
           skipped_shorter: scan.skippedShorter,
+          ...(structure ? { ignored_index_links: structure.ignored } : {}),
         };
       },
     }),
