@@ -57,6 +57,8 @@ interface RetrievalRow {
   cited_in_response: number | null;
   citation_score: number | null;
   citation_state: string | null;
+  /** Vault the search call was recorded for; null when the call recorded none. */
+  recorded_vault: string | null;
 }
 
 export function createExplainAnswerTool(deps: M7Deps): ToolDefinition {
@@ -110,19 +112,21 @@ export function createExplainAnswerTool(deps: M7Deps): ToolDefinition {
 
       const scope =
         input.session_id !== undefined
-          ? { clause: "session_id = ?", params: [input.session_id] as unknown[] }
-          : { clause: "retrieved_at BETWEEN ? AND ?", params: [input.since, until] as unknown[] };
+          ? { clause: "r.session_id = ?", params: [input.session_id] as unknown[] }
+          : { clause: "r.retrieved_at BETWEEN ? AND ?", params: [input.since, until] as unknown[] };
 
       const rows = edb
         .prepare(
-          `SELECT chunk_id, retrieved_at, surface_type, query_text, rank_in_results, session_id,
-                  cited_in_response, citation_score, citation_state
-             FROM chunk_retrievals
-            WHERE ${scope.clause} AND caller IS ?
-            ORDER BY retrieved_at DESC, rank_in_results ASC
+          `SELECT r.chunk_id, r.retrieved_at, r.surface_type, r.query_text, r.rank_in_results,
+                  r.session_id, r.cited_in_response, r.citation_score, r.citation_state,
+                  p.vault_id AS recorded_vault
+             FROM chunk_retrievals r
+             LEFT JOIN retrieval_policy p ON p.event_group = r.event_group
+            WHERE ${scope.clause} AND r.caller IS ? AND (p.vault_id IS NULL OR p.vault_id = ?)
+            ORDER BY r.retrieved_at DESC, r.rank_in_results ASC
             LIMIT ?`,
         )
-        .all(...scope.params, ctx.caller, input.limit) as RetrievalRow[];
+        .all(...scope.params, ctx.caller, v.id, input.limit) as RetrievalRow[];
 
       // Resolve paths from the AUTHORED store. A chunk_id with no row here is genuinely gone
       // (the note was edited or deleted and re-chunked), which the lineage reports rather than
@@ -133,8 +137,12 @@ export function createExplainAnswerTool(deps: M7Deps): ToolDefinition {
         readableRel(ctx.acl, a, ctx.grantedScopes),
       );
       const retrievals: LineageRetrievalRow[] = [];
-      for (const r of rows) {
+      for (const { recorded_vault, ...r } of rows) {
         const path = pathOf(r.chunk_id);
+        // Layer 0: vault. The log has no vault column; the search call's policy row carries it. A
+        // retrieval with no recorded vault counts only if its chunk resolves here, because an
+        // unresolved one cannot be told apart from another vault's chunk.
+        if (recorded_vault === null && path === null) continue;
         // Layer 2: readability. An unreadable path is dropped entirely — never relabelled, never
         // counted. `null` here means "no longer exists", which is a different claim.
         if (path !== null && !readableIndexed(path)) continue;
@@ -144,10 +152,11 @@ export function createExplainAnswerTool(deps: M7Deps): ToolDefinition {
       const episodes = edb
         .prepare(
           `SELECT id, ts, session_id FROM agent_episodes
-            WHERE blocked = 0 AND caller IS ? AND ts BETWEEN ? AND ?
+            WHERE vault_id = ? AND blocked = 0 AND caller IS ? AND ts BETWEEN ? AND ?
             ORDER BY ts DESC LIMIT 500`,
         )
         .all(
+          v.id,
           ctx.caller,
           (retrievals.at(-1)?.retrieved_at ?? until) - CORRELATION_WINDOW_MS,
           (retrievals[0]?.retrieved_at ?? until) + CORRELATION_WINDOW_MS,
