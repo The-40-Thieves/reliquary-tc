@@ -4,7 +4,7 @@ description: "Find notes that nothing else links to (optionally also requiring n
 editUrl: false
 ---
 
-Find notes that nothing else links to (optionally also requiring no outgoing links); a link in a property counts. A note whose frontmatter is not valid YAML does not fail the scan: its body is still read and it is named in `warnings`. group_by=folder adds `groups`: the orphan count and oldest/newest mtime per top-level folder, over the whole result.
+Find notes that nothing else links to (optionally also requiring no outgoing links); a link in a property counts. A note whose frontmatter is not valid YAML does not fail the scan: its body is still read and it is named in `warnings`. group_by=folder adds `groups`: the orphan count and oldest/newest mtime per top-level folder, over the whole result. include_attribution adds `attribution`: for each orphan on the returned page, the last write this server recorded (written_at, tool, writer, and agent as the client reported it), or nulls when none was recorded; with group_by each group also gets `writers`, a count per writer. It needs read:provenance; without it the call still succeeds and `attribution_warning` says so. scope_limited=true means your read access does not cover the whole vault: links from notes you cannot read are not counted, so some results may not be real orphans.
 
 | | |
 |---|---|
@@ -39,6 +39,7 @@ No human confirmation is required to call this tool.
 | `limit` | `integer` |  | `100` | range 1–5000 |
 | `cursor` | `string` |  | — | — |
 | `require_no_outgoing` | `boolean` |  | `false` | — |
+| `include_attribution` | `boolean` |  | `false` | Add the last recorded writer and write time per orphan on the page. |
 | `group_by` | `enum` |  | — | Group by top-level folder, optionally splitting date-prefixed filenames from other names. One of: `"folder"`, `"folder_pattern"` |
 | `exclude` | `string[]` |  | — | Candidate paths to exempt (globs). items ≤ 64 |
 | `ignore_link_sources` | `string[]` |  | — | Readable source paths whose links do not rescue orphans (globs). items ≤ 64 |
@@ -65,6 +66,16 @@ No human confirmation is required to call this tool.
 | `groups[].count` | `integer` | with parent | range ≥ -9007199254740991 |
 | `groups[].oldest` | `string \| null` | with parent | — |
 | `groups[].newest` | `string \| null` | with parent | — |
+| `groups[].writers` | `object[]` |  | — |
+| `attribution` | `object[]` |  | — |
+| `attribution[].path` | `string` | with parent | — |
+| `attribution[].written_at` | `string \| null` | with parent | — |
+| `attribution[].tool` | `string \| null` | with parent | — |
+| `attribution[].writer` | `string \| null` | with parent | — |
+| `attribution[].writer_source` | `enum \| null` | with parent | — |
+| `attribution[].agent` | `string \| null` | with parent | — |
+| `attribution_warning` | `string` |  | — |
+| `scope_limited` | `boolean` |  | — |
 
 ## Related tools {#related-tools}
 
