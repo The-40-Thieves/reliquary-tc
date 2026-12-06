@@ -200,7 +200,9 @@ describe("what the rule never judges", () => {
       expect(codeOf(r)).toBe("ok");
     });
   });
+});
 
+describe("where the rule is not in force", () => {
   it("a vault whose layers do not set the rule edits as before", async () => {
     const files = { "SCHEMA.md": layer("  frontmatter:\n    required: [type]"), [NOTE]: "old\n" };
     await withVault({ ...WRITERS, files }, async (v) => {
@@ -279,21 +281,23 @@ describe("what a caller with a narrow read ACL learns", () => {
   });
 });
 
+const itemCodes = (r: ToolResult): (string | undefined)[] =>
+  r.ok
+    ? (r.data as { results: { error?: { code: string } }[] }).results.map((x) => x.error?.code)
+    : [r.error.code];
+/** A vault with the bulk tools, the rule at the root and one existing note. */
+const bulk = (level: Level) =>
+  makeM6Vault({
+    conventions: true,
+    files: { "SCHEMA.md": RULE(level), [NOTE]: "old\n" },
+    register: (reg, deps) =>
+      registerM6Tools(reg, {
+        ...deps,
+        toolSurface: () => ({ config: reg.visibilityConfig(), tools: reg.list() }),
+      }),
+  });
+
 describe("the bulk tools, which take no prev_hash", () => {
-  const itemCodes = (r: ToolResult): (string | undefined)[] =>
-    r.ok
-      ? (r.data as { results: { error?: { code: string } }[] }).results.map((x) => x.error?.code)
-      : [r.error.code];
-  const bulk = (level: Level) =>
-    makeM6Vault({
-      conventions: true,
-      files: { "SCHEMA.md": RULE(level), [NOTE]: "old\n" },
-      register: (reg, deps) =>
-        registerM6Tools(reg, {
-          ...deps,
-          toolSurface: () => ({ config: reg.visibilityConfig(), tools: reg.list() }),
-        }),
-    });
   const items = [
     { path: NOTE, content: "new\n", mode: "upsert" },
     { path: "notes/fresh.md", content: "y\n", mode: "upsert" },
