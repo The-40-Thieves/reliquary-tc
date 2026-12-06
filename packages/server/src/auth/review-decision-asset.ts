@@ -84,7 +84,7 @@ export const REVIEW_DECISION_JS = `"use strict";
     } catch {
       say(submitted
         ? "Decision status is unknown. Check with the requester before trying again."
-        : "Decision not recorded. If you cancelled the passkey prompt, wait for the challenge to expire before opening the review again.");
+        : "Decision not recorded. To try again, open the review again from Pending reviews.");
     } finally {
       clearTimeout(timer);
     }

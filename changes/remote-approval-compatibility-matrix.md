@@ -39,3 +39,4 @@ type: Changed
 - Add private requester-bound pending cancellation with mandatory terminal audit and ceremony cleanup. Transport integration remains pending.
 - Add private decline-only completion with single-use challenge verification, atomic credential-counter and terminal audit recording, and pending data cleanup. No approval or browser decision endpoint is enabled.
 - Suppress identical private declined comparisons during a provisional two-minute cooldown without retaining note bodies or granting execution authority.
+- Keep private pending reviews available through a backward clock step, a cancelled passkey prompt and a change of browser session by the same operator, and size the review history for a full retention window. Reviewer designations now require a requesting grant that can both read and write notes. Browser approval remains disabled.

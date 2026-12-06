@@ -314,8 +314,9 @@ review records would be 3.125 MiB, before metadata and rendering overhead;
 actual process and browser resource use must be measured before release.
 The deadline applies to both review and any uncompleted approval. Propose
 an additional execution window of at most two minutes after approval,
-bounded by the original deadline. Logout and revocation invalidate pending
-decisions. Limit repeated requests as well as concurrent requests, and
+bounded by the original deadline. Revocation invalidates pending
+decisions; logout invalidates a recorded approval and releases an undecided
+review to the operator's next session. Limit repeated requests as well as concurrent requests, and
 require a bounded cooldown for repeated identical declined requests.
 The exact rate and cooldown limits require review and measurement. Validate
 the proposed limit with assistive-technology users on worst-case supported

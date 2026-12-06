@@ -142,8 +142,10 @@ experience, not bearer credentials or new authorization interfaces.
 
 The review has a maximum fifteen-minute lifetime. The execution window is
 at most two minutes following approval, never extending the review deadline.
-Restart, logout, relevant revocation, feature disablement and loss of vault
-participation invalidate outstanding reviews and decisions. No transition
+Restart, relevant revocation, feature disablement and loss of vault
+participation invalidate outstanding reviews and decisions. Logout invalidates
+a recorded approval and releases an undecided review to the operator's next
+current session. No transition
 from a terminal state restores approval. A completed review cannot cause
 duplicate effects; neither interruption nor failure creates a retryable
 approval.
@@ -573,7 +575,8 @@ focused planner and ordinary write regression passed 14 selected tests.
 The authority-store migration chain now includes a minimal review event
 history table. Its internal append operation retains only a separate
 non-secret audit identifier, designation identifier, event and timestamp.
-The table holds at most 10,000 events through the append operation,
+The table holds at most 115,200 events through the append operation (a full
+30-day window at the highest single-vault admission rate),
 refuses unavailable storage or full capacity, and has an explicit
 30-day pruning operation. A normal database reopen retains history.
 These are storage primitives, not decision records or authorization
@@ -688,8 +691,8 @@ retained for recovery. Tests exercise the deadline, all three capacity limits
 with complete maximum-sized text, unavailable authority storage, and explicit
 invalidation. The maximum admitted text payload is 3.125 MiB of UTF-8 bytes,
 not a measured heap or browser rendering bound.
-Backward clock observations invalidate pending records instead of extending
-their deadlines. The final focused pending, audit, preparation and migration
+A backward clock observation is clamped to the latest time already seen, so
+it neither extends a deadline nor discards pending records. The final focused pending, audit, preparation and migration
 regression passed 39 tests across five suites.
 
 The audit and pending stores have no production portal or execution caller.
@@ -736,19 +739,21 @@ lists larger than the provisional limit of thirty-two. The challenge expires
 no later than two minutes or the review's original deadline. Pending storage
 keeps one outstanding challenge per immutable review, bound to the session,
 intended decision, relying party and offered credentials. Expiry or
-invalidation removes it; overlapping generation is refused. These options
+invalidation removes it, a new request from the bound session replaces an
+unused one, and overlapping generation is refused. These options
 are not registered as login challenges and do not record a human decision.
 Private presentation now requires the current designated session, current
 eligibility and the exact requested audit event. It returns the bounded
 complete before/after text inspection, vault, path and original deadline.
-The first successful presentation binds the session through the review
-lifetime, not merely the challenge lifetime. Subsequent presentation and
-options must use that same session. Ceremony preparation derives the relying
+The latest successful presentation binds the session beyond the challenge
+lifetime. The same operator may present from another current session, which
+ends the earlier ceremony; options must use the bound session. Ceremony preparation derives the relying
 party from the correlated resource and checks the trusted party matches.
 Cleanup rechecks current
-session authority and invalidates affected pending records, including after
-challenge expiry. A local test exercises ordinary logout after challenge
-expiry while an unrelated unbound review retains its own deadline. This
+session authority, including after challenge expiry: an ended session voids a
+recorded approval and releases an undecided review. A local test exercises
+ordinary logout after challenge expiry while an unrelated unbound review
+retains its own deadline. This
 does not authenticate a browser request or render a page.
 
 Private assertion verification now uses the existing WebAuthn verifier with
@@ -1046,7 +1051,7 @@ comparison text, credential, browser session or callback. Status
 requires an already authenticated current requester with matching
 identity and the exact recorded audit event. The map is capped at 100
 records, is not persisted, does not renew on polling, and is cleared
-on shutdown or clock regression. No new status endpoint or execution
+on shutdown. No new status endpoint or execution
 permission is introduced. Local fixtures cover each terminal outcome,
 the exact retention boundary, two full admission windows (100 records),
 missing or different requester identity and shutdown. The original

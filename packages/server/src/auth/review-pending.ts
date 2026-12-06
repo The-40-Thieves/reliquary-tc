@@ -109,6 +109,8 @@ function admissionQuotaExceeded(
   return callers >= MAX_CALLER_PENDING || vaults >= MAX_VAULT_PENDING;
 }
 
+const only = (reviewId: string) => (review: PendingReview) => review.reviewId === reviewId;
+
 function samePendingComparison(a: PreparedWriteNoteReview, b: PreparedWriteNoteReview): boolean {
   return (
     a.designationId === b.designationId &&
@@ -156,7 +158,10 @@ export class PendingReviewStore {
     if (!Number.isSafeInteger(now) || now < 0 || !Number.isSafeInteger(now + REVIEW_LIFETIME_MS))
       return undefined;
     try {
-      this.expire(now);
+      now = this.#at(
+        now,
+        (review) => review.prepared.caller.callerSub === prepared.caller.callerSub,
+      );
       const copy = copyPrepared(prepared);
       if (!copy || !reviewIsCurrent(copy, now)) return undefined;
       if (this.#declines.size && this.#declines.has(this.#comparisonKey(copy))) return undefined;
@@ -202,17 +207,12 @@ export class PendingReviewStore {
   listForSession(session: Readonly<SessionGuard>, now: number) {
     if (this.#closed) return [];
     try {
-      this.expire(now);
+      now = this.#at(now, (review) => review.prepared.operatorSub === session.sub);
       if (!sessionIsCurrent(this.db, session, now)) return [];
       return [...this.#pending.values()]
-        .filter((review) => {
-          const bound = this.#sessions.get(review.reviewId);
-          return (
-            review.prepared.operatorSub === session.sub &&
-            (!bound || sameSession(bound, session)) &&
-            this.#isRequested(review)
-          );
-        })
+        .filter(
+          (review) => review.prepared.operatorSub === session.sub && this.#isRequested(review),
+        )
         .map(({ reviewId, expiresAt, prepared }) => ({
           reviewId,
           expiresAt,
@@ -228,7 +228,7 @@ export class PendingReviewStore {
   present(reviewId: string, session: Readonly<SessionGuard>, now: number) {
     if (this.#closed) return undefined;
     try {
-      this.expire(now);
+      now = this.#at(now, only(reviewId));
       const review = this.#pending.get(reviewId);
       if (
         !review ||
@@ -237,8 +237,12 @@ export class PendingReviewStore {
         !sessionIsCurrent(this.db, session, now)
       )
         return undefined;
+      // The same operator may continue on another current session; that ends the earlier ceremony.
       const bound = this.#sessions.get(reviewId);
-      if (bound && !sameSession(bound, session)) return undefined;
+      if (bound && !sameSession(bound, session)) {
+        if (this.#ceremonyInFlight.has(reviewId)) return undefined;
+        this.#challenges.delete(reviewId);
+      }
       const { effect } = review.prepared;
       const before = inspectNoteReviewText(Buffer.from(effect.before, "utf8"));
       const after = inspectNoteReviewText(Buffer.from(effect.after, "utf8"));
@@ -295,7 +299,7 @@ export class PendingReviewStore {
   presentWithIdentity(reviewId: string, session: Readonly<SessionGuard>, now: number) {
     if (this.#closed) return undefined;
     try {
-      this.expire(now);
+      now = this.#at(now, only(reviewId));
       const review = this.#pending.get(reviewId);
       if (
         !review ||
@@ -345,7 +349,7 @@ export class PendingReviewStore {
   status(reviewId: string, currentCaller: () => ReviewCallerIdentity | undefined, now: number) {
     if (this.#closed) return undefined;
     try {
-      this.expire(now);
+      now = this.#at(now, only(reviewId));
       const review = this.#pending.get(reviewId);
       const caller = currentCaller();
       if (!caller) return undefined;
@@ -367,19 +371,16 @@ export class PendingReviewStore {
   ) {
     if (this.#closed || (choice !== "approve" && choice !== "decline")) return undefined;
     try {
-      this.expire(now());
+      this.#at(now(), only(reviewId));
       const review = this.#pending.get(reviewId);
-      if (
-        !review ||
-        !this.#isRequested(review) ||
-        this.#challenges.has(reviewId) ||
-        this.#ceremonyInFlight.has(reviewId)
-      )
+      if (!review || !this.#isRequested(review) || this.#ceremonyInFlight.has(reviewId))
         return undefined;
       this.#ceremonyInFlight.add(reviewId);
       try {
         const guard = this.#sessions.get(reviewId);
         if (!guard || !sameSession(guard, session)) return undefined;
+        // A new request from the bound session replaces a challenge it never used.
+        this.#challenges.delete(reviewId);
         const party = Object.freeze(relyingPartyOf(review.prepared.caller.resource));
         if (party.origin !== rp.origin || party.rpID !== rp.rpID) return undefined;
         const generated = await createReviewPasskeyOptions(
@@ -390,8 +391,7 @@ export class PendingReviewStore {
           review.expiresAt,
           now,
         );
-        const current = now();
-        this.expire(current);
+        const current = this.#at(now(), only(reviewId));
         if (!this.#ceremonyStillCurrent(reviewId, review, guard, generated, current))
           return undefined;
         this.#challenges.set(reviewId, challengeOf(guard, choice, party, generated));
@@ -433,7 +433,7 @@ export class PendingReviewStore {
   ): Promise<boolean> {
     if (this.#closed) return false;
     try {
-      this.expire(now());
+      this.#at(now(), only(reviewId));
       const review = this.#pending.get(reviewId);
       const challenge = this.#challenges.get(reviewId);
       if (
@@ -448,8 +448,7 @@ export class PendingReviewStore {
       this.#ceremonyInFlight.add(reviewId);
       try {
         const verified = await verifyReviewPasskeyAssertion(this.db, challenge, session, body, now);
-        const current = now();
-        this.expire(current);
+        const current = this.#at(now(), only(reviewId));
         if (!verified || this.#closed || this.#pending.get(reviewId) !== review) return false;
         return this.#recordDecision(reviewId, review, challenge, choice, verified, current);
       } finally {
@@ -502,14 +501,26 @@ export class PendingReviewStore {
     return true;
   }
 
-  expire(now: number): number {
+  /** The wall clock can step back. The store's time never does, so no deadline is extended. */
+  #clock(now: number): number {
     if (!Number.isSafeInteger(now) || now < 0) throw new Error("review audit unavailable");
-    if (now < this.#lastNow) {
-      this.invalidateAll(now);
-      throw new Error("review clock unavailable");
-    }
-    this.#lastNow = now;
-    this.#terminal.expire(now);
+    this.#lastNow = Math.max(this.#lastNow, now);
+    this.#terminal.expire(this.#lastNow);
+    return this.#lastNow;
+  }
+
+  /** The complete sweep, for the cleanup timer. Requests recheck only what they act on. */
+  expire(now: number): number {
+    return this.#sweep(this.#clock(now));
+  }
+
+  #at(now: number, matches: (review: PendingReview) => boolean): number {
+    const at = this.#clock(now);
+    this.#sweep(at, matches);
+    return at;
+  }
+
+  #sweep(now: number, matches?: (review: PendingReview) => boolean): number {
     this.#admissions = this.#admissions.filter((admission) => admission.expiresAt > now);
     for (const [comparison, until] of this.#declines) {
       if (until <= now) this.#declines.delete(comparison);
@@ -521,28 +532,23 @@ export class PendingReviewStore {
     return (
       expired +
       this.#remove(now, "invalidated", (review) => {
+        if (matches && !matches(review)) return false;
         if (!reviewIsCurrent(review.prepared, now)) return true;
         const session = this.#sessions.get(review.reviewId);
-        if (!session) return false;
-        try {
-          return !sessionIsCurrent(this.db, session, now);
-        } catch {
-          return true;
+        // An ended session voids a recorded approval. An undecided review is only released, for
+        // the operator's next session.
+        if (session && !sessionIsCurrent(this.db, session, now)) {
+          if (this.#approved.has(review.reviewId)) return true;
+          this.#sessions.delete(review.reviewId);
+          this.#challenges.delete(review.reviewId);
         }
+        return false;
       })
     );
   }
 
   invalidateAll(now: number): number {
-    if (!Number.isSafeInteger(now) || now < 0) throw new Error("review audit unavailable");
-    const regressed = now < this.#lastNow;
-    this.#lastNow = Math.max(this.#lastNow, now);
-    this.#terminal.expire(this.#lastNow);
-    try {
-      return this.#remove(this.#lastNow, "invalidated");
-    } finally {
-      if (regressed) this.#terminal.clear();
-    }
+    return this.#remove(this.#clock(now), "invalidated");
   }
 
   /** Private cancellation from an already authenticated requester context. */
@@ -552,7 +558,7 @@ export class PendingReviewStore {
     now: number,
   ): boolean {
     if (this.#closed) return false;
-    this.expire(now);
+    now = this.#at(now, only(reviewId));
     const review = this.#pending.get(reviewId);
     if (!review) return false;
     try {
@@ -607,14 +613,7 @@ export class PendingReviewStore {
   }
 
   #invalidateMatching(now: number, matches: (review: PendingReview) => boolean): number {
-    if (!Number.isSafeInteger(now) || now < 0) throw new Error("review audit unavailable");
-    if (now < this.#lastNow) {
-      this.invalidateAll(now);
-      throw new Error("review clock unavailable");
-    }
-    this.#lastNow = now;
-    this.#terminal.expire(now);
-    return this.#remove(now, "invalidated", matches);
+    return this.#remove(this.#clock(now), "invalidated", matches);
   }
 
   close(now: number): number {

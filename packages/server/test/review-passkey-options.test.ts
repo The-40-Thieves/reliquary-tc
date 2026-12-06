@@ -129,19 +129,24 @@ async function requestDecisionBindings(db: Database, fixture: Fixture) {
   });
   const secondSession = lookupSession(db, createSession(db, user.sub, NOW), NOW);
   if (!secondSession) throw new Error("fixture session unavailable");
-  expect(store.present(reviewId, secondSession, NOW)).toBeUndefined();
+  // The same operator may continue on another current session; the last one to open it decides.
+  expect(store.present(reviewId, secondSession, NOW)).toMatchObject({ expiresAt: NOW + 900_000 });
+  expect(await request(NOW)).toBeUndefined();
+  expect(store.listForSession(session, NOW)).toMatchObject([{ reviewId }]);
   expect(store.present(reviewId, session, NOW)).toMatchObject({ expiresAt: NOW + 900_000 });
   const issued = await request(NOW);
   expect(issued?.challenge).toBeDefined();
-  expect(await request(NOW)).toBeUndefined();
-  expect(await request(NOW + 119_999)).toBeUndefined();
+  // A cancelled prompt does not lock the review: a new request replaces the unused challenge.
+  const replaced = await request(NOW + 1);
+  expect(replaced?.challenge).toBeDefined();
+  expect(replaced?.challenge).not.toBe(issued?.challenge);
   const [renewed, overlapping] = await Promise.all([
     request(NOW + 120_000),
     request(NOW + 120_000),
   ]);
   expect(overlapping).toBeUndefined();
   expect(renewed?.challenge).toBeDefined();
-  expect(renewed?.challenge).not.toBe(issued?.challenge);
+  expect(renewed?.challenge).not.toBe(replaced?.challenge);
   return { store, reviewId, prepared, request };
 }
 
@@ -215,7 +220,7 @@ it.each(["invalidated", "cancelled"])(
   },
 );
 
-it("discards the session-bound review on logout after the ceremony deadline", async () => {
+it("releases the review, without discarding it, when its session signs out", async () => {
   const db = openMemoryDb();
   try {
     const fixture = operatorFixture(db);
@@ -232,13 +237,18 @@ it("discards the session-bound review on logout after the ceremony deadline", as
     ).toBeDefined();
     expect(store.expire(NOW + 120_000)).toBe(0);
     deleteSession(db, id);
-    expect(store.expire(NOW + 120_001)).toBe(1);
-    expect(store.expire(NOW + 120_002)).toBe(0);
-    expect(store.expire(NOW + 900_000)).toBe(1);
+    expect(store.expire(NOW + 120_001)).toBe(0);
+    expect(
+      await store.beginVerification(reviewId, session, "decline", rp, () => NOW + 120_002),
+    ).toBeUndefined();
+    const next = lookupSession(db, createSession(db, user.sub, NOW + 120_002), NOW + 120_002);
+    if (!next) throw new Error("fixture session unavailable");
+    expect(store.present(reviewId, next, NOW + 120_003)).toBeDefined();
+    expect(store.expire(NOW + 900_000)).toBe(2);
     expect(db.prepare("SELECT designation_id, event FROM review_audit ORDER BY id").all()).toEqual([
       { designation_id: "designation", event: "requested" },
       { designation_id: "unbound", event: "requested" },
-      { designation_id: "designation", event: "invalidated" },
+      { designation_id: "designation", event: "expired" },
       { designation_id: "unbound", event: "expired" },
     ]);
   } finally {

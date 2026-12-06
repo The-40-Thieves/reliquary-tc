@@ -245,15 +245,40 @@ it("records explicit requester cancellation once and preserves unrelated pending
   }
 });
 
-it("does not extend pending review lifetime if the service clock moves backwards", () => {
+it("neither discards nor extends a pending review if the service clock moves backwards", () => {
   const { db, store } = pendingFixture();
   try {
     const { id, data } = admitted(store);
     expect(store.expire(NOW + 1)).toBe(0);
-    expect(store.add(prepared(), NOW)).toBeUndefined();
-    expect(store.status(id, data.currentCaller, NOW + 1)).toBeUndefined();
-    expect(store.expire(NOW + LIFETIME)).toBe(0);
-    expect(auditEvents(db)).toEqual(["requested", "invalidated"]);
+    expect(store.add(prepared(), NOW)).toBe(id);
+    expect(store.invalidateNote({ ...data.effect, rel: "other.md" }, NOW)).toBe(0);
+    expect(store.status(id, data.currentCaller, NOW)).toEqual({
+      state: "pending",
+      expiresAt: NOW + LIFETIME,
+    });
+    expect(store.expire(NOW + LIFETIME)).toBe(1);
+    expect(auditEvents(db)).toEqual(["requested", "expired"]);
+  } finally {
+    db.close();
+  }
+});
+
+it("rechecks only the review a requester asks about, leaving the full sweep to cleanup", () => {
+  const { db, store } = pendingFixture();
+  try {
+    const first = prepared("requester", "main", "first.md");
+    const other = {
+      ...prepared("another", "main", "other.md"),
+      reviewerIsCurrent: vi.fn(() => true),
+    };
+    const id = store.add(first, NOW);
+    expect(store.add(other, NOW)).toBeDefined();
+    if (!id) throw new Error("fixture review unavailable");
+    other.reviewerIsCurrent.mockClear();
+    expect(store.status(id, first.currentCaller, NOW + 1)).toMatchObject({ state: "pending" });
+    expect(other.reviewerIsCurrent).not.toHaveBeenCalled();
+    expect(store.expire(NOW + 2)).toBe(0);
+    expect(other.reviewerIsCurrent).toHaveBeenCalledTimes(1);
   } finally {
     db.close();
   }
