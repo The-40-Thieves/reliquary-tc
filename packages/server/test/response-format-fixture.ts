@@ -223,9 +223,17 @@ export async function makeWorld(responseFormat?: ResponseFormat): Promise<World>
         if (!first || !second) throw new Error("m7ctx: a.md / b.md were not indexed");
         const log = edb.prepare(
           `INSERT INTO chunk_retrievals (id, chunk_id, retrieved_at, session_id, surface_type,
-             query_text, rank_in_results, cited_in_response, citation_score, citation_state, caller)
-           VALUES (?, ?, ?, 's1', 'vault_graph_search', 'foxes', ?, ?, ?, ?, 'test')`,
+             query_text, rank_in_results, cited_in_response, citation_score, citation_state, caller,
+             event_group)
+           VALUES (?, ?, ?, 's1', 'vault_graph_search', 'foxes', ?, ?, ?, ?, 'test', 'g1')`,
         );
+        // explain_answer reports a chunk that no longer resolves only when the search call was
+        // recorded for this vault.
+        edb
+          .prepare(
+            "INSERT INTO retrieval_policy (event_group, ts, vault_id, surface_type) VALUES ('g1', ?, 'test', 'vault_graph_search')",
+          )
+          .run(NOTE_QUALITY_AT - 300);
         log.run("r1", first.id, NOTE_QUALITY_AT - 300, 1, 1, 0.9, "confirmed");
         log.run("r2", second.id, NOTE_QUALITY_AT - 200, 2, null, null, null);
         log.run("r3", "chunk-that-was-rechunked", NOTE_QUALITY_AT - 100, 3, null, null, null);
