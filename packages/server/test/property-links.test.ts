@@ -107,6 +107,22 @@ describe("extractPropertyLinks (one parser: the body link parser's syntax)", () 
     ]);
   });
 
+  it("line/col skip the same link written in a YAML comment", () => {
+    const raw = [
+      "---",
+      "# See [[b]] for an example",
+      "title: T # and [[b]] again",
+      'related: "[[b]]" # [[c]]',
+      "other: 'it''s # [[c]]'",
+      "---",
+      "",
+    ].join("\n");
+    expect(propLinks(raw).map((l) => [l.property, l.target, l.line, l.col])).toEqual([
+      ["related", "b", 4, 11],
+      ["other", "c", 5, 17],
+    ]);
+  });
+
   it("extractNoteLinks = property links then body links, body links tagged source body", () => {
     const p = parseNote('---\nup: "[[P]]"\n---\nsee [[B]]\n');
     const all = extractNoteLinks(p);

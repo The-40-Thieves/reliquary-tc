@@ -77,6 +77,24 @@ describe("find_link_cycles: include_context", () => {
       text: "[[Prop C]]",
     });
   });
+
+  it("reports the property line, not a YAML comment holding the same link", async () => {
+    const d = await scan(
+      ring(
+        "Note",
+        '---\n# See [[Note B]] for an example\nrelated: "[[Note B]]"\n---\n',
+        "[[Note C]]\n",
+        "[[Note A]]\n",
+      ),
+    );
+    expect(contextOf(d, "Note A.md")).toEqual({
+      from: "Note A.md",
+      to: "Note B.md",
+      line: 3,
+      text: 'related: "[[Note B]]"',
+      property: "related",
+    });
+  });
 });
 
 describe("find_link_cycles: include_context, which link is reported", () => {
