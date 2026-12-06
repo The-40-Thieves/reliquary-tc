@@ -3,6 +3,7 @@
 // still one call and one confirmation.
 import { ElicitToken, VaultId, VaultPath } from "@the-40-thieves/reliquary-tc-shared";
 import { z } from "zod";
+import type { ConfirmationScope } from "../../mcp/confirm-scope";
 import { ResponseFormatInput } from "../../util/response-format";
 import { normalizeVaultPath } from "../../vault/paths";
 
@@ -69,4 +70,11 @@ export function setPropertyTargets(input: BulkSetPropertyArgs): { path: string; 
   if (input.items !== undefined)
     return input.items.map((item) => ({ path: item.path, value: item.value ?? null }));
   return (input.paths ?? []).map((path) => ({ path, value: input.value ?? null }));
+}
+
+/** What one confirmation of a call covers: its notes and how many different values they get. */
+export function setPropertyScope(input: BulkSetPropertyArgs): ConfirmationScope {
+  const targets = setPropertyTargets(input);
+  const values = new Set(targets.map((t) => JSON.stringify(t.value)));
+  return { notes: targets.length, distinct_values: values.size };
 }

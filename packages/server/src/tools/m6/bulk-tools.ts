@@ -76,6 +76,7 @@ import {
 import {
   BulkConcurrency,
   BulkSetPropertyInput,
+  setPropertyScope,
   setPropertyTargets,
 } from "./bulk-set-property-input";
 import type { M6Deps } from "./shared";
@@ -227,6 +228,7 @@ export function buildBulkTools(deps: M6Deps): ToolDefinition[] {
       vaultArg: "vault",
       acceptsIdempotencyKey: true,
       pathAcl: (input) => input.items.map((item) => ({ op: "write" as const, path: item.path })),
+      confirmationScope: (input) => ({ notes: input.items.length }),
       description:
         "Batch-create notes with per-item results. Each item creates/overwrites/upserts a note (content + optional frontmatter). HITL-floored (bulk) and throttled; best-effort by default (stop_on_first_error opt-in). response_format=concise omits processed, duration_ms and each item's mode_used.",
       inputSchema: BulkCreateInput,
@@ -302,6 +304,7 @@ export function buildBulkTools(deps: M6Deps): ToolDefinition[] {
       vaultArg: "vault",
       pathAcl: (input) =>
         setPropertyTargets(input).map((t) => ({ op: "write" as const, path: t.path })),
+      confirmationScope: setPropertyScope,
       description:
         "Set one frontmatter property across many notes, with per-item results (prev_value): `paths` with one shared `value`, or `items` of {path, value} for a value per note. HITL-floored (bulk) and throttled; best-effort by default (stop_on_first_error opt-in). response_format=concise omits processed and duration_ms.",
       inputSchema: BulkSetPropertyInput,
@@ -376,6 +379,7 @@ export function buildBulkTools(deps: M6Deps): ToolDefinition[] {
           { op: "delete" as const, path: m.from },
           { op: "write" as const, path: m.to },
         ]),
+      confirmationScope: (input) => ({ notes: input.moves.length }),
       description:
         "Batch-move notes and rewrite backlinks across the whole link graph (rewrite phase is all-or-nothing). dry_run (default true) previews predicted backlink updates without touching disk. Set overwrite to clobber existing destinations (each is soft-deleted to .trash, recoverable). HITL-floored (bulk) and throttled.",
       inputSchema: BulkMoveInput,
