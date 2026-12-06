@@ -198,8 +198,28 @@ function setSeverity(
   else target[key] = { value: level, source };
 }
 
+/** A whole-list rule: a non-empty list replaces what was inherited, an empty one removes it. */
+const listOf = (values: string[], source: string): SourcedValues | undefined =>
+  values.length === 0 ? undefined : { values, source };
+
+/** The file-name rules and the folder's own placement lists, nearest layer winning per rule. */
+function mergeNaming(eff: EffectiveConventions, layer: ConventionsLayer): void {
+  const source = layer.path;
+  if (layer.filenamePatterns !== undefined)
+    eff.filenamePatterns = listOf(layer.filenamePatterns, source);
+  if (layer.filenameUnique !== undefined)
+    eff.filenameUnique = layer.filenameUnique ? { source } : undefined;
+  if (layer.allowedTypes !== undefined) eff.allowedTypes = listOf(layer.allowedTypes, source);
+  if (layer.fileTypes !== undefined) eff.fileTypes = listOf(layer.fileTypes, source);
+  for (const [rule, level] of Object.entries(layer.filenameSeverity ?? {})) {
+    eff.filenameSeverity ??= Object.create(null) as Record<string, SourcedSeverity>;
+    setSeverity(eff.filenameSeverity, rule, level, source);
+  }
+}
+
 function mergeLayer(eff: EffectiveConventions, layer: ConventionsLayer): void {
   const source = layer.path;
+  mergeNaming(eff, layer);
   if (layer.placement) {
     eff.placement ??= Object.create(null) as Record<string, SourcedValues>;
     for (const [type, folders] of Object.entries(layer.placement))

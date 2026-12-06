@@ -6,6 +6,7 @@ import { MAX_SCAN_WARNINGS } from "../util/scan-caps";
 import { classificationFold } from "../vault/case-sensitivity";
 import { type Frontmatter, fmHas } from "../vault/frontmatter";
 import { frontmatterTags, normalizeTag, tagMatches } from "../vault/tags";
+import { hasNamingRules, type NameLookup, namingWarnings } from "./naming";
 import { scalarText } from "./parse";
 import type {
   ConventionWarning,
@@ -97,6 +98,7 @@ function pageType(raw: unknown): { type?: string; several: boolean } {
 export function judges(eff: EffectiveConventions, path: string): boolean {
   const hasRules =
     Object.keys(eff.placement ?? {}).length > 0 ||
+    hasNamingRules(eff) ||
     (eff.searchable?.values.length ?? 0) > 0 ||
     eff.required !== undefined ||
     Object.keys(eff.values).length > 0 ||
@@ -128,12 +130,14 @@ function placementWarning(
   };
 }
 
-/** Warnings for one note. An effective set with no rules, or a skipped path, yields none. */
+/** Warnings for one note. An effective set with no rules, or a skipped path, yields none. `names` answers
+ *  the unique-name rule; without it that rule gives no verdict. */
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: pre-existing (score 52); split when next modified
 export function checkNote(
   eff: EffectiveConventions,
   path: string,
   fm: Frontmatter | null,
+  names?: NameLookup,
 ): ConventionWarning[] {
   if (!judges(eff, path)) return [];
   const out: ConventionWarning[] = [];
@@ -147,6 +151,7 @@ export function checkNote(
   const typeLabel = type !== undefined ? { type } : {};
   const placement = placementWarning(eff, path, type);
   if (placement) out.push(placement);
+  out.push(...namingWarnings(eff, path, type, names));
   if (eff.searchable) {
     for (const field of eff.searchable.values) {
       if (!fmHas(fm, field))
@@ -253,8 +258,14 @@ function allowedOf(eff: EffectiveConventions, w: ConventionWarning): string[] {
 }
 
 /** The values a warning names, one per key: value_not_allowed names several, the others one. */
-const valuesOf = (w: ConventionWarning): string[] =>
-  w.code === "value_not_allowed" ? (w.values ?? []) : [""];
+const NAME_CODES = new Set(["filename_pattern", "filename_not_unique"]);
+
+/** What tells two violations of one rule apart: the value, or for a rule about the file's name, the
+ *  name (a rename to another bad name is a new violation; a move that keeps the name is not). */
+const valuesOf = (w: ConventionWarning): string[] => {
+  if (w.code === "value_not_allowed") return w.values ?? [];
+  return [NAME_CODES.has(w.code) ? w.path.slice(w.path.lastIndexOf("/") + 1) : ""];
+};
 
 /** Identity of a violation for the write check: (code, property, value). The type is not part of it: a
  *  type change must not relabel a violation that was already there. */
@@ -267,7 +278,8 @@ const keyOf = (w: ConventionWarning, value: string): string =>
  * counts. `undefined` beforeFm is a new note (every blocking violation counts); `null` is a note whose
  * YAML is broken, judged as checkNote(eff, path, null). A partial fix, or an edit that adds nothing,
  * returns none. `origin` is the note a move or copy came from: `beforeFm` is judged under its own rules
- * (origin.eff, origin.path), and the keys of the two sets are compared across the two. Pure.
+ * (origin.eff, origin.path), and the keys of the two sets are compared across the two. Pure but for
+ * `names`, which already leaves out the notes the call moves away.
  */
 export function blockingDelta(
   eff: EffectiveConventions,
@@ -275,10 +287,11 @@ export function blockingDelta(
   beforeFm: Frontmatter | null | undefined,
   afterFm: Frontmatter | null,
   origin?: { eff: EffectiveConventions; path: string },
+  names?: NameLookup,
 ): ConventionWarning[] {
   const o = origin ?? { eff, path };
   const blocking = (e: EffectiveConventions, p: string, fm: Frontmatter | null) =>
-    checkNote(e, p, fm).filter((w) => w.level === "block");
+    checkNote(e, p, fm, names).filter((w) => w.level === "block");
   const after = blocking(eff, path, afterFm);
   if (beforeFm === undefined) return after;
   const before = new Set(

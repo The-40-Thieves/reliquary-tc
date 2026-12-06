@@ -80,12 +80,12 @@ describe("parseConventionsLayer", () => {
 
   it("future keys are named and ignored, the rest of the layer still counts", () => {
     const r = parseConventionsLayer(
-      "---\nconventions:\n  filenames: {pattern: x}\n  placement: inbox\n  frontmatter:\n    required: [type]\n---\n",
+      "---\nconventions:\n  links: {parent_link: required}\n  placement: inbox\n  frontmatter:\n    required: [type]\n---\n",
       S,
     );
     expect(r.layer?.required).toEqual(["type"]);
     const text = r.warnings.join(" | ");
-    expect(text).toContain("filenames");
+    expect(text).toContain("links");
     expect(text).toContain("placement");
     expect(text).toContain("not supported yet; ignored");
   });

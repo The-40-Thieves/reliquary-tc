@@ -63,9 +63,18 @@ const Rules = z.object({
 
 /** The merged rules. `source` is present in the detailed form only; concise keeps the values. */
 export const EffectiveConventionsOutput = Rules.extend({
+  filenames: z
+    .object({
+      pattern: SourcedList.optional(),
+      unique: z.object({ value: z.boolean(), source: z.string().optional() }).optional(),
+      severity: z.record(z.string(), SourcedLevel).optional(),
+    })
+    .optional(),
   placement: z
     .object({
       types: z.record(z.string(), SourcedList),
+      allowed_types: SourcedList.optional(),
+      file_types: SourcedList.optional(),
       severity: SourcedLevel.optional(),
     })
     .optional(),
@@ -114,6 +123,12 @@ function effectiveOf(eff: EffectiveConventions, withSource: boolean, budget = In
     return out;
   };
   const level = (s: SourcedSeverity) => (withSource ? s : { value: s.value });
+  // Only when set, so a vault with no severity keeps today's exact output.
+  const levels = (severity: Record<string, SourcedSeverity>) => {
+    const shown = new Map<string, ReturnType<typeof level>>();
+    for (const [rule, s] of Object.entries(severity)) shown.set(rule, level(s));
+    return shown.size > 0 ? { severity: Object.fromEntries(shown) } : {};
+  };
   const rules = (
     values: Record<string, SourcedValues>,
     required: SourcedValues | undefined,
@@ -121,17 +136,29 @@ function effectiveOf(eff: EffectiveConventions, withSource: boolean, budget = In
   ) => ({
     ...(required ? { required: list(required) } : {}),
     values: lists(values),
-    // Only when set, so a vault with no severity keeps today's exact output.
-    ...(Object.keys(severity).length > 0
-      ? { severity: Object.fromEntries(Object.entries(severity).map(([k, s]) => [k, level(s)])) }
-      : {}),
+    ...levels(severity),
   });
   const placement = lists(eff.placement ?? {});
+  // The whole-list rules, charged against the same byte budget as the per-key lists.
+  const whole = lists({
+    ...(eff.filenamePatterns ? { pattern: eff.filenamePatterns } : {}),
+    ...(eff.allowedTypes ? { allowed_types: eff.allowedTypes } : {}),
+    ...(eff.fileTypes ? { file_types: eff.fileTypes } : {}),
+  });
+  const { pattern, ...folder } = whole;
+  const unique = eff.filenameUnique;
+  const filenames = {
+    ...(eff.filenamePatterns ? { pattern } : {}),
+    ...(unique ? { unique: { value: true, ...(withSource ? unique : {}) } } : {}),
+    ...levels(eff.filenameSeverity ?? {}),
+  };
   return {
-    ...(Object.keys(placement).length > 0
+    ...(Object.keys(filenames).length > 0 ? { filenames } : {}),
+    ...(Object.keys(placement).length + Object.keys(folder).length > 0
       ? {
           placement: {
             types: placement,
+            ...folder,
             ...(eff.placementSeverity ? { severity: level(eff.placementSeverity) } : {}),
           },
         }

@@ -172,11 +172,12 @@ export interface MoveRow {
  *  agree row for row. */
 export function markWouldBlock(rows: MoveRow[], moved: readonly PlannedMove[]): void {
   const byFrom = new Map(moved.map((m) => [m.fromRel, m]));
+  // Every source is announced first: a name one row frees is free for the rows judged before it.
+  for (const m of moved) noteWriteOrigin(m.toRel, m.fromRel);
   for (const r of rows) {
     const m = r.fromRel === undefined ? undefined : byFrom.get(r.fromRel);
     if (!r.ok || m === undefined) continue;
     try {
-      noteWriteOrigin(m.toRel, m.fromRel);
       preflightNoteWrite(m.toAbs, m.content);
     } catch (e) {
       if (e instanceof ReliquaryTcError && e.code === "convention_blocked")

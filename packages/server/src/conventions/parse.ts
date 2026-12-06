@@ -3,6 +3,7 @@
 import { MAX_SCAN_WARNINGS } from "../util/scan-caps";
 import { parseNoteLenient } from "../vault/frontmatter";
 import { normalizeVaultPath } from "../vault/paths";
+import { compileFilenamePattern } from "./filename-pattern";
 import {
   CONVENTIONS_KEY,
   CONVENTIONS_VERSION,
@@ -14,7 +15,16 @@ import {
 } from "./schema";
 import { SCHEMA_LIMITS } from "./wiki-layout";
 
-const KNOWN_TOP = new Set(["version", "inherit", "frontmatter", "searchable", "placement"]);
+const KNOWN_TOP = new Set([
+  "version",
+  "inherit",
+  "frontmatter",
+  "searchable",
+  "placement",
+  "filenames",
+]);
+const KNOWN_FILENAMES = new Set(["pattern", "unique", "severity"]);
+const KNOWN_PLACEMENT = new Set(["types", "severity", "allowed_types", "file_types"]);
 const KNOWN_FRONTMATTER = new Set(["type_key", "required", "values", "severity", "types"]);
 const KNOWN_TYPE = new Set(["required", "values", "severity"]);
 /** Top-level keys of the legacy wiki schema (commit_wiki_page only). */
@@ -185,7 +195,7 @@ function parsePlacement(raw: unknown, layer: ConventionsLayer, warnings: string[
     return;
   }
   for (const key of Object.keys(raw))
-    if (key !== "types" && key !== "severity")
+    if (!KNOWN_PLACEMENT.has(key))
       warnings.push(`\`conventions.placement.${key}\` is not supported yet; ignored`);
   if (raw.severity === null) layer.placementSeverity = null;
   else if (raw.severity !== undefined) {
@@ -207,6 +217,69 @@ function parsePlacement(raw: unknown, layer: ConventionsLayer, warnings: string[
       warnings.push(`placement.types.${type}: expected vault-relative folder paths; ignored`);
     }
   }
+  parseFolderPlacement(raw, layer, warnings);
+}
+
+/** `placement.allowed_types` and `placement.file_types`: what the folder itself may hold. */
+function parseFolderPlacement(
+  raw: Record<string, unknown>,
+  layer: ConventionsLayer,
+  warnings: string[],
+): void {
+  const max = SCHEMA_LIMITS.types;
+  const allowed = textList(raw.allowed_types, "placement.allowed_types", warnings, max);
+  if (allowed !== undefined) layer.allowedTypes = allowed;
+  const listed = textList(raw.file_types, "placement.file_types", warnings, max);
+  if (listed === undefined) return;
+  const extensions = new Set<string>();
+  for (const entry of listed) {
+    const ext = entry.toLowerCase().replace(/^\./, "");
+    if (/^[a-z0-9_-]+$/.test(ext)) extensions.add(ext);
+    else warnings.push(`placement.file_types: "${entry}" is not a file extension; dropped`);
+  }
+  // Every entry dropped: the list sets no rule, so an inherited one stays.
+  if (listed.length === 0 || extensions.size > 0) layer.fileTypes = [...extensions];
+}
+
+/** `filenames:` the patterns a note's file name may match, whether names are unique across the
+ *  vault, and the level of each (`severity: block`, or a map of pattern/unique to a level). */
+function parseFilenames(raw: unknown, layer: ConventionsLayer, warnings: string[]): void {
+  if (raw === undefined || raw === null) return;
+  if (!isRecord(raw)) {
+    warnings.push("`conventions.filenames` must be a map; ignored");
+    return;
+  }
+  for (const key of Object.keys(raw))
+    if (!KNOWN_FILENAMES.has(key))
+      warnings.push(`\`conventions.filenames.${key}\` is not supported yet; ignored`);
+  const where = "`conventions.filenames.pattern`";
+  const patterns = textList(raw.pattern, where, warnings, SCHEMA_LIMITS.valuesPerProperty);
+  if (patterns !== undefined) {
+    const safe = patterns.filter((pattern) => {
+      const compiled = compileFilenamePattern(pattern);
+      if (!("error" in compiled)) return true;
+      warnings.push(`filenames.pattern "${pattern}": ${compiled.error}; ignored`);
+      return false;
+    });
+    // Every pattern refused: the list sets no rule, so an inherited one stays.
+    if (patterns.length === 0 || safe.length > 0) layer.filenamePatterns = safe;
+  }
+  if (raw.unique === null || typeof raw.unique === "boolean") layer.filenameUnique = !!raw.unique;
+  else if (raw.unique !== undefined)
+    warnings.push("`conventions.filenames.unique` must be true or false; ignored");
+  const severity = nullMap<Severity | null>();
+  if (isRecord(raw.severity))
+    parseSeverity(raw.severity, "`conventions.filenames.severity`", severity, warnings);
+  else if (raw.severity === null) severity["*"] = null;
+  else if (raw.severity !== undefined) {
+    const level = SEVERITIES.find((s) => s === scalarText(raw.severity)?.toLowerCase());
+    if (level !== undefined) severity["*"] = level;
+    else
+      warnings.push(
+        "`conventions.filenames.severity` must be warn or block, or a map of pattern/unique to one; dropped",
+      );
+  }
+  if (Object.keys(severity).length > 0) layer.filenameSeverity = severity;
 }
 
 /** Parse one SCHEMA.md's text. `path` is recorded on the layer and is diagnostic-only. Warnings are
@@ -266,6 +339,7 @@ function parseLayer(text: string, path: string): ParsedConventionsLayer {
     severity: nullMap(),
     types: nullMap(),
   };
+  parseFilenames(block.filenames, layer, warnings);
   if (block.placement !== undefined) parsePlacement(block.placement, layer, warnings);
   const frontmatter = block.frontmatter;
   const searchable = textList(
