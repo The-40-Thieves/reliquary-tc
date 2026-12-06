@@ -1,7 +1,7 @@
 // lint_wiki and the scheduled wiki lint were made cooperative (their scans yield the event loop
 // between notes). This pins that the answers did not move: EXPECTED was captured from the
-// synchronous implementation on the commit before the change, and every call below must still
-// return it byte for byte. Regenerate only on an intentional output change:
+// synchronous implementation on the commit before the change (except the cycles check, which now
+// lists the loops find_link_cycles lists), and every call below must still return it byte for byte. Regenerate only on an intentional output change:
 // UPDATE_LINT_EXPECTED=1 vitest run <this file>.
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";

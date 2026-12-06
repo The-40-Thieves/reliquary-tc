@@ -6,8 +6,9 @@ describe("THE-375 vault health + link recommendation", () => {
     const v = makeTestVault({
       files: {
         "a.md": "[[b]] [[c]]",
-        "b.md": "[[a]] [[c]]", // a<->b forms a cycle
-        "c.md": "no links",
+        "b.md": "[[a]] [[c]]", // a<->b is a two-note pair, which is not counted
+        "c.md": "[[a]]", // a -> b -> c -> a is the one loop of three
+
         "d.md": "orphan, links nothing",
         "e.md": "[[nonexistent]]", // unresolved + orphan
       },
@@ -24,7 +25,7 @@ describe("THE-375 vault health + link recommendation", () => {
         expect(d.total_notes).toBe(5);
         expect(d.metrics.orphans).toBe(2); // d, e
         expect(d.metrics.unresolved_links).toBe(1); // e -> nonexistent
-        expect(d.metrics.cycles).toBeGreaterThanOrEqual(1); // a<->b
+        expect(d.metrics.cycles).toBe(1); // a -> b -> c -> a
         expect(d.score).toBeGreaterThanOrEqual(0);
         expect(d.score).toBeLessThanOrEqual(100);
       }

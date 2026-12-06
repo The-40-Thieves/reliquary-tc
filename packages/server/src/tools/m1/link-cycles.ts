@@ -1,4 +1,4 @@
-// Directed-cycle enumeration for find_link_cycles and vault_health_score (Refs #1332).
+// Directed-cycle enumeration for find_link_cycles, lint_wiki and vault_health_score (Refs #1332).
 import type { ScanSteps } from "../../util/scan-steps";
 import { restrictGraph } from "../link-graph";
 
@@ -20,6 +20,20 @@ export interface CycleScanOptions {
   maxWork: number;
   /** Keep counting after the page is full (for `total`). False stops the scan at a full page. */
   countPastLimit: boolean;
+  /** Count the loops longer than `maxLength` in a second pass. Defaults to true. */
+  countLonger?: boolean;
+}
+
+/** A page of loops within find_link_cycles' default bounds, for lint_wiki and vault_health_score. */
+export function defaultCyclePage(limit: number): CycleScanOptions {
+  return {
+    limit,
+    minLength: LINT_CYCLE_MIN_LENGTH,
+    maxLength: LINT_CYCLE_MAX_LENGTH,
+    maxWork: CYCLE_SCAN_WORK_CAP,
+    countPastLimit: false,
+    countLonger: false,
+  };
 }
 
 export interface CycleScan {
@@ -29,7 +43,8 @@ export interface CycleScan {
   total: number;
   skippedShorter: number;
   skippedLonger: number;
-  /** True when the work cap stopped the scan before every cycle was counted. */
+  /** True when the work cap stopped the scan before every cycle was counted. A scan that stops at
+   *  a full page (`countPastLimit` false) is not truncated. */
   truncated: boolean;
 }
 
@@ -45,78 +60,6 @@ function emptyCycleScan(): CycleScan {
     skippedLonger: 0,
     truncated: false,
   };
-}
-
-function countBackEdge(
-  stack: string[],
-  target: string,
-  opts: CycleScanOptions,
-  result: CycleScan,
-): number {
-  const index = stack.lastIndexOf(target);
-  if (index < 0) return 0;
-  const links = stack.length - index;
-  if (links > opts.maxLength) result.skippedLonger++;
-  else if (links < opts.minLength) result.skippedShorter++;
-  else {
-    result.total++;
-    if (result.cycles.length < opts.limit) result.cycles.push([...stack.slice(index), target]);
-  }
-  return links;
-}
-
-/** Cheap back-edge sample for health scoring and scheduled lint, not a complete enumeration. */
-export function* findBackEdgeCyclesSteps(
-  out: Map<string, Set<string>>,
-  opts: CycleScanOptions,
-): ScanSteps<CycleScan> {
-  const { limit, maxWork, countPastLimit } = opts;
-  const state = new Map<string, number>(); // 0 unseen, 1 on-stack, 2 done
-  const stack: string[] = [];
-  const nexts: Iterator<string>[] = [];
-  const result = emptyCycleScan();
-  let work = 0;
-  const enter = (u: string): void => {
-    state.set(u, 1);
-    stack.push(u);
-    nexts.push((out.get(u) ?? new Set<string>()).values());
-    work++;
-  };
-  outer: for (const n of out.keys()) {
-    if ((state.get(n) ?? 0) !== 0) continue;
-    if (work >= maxWork) {
-      result.truncated = true;
-      break;
-    }
-    enter(n);
-    yield;
-    while (stack.length > 0) {
-      if (work >= maxWork) {
-        result.truncated = true;
-        break outer;
-      }
-      const nx = (nexts[nexts.length - 1] as Iterator<string>).next();
-      work++;
-      if (nx.done) {
-        nexts.pop();
-        state.set(stack.pop() as string, 2);
-        yield;
-        continue;
-      }
-      const w = nx.value;
-      const s = state.get(w) ?? 0;
-      if (s === 1) {
-        const before = result.total;
-        work += countBackEdge(stack, w, opts, result);
-        if (result.total > before && !countPastLimit && result.cycles.length >= limit) break outer;
-      } else if (s === 0) {
-        enter(w);
-        yield;
-      }
-    }
-    yield;
-  }
-  return result;
 }
 
 type ChargeWork = (units?: number) => boolean;
@@ -291,6 +234,7 @@ export function* findLinkCyclesSteps(
     truncated: true,
     skippedLongerTruncated: true,
   };
+  let pageFull = false;
   let remaining = opts.maxWork;
   const charge: ChargeWork = (units = 1) => {
     remaining -= units;
@@ -302,10 +246,11 @@ export function* findLinkCyclesSteps(
       result.total++;
       if (result.cycles.length < opts.limit) result.cycles.push([...path, start]);
     }
-    return opts.countPastLimit || result.cycles.length < opts.limit;
+    pageFull = !opts.countPastLimit && result.cycles.length >= opts.limit;
+    return !pageFull;
   });
-  if (!first.complete) return result;
-  result.truncated = false;
+  result.truncated = !first.complete && !pageFull;
+  if (!first.complete || opts.countLonger === false) return result;
   if (first.depthLimited) {
     const longer = yield* enumeratePass(out, Infinity, charge, (path) => {
       if (path.length > opts.maxLength) result.skippedLonger++;
