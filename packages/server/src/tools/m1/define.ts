@@ -64,6 +64,8 @@ export interface ToolSpec<S extends z.ZodTypeAny, O, B extends object = Record<n
   ) => ReadonlyArray<{ op: AclOp; path: string }>;
   /** See ToolDefinition.confirmationTargets. */
   confirmationTargets?: ToolDefinition<z.infer<S>>["confirmationTargets"];
+  /** See ToolDefinition.confirmationScope. */
+  confirmationScope?: ToolDefinition<z.infer<S>>["confirmationScope"];
   /** See ToolDefinition.deniedItems. */
   deniedItems?: (output: O) => readonly string[];
   handler: (input: z.infer<S> & B, ctx: CallerContext) => O | Promise<O>;

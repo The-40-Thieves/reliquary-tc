@@ -1,6 +1,7 @@
 // The one place the `reliquary-tc elicit` mint command is rendered. Both channels a model can read
 // an `elicit_required` refusal from (the text block, error-rendering.ts, and the structured
 // `recovery`, elicit-form.ts) build it here, so they cannot drift apart.
+import { type LocalLaunch, localLaunchForCaller } from "./elicit-launch";
 
 /** A bare token safe to interpolate into a shell command with no quoting at all. Deliberately
  *  narrow (alnum + a few path/id-shaped punctuation marks) — anything else, including a space,
@@ -64,9 +65,29 @@ export function shellQuote(value: string): string {
  *  that: `flagValue` now recognises `--flag=value` as one token, so `-prod` never has to look like
  *  a free-standing argv element. Used unconditionally for every rendered flag (not just `--vault`)
  *  since nothing here can promise `tool`/`args_hash` will never start with `-` either. */
-function renderFlag(flag: string, value: string): string {
-  const quoted = shellQuote(value);
+function renderFlag(flag: string, value: string, quote = shellQuote): string {
+  const quoted = quote(value);
   return value.startsWith("-") ? `${flag}=${quoted}` : `${flag} ${quoted}`;
+}
+
+const WINDOWS_EXPANDED = /[$`%"]/;
+
+/** A launch path on Windows. Double quotes are the one form cmd, PowerShell and Git Bash all
+ *  read; a path one of them would expand inside double quotes keeps the single-quoted form. */
+function windowsQuote(value: string): string {
+  if (SAFE_BARE_ARG.test(value)) return value;
+  return WINDOWS_EXPANDED.test(value) ? shellQuote(value) : `"${value}"`;
+}
+
+function launchQuote(launch: LocalLaunch): typeof shellQuote {
+  return launch.windows ? windowsQuote : shellQuote;
+}
+
+/** The server's own executable (and script), quoted. PowerShell reads a quoted first word as a
+ *  string, not a command, so on Windows a quoted executable is given the call operator. */
+function launchCommand(launch: LocalLaunch): string {
+  const words = launch.command.map(launchQuote(launch)).join(" ");
+  return launch.windows && /^['"]/.test(words) ? `& ${words}` : words;
 }
 
 /** The concrete `reliquary-tc elicit` invocation for one refused call: hash and tool always, vault,
@@ -76,19 +97,66 @@ function renderFlag(flag: string, value: string): string {
  *  a blocked call repeated after its target changed records a newer fingerprint under the same
  *  (vault, args_hash, caller), and without the flag an earlier command would approve that newer
  *  state instead of drifting. */
-export function renderElicitMintCommand(parts: {
+export function renderElicitMintCommand(parts: MintParts): string {
+  const launch = localLaunchForCaller(parts.caller);
+  const quote = launch ? launchQuote(launch) : shellQuote;
+  return mintLine(parts, launch ? launchCommand(launch) : "reliquary-tc", shellQuote, {
+    target: launch?.target,
+    quote,
+  });
+}
+
+interface MintParts {
   hash: string;
   tool: string;
   vault?: string;
   caller?: string;
   stateFp?: string;
-}): string {
+}
+
+function mintLine(
+  parts: MintParts,
+  executable: string,
+  quote: typeof shellQuote,
+  config: { target: string | undefined; quote: typeof shellQuote },
+): string {
   return (
-    `reliquary-tc elicit ${renderFlag("--hash", parts.hash)} ${renderFlag("--tool", parts.tool)}` +
-    (parts.vault !== undefined ? ` ${renderFlag("--vault", parts.vault)}` : "") +
-    (parts.caller !== undefined ? ` ${renderFlag("--caller", parts.caller)}` : "") +
-    (parts.stateFp !== undefined ? ` ${renderFlag("--state-fp", parts.stateFp)}` : "")
+    `${executable} elicit ` +
+    `${renderFlag("--hash", parts.hash, quote)} ${renderFlag("--tool", parts.tool, quote)}` +
+    (parts.vault !== undefined ? ` ${renderFlag("--vault", parts.vault, quote)}` : "") +
+    (parts.caller !== undefined ? ` ${renderFlag("--caller", parts.caller, quote)}` : "") +
+    (parts.stateFp !== undefined ? ` ${renderFlag("--state-fp", parts.stateFp, quote)}` : "") +
+    (config.target !== undefined ? ` ${renderFlag("--config", config.target, config.quote)}` : "")
   );
+}
+
+/** Command Prompt groups with double quotes only, and has no call operator. */
+function cmdQuote(value: string): string {
+  return SAFE_BARE_ARG.test(value) ? value : `"${value.replaceAll('"', '\\"')}"`;
+}
+
+/** The same mint command spelled for Command Prompt, for a Windows launch whose printed line
+ *  (which targets PowerShell) would not run there. Undefined when the one line serves both. */
+function renderCmdMintCommand(parts: MintParts): string | undefined {
+  const launch = localLaunchForCaller(parts.caller);
+  if (!launch?.windows) return undefined;
+  const line = mintLine(parts, launch.command.map(cmdQuote).join(" "), cmdQuote, {
+    target: launch.target,
+    quote: cmdQuote,
+  });
+  return line === renderElicitMintCommand(parts) ? undefined : line;
+}
+
+function partsFromDetails(details: Record<string, unknown> | undefined): MintParts | undefined {
+  const { args_hash: hash, tool, vault, caller, state_fp: stateFp } = details ?? {};
+  if (typeof hash !== "string" || typeof tool !== "string") return undefined;
+  return {
+    hash,
+    tool,
+    ...(typeof vault === "string" ? { vault } : {}),
+    ...(typeof caller === "string" ? { caller } : {}),
+    ...(typeof stateFp === "string" ? { stateFp } : {}),
+  };
 }
 
 /** `renderElicitMintCommand` over an `elicit_required` error's `details` (`args_hash`, `tool`,
@@ -96,13 +164,14 @@ export function renderElicitMintCommand(parts: {
 export function mintCommandFromDetails(
   details: Record<string, unknown> | undefined,
 ): string | undefined {
-  const { args_hash: hash, tool, vault, caller, state_fp: stateFp } = details ?? {};
-  if (typeof hash !== "string" || typeof tool !== "string") return undefined;
-  return renderElicitMintCommand({
-    hash,
-    tool,
-    ...(typeof vault === "string" ? { vault } : {}),
-    ...(typeof caller === "string" ? { caller } : {}),
-    ...(typeof stateFp === "string" ? { stateFp } : {}),
-  });
+  const parts = partsFromDetails(details);
+  return parts ? renderElicitMintCommand(parts) : undefined;
+}
+
+/** The Command Prompt spelling of `mintCommandFromDetails`, when it differs. */
+export function cmdMintCommandFromDetails(
+  details: Record<string, unknown> | undefined,
+): string | undefined {
+  const parts = partsFromDetails(details);
+  return parts ? renderCmdMintCommand(parts) : undefined;
 }

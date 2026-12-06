@@ -410,6 +410,7 @@ export async function runDispatch(
           tool: name,
           vault: ctx.vaultId,
           ...(resolvedPath !== undefined ? { path: resolvedPath } : {}),
+          ...(def.confirmationScope ? { scope: def.confirmationScope(inputData) } : {}),
         });
       }
       deps.observability.relay(ctx.vaultId, "tc.elicit.consumed", {

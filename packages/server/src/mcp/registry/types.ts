@@ -21,6 +21,7 @@ import type { AclOp } from "../../vault/acl-path";
 import type { FolderPins } from "../../vault/folder-links";
 import type { NoteWriteGate } from "../../vault/write-gate";
 import type { ClientInfo } from "../client-info";
+import type { ConfirmationScope } from "../confirm-scope";
 import type { ApprovalUnavailable } from "../elicit-command";
 import type { AutoFacadeExplanation, FacadeMode } from "../facade-mode";
 import type { AdvertiseSubset } from "../tool-profiles";
@@ -319,6 +320,9 @@ export interface ToolDefinition<I = unknown, O = unknown> {
    *  effect is opaque and the confirmation binds on args_hash alone. A HITL-gated tool must declare
    *  `pathAcl` or this (registration throws otherwise) — see registry/hitl-declaration.ts. */
   confirmationTargets?: ConfirmationTargets<I>;
+  /** How much one confirmation of this tool covers, for a tool that changes many notes in a single
+   *  call. The confirmation prompt shows it. Counts only, never caller text. */
+  confirmationScope?: (input: I) => ConfirmationScope;
   /** Resolve call arguments the CALLER does not supply: a target picked by live external state
    *  (the note open in Obsidian) rather than by an argument. The returned fields are merged into the
    *  validated input, so `precheck`, `pathAcl`, `confirmationTargets` and the handler all see the
