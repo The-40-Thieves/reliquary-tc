@@ -166,7 +166,8 @@ function reviewToolPolicyMatches(
   // including read_note for the independently designated read-only grant.
   return ["write_note", "read_note"].every((name) => {
     const tool = tools.find((def) => def.name === name);
-    if (!tool || tool.resolvePolicy || tool.resolveTarget || tool.precheck) return false;
+    if (!tool || [tool.resolvePolicy, tool.resolveTarget, tool.precheck].some(Boolean))
+      return false;
     if (!isListed(tool, visibility, writer)) return false;
     return (
       name !== "read_note" ||

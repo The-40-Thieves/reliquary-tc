@@ -279,7 +279,8 @@ export function moveNoReplace(fromAbs: string, toAbs: string, fromOp: SourceOp =
     try {
       const from = nativeOpen(fromAbs);
       const to = nativeOpen(toAbs);
-      notifyManagedWrite(from.pinned || to.pinned ? undefined : [fromAbs, toAbs]);
+      const unpinned = from.pinned === undefined && to.pinned === undefined;
+      notifyManagedWrite(unpinned ? [fromAbs, toAbs] : undefined);
       nativeIo.safeRenameNoReplace(from.path, to.path, from.pinned, to.pinned);
       return;
     } catch (e) {
