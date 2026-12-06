@@ -1,8 +1,12 @@
 import { inWriteTransaction } from "../db/txn";
 import type { Database } from "../db/types";
 
-export const MAX_REVIEW_AUDIT_EVENTS = 10_000;
-const RETENTION_MS = 30 * 86_400_000;
+const RETENTION_DAYS = 30;
+const RETENTION_MS = RETENTION_DAYS * 86_400_000;
+// A full retention window at the highest admission rate, so the cap is never reached before
+// pruning frees room: one managed vault admits 10 reviews per 15 minutes, and one history holds
+// at most 4 events.
+export const MAX_REVIEW_AUDIT_EVENTS = 10 * 4 * 24 * 4 * RETENTION_DAYS;
 
 type ReviewAuditEvent =
   | "requested"

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { grantsAll, grantsScope, type ServerConfig } from "@the-40-thieves/reliquary-tc-shared";
+import { grantsAll, type ServerConfig } from "@the-40-thieves/reliquary-tc-shared";
 import type { FolderAcl } from "../acl";
 import { inWriteTransaction } from "../db/txn";
 import type { Database } from "../db/types";
@@ -71,7 +71,8 @@ export function addReviewerDesignation(
       | { sub: string; clientId: string; scope: string; vault: string | null; resource: string }
       | undefined;
     if (!operator || !grant?.vault || !input.vaults.includes(grant.vault)) return undefined;
-    if (!grantsScope(grant.scope.split(/\s+/), "write:notes")) return undefined;
+    // The same pair reviewerReadPolicyMatches requires, so a recorded designation can take effect.
+    if (!grantsAll(grant.scope.split(/\s+/), ["read:notes", "write:notes"])) return undefined;
     if (input.readGrantId === input.grantId) return undefined;
     const reader = db
       .prepare(
@@ -86,7 +87,7 @@ export function addReviewerDesignation(
     if (reviewer.vaults !== undefined && !reviewer.vaults.includes(grant.vault)) return undefined;
     if (caller.vaults !== undefined && !caller.vaults.includes(grant.vault)) return undefined;
     if (narrowScopes(reviewer, ["read:notes"]).length === 0) return undefined;
-    if (narrowScopes(caller, ["write:notes"]).length === 0) return undefined;
+    if (narrowScopes(caller, ["read:notes", "write:notes"]).length !== 2) return undefined;
     return insertReviewerDesignation(
       db,
       input,

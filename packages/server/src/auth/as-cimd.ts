@@ -163,6 +163,24 @@ function cached(
   const row = db
     .prepare("SELECT document_json FROM cimd_cache WHERE client_id = ? AND expires_at > ?")
     .get(clientId, now) as { document_json: string } | undefined;
+  return parseCached(db, clientId, row, discardInvalid);
+}
+
+/** The last fetched document, up to the hard ceiling. An access token outlives a short cache
+ *  lifetime, and nothing refetches while it is in use. Local evidence only, never for issuing. */
+function lastFetched(db: Database, clientId: string, now: number): ClientDocument | undefined {
+  const row = db
+    .prepare("SELECT document_json FROM cimd_cache WHERE client_id = ? AND fetched_at > ?")
+    .get(clientId, now - CIMD_TTL_MAX_MS) as { document_json: string } | undefined;
+  return parseCached(db, clientId, row, false);
+}
+
+function parseCached(
+  db: Database,
+  clientId: string,
+  row: { document_json: string } | undefined,
+  discardInvalid: boolean,
+): ClientDocument | undefined {
   if (row === undefined) return undefined;
   try {
     const d = JSON.parse(row.document_json) as Partial<ClientDocument>;
@@ -220,8 +238,7 @@ export function readCurrentAsClient(
   if (typeof url === "string") return undefined;
   const allowedHosts = as.cimd.allowedHosts;
   if (allowedHosts.length && !allowedHosts.includes(url.hostname)) return undefined;
-  const hit = cached(db, clientId, now, false);
-  return hit;
+  return lastFetched(db, clientId, now);
 }
 
 function store(
@@ -232,10 +249,10 @@ function store(
   maxRows: number,
 ): void {
   inWriteTransaction(db, "as_grants", () => {
-    db.prepare("DELETE FROM cimd_cache WHERE expires_at <= ? OR client_id = ?").run(
-      now,
-      doc.clientId,
-    );
+    // An expired row stays until the hard ceiling: readCurrentAsClient still reads it.
+    db.prepare(
+      "DELETE FROM cimd_cache WHERE (expires_at <= ? AND fetched_at <= ?) OR client_id = ?",
+    ).run(now, now - CIMD_TTL_MAX_MS, doc.clientId);
     const { n } = db.prepare("SELECT COUNT(*) AS n FROM cimd_cache").get() as { n: number };
     if (n >= maxRows) {
       db.prepare(

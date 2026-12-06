@@ -111,6 +111,12 @@ it("retains unfinished audit history until an outcome is recorded", () => {
   }
 });
 
+it("holds a full retention window of history at the highest admission rate", () => {
+  // One managed vault admits at most 10 reviews per 15 minutes; a history has at most 4 events.
+  const perDay = 10 * 4 * 24 * 4;
+  expect(MAX_REVIEW_AUDIT_EVENTS).toBeGreaterThanOrEqual(perDay * 30);
+});
+
 it("refuses a new event at capacity without evicting evidence", () => {
   const db = openMemoryDb();
   try {

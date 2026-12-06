@@ -14,6 +14,7 @@ import { version as VERSION } from "../../package.json";
 import { openConfiguredDatabase } from "../db/open";
 import { provisionOauthDb } from "../db/provision";
 import type { Database } from "../db/types";
+import { CIMD_TTL_MAX_MS } from "./as-cimd";
 import { REQUEST_TOMBSTONE_MS } from "./as-grants";
 import { type AuthRegistry, summarizeScopes } from "./registry";
 import { AS_KEY_SKEW_SECONDS } from "./signing-keys";
@@ -105,7 +106,11 @@ export function gcOauthDb(
       "DELETE FROM auth_requests WHERE expires_at <= ?",
       now - REQUEST_TOMBSTONE_MS,
     ),
-    cimdCache: del("DELETE FROM cimd_cache WHERE expires_at <= ?", now),
+    cimdCache: del(
+      "DELETE FROM cimd_cache WHERE expires_at <= ? AND fetched_at <= ?",
+      now,
+      now - CIMD_TTL_MAX_MS,
+    ),
     dcrClients: del(
       "DELETE FROM oauth_clients WHERE kind = 'dcr' AND (COALESCE(last_used_at, created_at) < ? OR (expires_at IS NOT NULL AND expires_at <= ?))",
       dcrCutoff,

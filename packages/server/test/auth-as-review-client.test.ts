@@ -1,6 +1,6 @@
 import { ServerConfigSchema } from "@the-40-thieves/reliquary-tc-shared";
 import { expect, it } from "vitest";
-import { readCurrentAsClient } from "../src/auth/as-cimd";
+import { CIMD_TTL_MAX_MS, readCurrentAsClient } from "../src/auth/as-cimd";
 import { insertRegistration } from "../src/auth/as-dcr";
 import { provisionOauthDb } from "../src/db/provision";
 import { openMemoryDb } from "./helpers";
@@ -81,7 +81,11 @@ it("inspects only current cached metadata allowed by the configured host policy"
       NOW + 300_000,
     );
     expect(readCurrentAsClient(db, as, CLIENT, NOW)?.redirectUris).toEqual([REDIRECT]);
-    expect(readCurrentAsClient(db, as, CLIENT, NOW + 300_000)).toBeUndefined();
+    // An access token outlives a short cache lifetime: the last fetched document stays usable as
+    // local evidence up to the hard ceiling, never beyond it.
+    expect(readCurrentAsClient(db, as, CLIENT, NOW + 300_000)?.redirectUris).toEqual([REDIRECT]);
+    expect(readCurrentAsClient(db, as, CLIENT, NOW + CIMD_TTL_MAX_MS - 1)).toBeDefined();
+    expect(readCurrentAsClient(db, as, CLIENT, NOW + CIMD_TTL_MAX_MS)).toBeUndefined();
     expect(
       readCurrentAsClient(db, { ...as, cimd: { allowedHosts: ["other.example"] } }, CLIENT, NOW),
     ).toBeUndefined();

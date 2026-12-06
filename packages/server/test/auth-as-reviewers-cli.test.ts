@@ -75,6 +75,11 @@ async function seedReviewerGrants(cfg: Parsed): Promise<void> {
         "INSERT INTO grants (id, sub, client_id, redirect_uri, scope, resource, created_at) VALUES ('unbound', 'u', 'client', 'https://app.example/cb', 'write:notes', 'https://vault.example/mcp', 1)",
       )
       .run();
+    store.db
+      .prepare(
+        "INSERT INTO grants (id, sub, client_id, redirect_uri, scope, resource, vault, created_at) VALUES ('writeonly', 'u', 'client', 'https://app.example/cb', 'write:notes', 'https://vault.example/mcp', 'work', 1)",
+      )
+      .run();
   } finally {
     store.close();
   }
@@ -102,6 +107,7 @@ async function expectRefused(
 ): Promise<void> {
   await expect(add("missing")).rejects.toThrow(REFUSED);
   await expect(add("unbound")).rejects.toThrow(REFUSED);
+  await expect(add("writeonly")).rejects.toThrow(REFUSED);
   await expect(add("g", "noread")).rejects.toThrow(REFUSED);
   await expect(add("g", "operator", "g")).rejects.toThrow(REFUSED);
   await expect(add("g", "operator", "missing")).rejects.toThrow(REFUSED);
