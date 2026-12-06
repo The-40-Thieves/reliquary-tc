@@ -16,6 +16,9 @@ export interface LinkGraph {
   notes: string[];
   out: Map<string, Set<string>>;
   inn: Map<string, Set<string>>;
+  /** The `out` edges written in a frontmatter property, by lower-cased property name. An edge
+   *  written in the body as well is in both. */
+  propertyOut: Map<string, Map<string, Set<string>>>;
   unresolved: number;
   links: number;
   /** Notes whose frontmatter YAML did not parse (their bodies were still scanned). */
@@ -37,6 +40,7 @@ export function* buildLinkGraphSteps(
     out.set(p, new Set());
     inn.set(p, new Set());
   }
+  const propertyOut: LinkGraph["propertyOut"] = new Map();
   let unresolved = 0;
   let links = 0;
   const warnings = new ScanWarnings();
@@ -50,13 +54,37 @@ export function* buildLinkGraphSteps(
       if (r.resolved && r.target_path && r.target_path !== p) {
         out.get(p)?.add(r.target_path);
         inn.get(r.target_path)?.add(p);
+        if (l.source === "property" && l.property !== undefined)
+          addPropertyEdge(propertyOut, l.property, p, r.target_path);
       } else if (!r.resolved && !resolvesFile(files, l.target)) {
         unresolved++;
       }
     }
     yield;
   }
-  return { notes, out, inn, unresolved, links, warnings };
+  return { notes, out, inn, propertyOut, unresolved, links, warnings };
+}
+
+const propertyKey = (property: string): string => property.normalize("NFC").toLowerCase();
+
+function addPropertyEdge(
+  propertyOut: LinkGraph["propertyOut"],
+  property: string,
+  from: string,
+  to: string,
+): void {
+  const key = propertyKey(property);
+  const edges = propertyOut.get(key) ?? new Map<string, Set<string>>();
+  propertyOut.set(key, edges);
+  const targets = edges.get(from) ?? new Set<string>();
+  edges.set(from, targets);
+  targets.add(to);
+}
+
+/** Every note of `g`, with only the links written in `property` (matched without case). */
+export function propertyGraph(g: LinkGraph, property: string): Map<string, Set<string>> {
+  const edges = g.propertyOut.get(propertyKey(property));
+  return new Map(g.notes.map((p) => [p, new Set(edges?.get(p))]));
 }
 
 /** The graph restricted to the notes in `keep`: other members, and edges to them, are gone. */
