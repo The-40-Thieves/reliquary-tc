@@ -4,6 +4,7 @@
 import { ElicitToken, VaultId, VaultPath } from "@the-40-thieves/reliquary-tc-shared";
 import { z } from "zod";
 import { ResponseFormatInput } from "../../util/response-format";
+import { normalizeVaultPath } from "../../vault/paths";
 
 export const BulkConcurrency = z.number().int().min(1).max(16).default(4);
 
@@ -32,14 +33,25 @@ function refuse(ctx: z.RefinementCtx, path: PropertyKey[], message: string): voi
   ctx.addIssue({ code: "custom", path, message });
 }
 
+/** The note a path names, so `a.md` and `./a.md` count as one. A path that does not normalize is
+ *  left as written: the handler refuses that item on its own. */
+function noteKey(path: string): string {
+  try {
+    return normalizeVaultPath(path);
+  } catch {
+    return path;
+  }
+}
+
 function refineItems(items: { path: string }[], data: object, ctx: z.RefinementCtx): void {
   if ("paths" in data) refuse(ctx, ["paths"], "give either `paths` or `items`, not both");
   if ("value" in data) refuse(ctx, ["value"], "with `items`, each item carries its own `value`");
   const seen = new Set<string>();
   items.forEach((item, i) => {
     if (!("value" in item)) refuse(ctx, ["items", i, "value"], "each item needs a `value`");
-    if (seen.has(item.path)) refuse(ctx, ["items", i, "path"], "this path appears twice");
-    seen.add(item.path);
+    const key = noteKey(item.path);
+    if (seen.has(key)) refuse(ctx, ["items", i, "path"], "this note appears twice");
+    seen.add(key);
   });
 }
 

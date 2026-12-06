@@ -231,6 +231,15 @@ describe("bulk_set_property", () => {
     ["neither `paths` nor `items`", { value: 1 }],
     ["`paths` without a `value`", { paths: ["a.md"] }],
     [
+      "two spellings of one note in `items`",
+      {
+        items: [
+          { path: "a.md", value: 1 },
+          { path: "./a.md", value: 2 },
+        ],
+      },
+    ],
+    [
       "the same path twice in `items`",
       {
         items: [
