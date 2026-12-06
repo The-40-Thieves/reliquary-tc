@@ -235,7 +235,7 @@ function mintedJson({ plan, token }: Minted): Record<string, unknown> {
 
 /** One token prints as before: the object under --json, else the bare token. Several print one
  *  per refused call: a JSON array, or `<args_hash> <token>` lines. */
-function writeMinted(minted: Minted[], json: boolean | undefined): void {
+export function writeMinted(minted: Minted[], json: boolean | undefined): void {
   const single = minted.length === 1 ? minted[0] : undefined;
   if (json) {
     const body = single ? mintedJson(single) : minted.map(mintedJson);

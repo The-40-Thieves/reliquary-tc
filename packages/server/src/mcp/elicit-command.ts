@@ -65,16 +65,29 @@ export function shellQuote(value: string): string {
  *  that: `flagValue` now recognises `--flag=value` as one token, so `-prod` never has to look like
  *  a free-standing argv element. Used unconditionally for every rendered flag (not just `--vault`)
  *  since nothing here can promise `tool`/`args_hash` will never start with `-` either. */
-function renderFlag(flag: string, value: string): string {
-  const quoted = shellQuote(value);
+function renderFlag(flag: string, value: string, quote = shellQuote): string {
+  const quoted = quote(value);
   return value.startsWith("-") ? `${flag}=${quoted}` : `${flag} ${quoted}`;
+}
+
+const WINDOWS_EXPANDED = /[$`%"]/;
+
+/** A launch path on Windows. Double quotes are the one form cmd, PowerShell and Git Bash all
+ *  read; a path one of them would expand inside double quotes keeps the single-quoted form. */
+function windowsQuote(value: string): string {
+  if (SAFE_BARE_ARG.test(value)) return value;
+  return WINDOWS_EXPANDED.test(value) ? shellQuote(value) : `"${value}"`;
+}
+
+function launchQuote(launch: LocalLaunch): (value: string) => string {
+  return launch.windows ? windowsQuote : shellQuote;
 }
 
 /** The server's own executable (and script), quoted. PowerShell reads a quoted first word as a
  *  string, not a command, so on Windows a quoted executable is given the call operator. */
 function launchCommand(launch: LocalLaunch): string {
-  const words = launch.command.map(shellQuote).join(" ");
-  return launch.windows && words.startsWith("'") ? `& ${words}` : words;
+  const words = launch.command.map(launchQuote(launch)).join(" ");
+  return launch.windows && /^['"]/.test(words) ? `& ${words}` : words;
 }
 
 /** The concrete `reliquary-tc elicit` invocation for one refused call: hash and tool always, vault,
@@ -98,7 +111,9 @@ export function renderElicitMintCommand(parts: {
     (parts.vault !== undefined ? ` ${renderFlag("--vault", parts.vault)}` : "") +
     (parts.caller !== undefined ? ` ${renderFlag("--caller", parts.caller)}` : "") +
     (parts.stateFp !== undefined ? ` ${renderFlag("--state-fp", parts.stateFp)}` : "") +
-    (launch?.target !== undefined ? ` ${renderFlag("--config", launch.target)}` : "")
+    (launch?.target !== undefined
+      ? ` ${renderFlag("--config", launch.target, launchQuote(launch))}`
+      : "")
   );
 }
 
