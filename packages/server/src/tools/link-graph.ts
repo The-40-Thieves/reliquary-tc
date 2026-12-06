@@ -65,7 +65,8 @@ export function* buildLinkGraphSteps(
   return { notes, out, inn, propertyOut, unresolved, links, warnings };
 }
 
-const propertyKey = (property: string): string => property.normalize("NFC").toLowerCase();
+/** How a property name is matched: NFC, without case. */
+export const propertyKey = (property: string): string => property.normalize("NFC").toLowerCase();
 
 function addPropertyEdge(
   propertyOut: LinkGraph["propertyOut"],

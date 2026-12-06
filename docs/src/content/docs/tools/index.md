@@ -745,6 +745,20 @@ Each simple loop starts at its smallest path (code-unit order), and opposite dir
 separately. Dense graphs may exhaust the budget even with a small `max_length`. Restrict `folder`
 to narrow the graph. Health scoring and wiki lint retain their cheaper back-edge sample.
 
+`find_link_cycles` with `include_context: true` adds `link_context`, one entry per returned cycle
+in the same order. Each entry lists the cycle's links, the closing one included, as
+`{ from, to, line, text }`: `line` is the 1-based line of the note file and `text` is that line,
+trimmed and cut at 300 characters (`truncated: true` when cut). A link written in frontmatter also
+has `property`. When a note links the next one several times, the first link outside code is the
+one reported and `more` counts the rest. The server does not judge the wording: read the lines to
+tell a loop of pointers ("see X", "defined in X") from one whose notes hold the fact. Only the
+notes of the returned page are read again, so `limit` bounds the cost. With `property` set, the
+context is the property line. The text of one response is bounded at 64 KiB: past it
+`context_truncated` is true and the remaining links carry only `from` and `to`, so lower `limit`
+to see them. A link has `missing: true` when its note changed during the call and no longer holds
+it. A note whose second read is refused gives its link no text and is counted in
+`notes_read_refused`. Without the flag the output is unchanged.
+
 Pass `limit` to ask for a bigger or smaller page. The whole-note readers (`read_note`,
 `read_notes`, `read_resources`, `read_snapshot`, `fetch`, `search_and_read`, `bundle_files`,
 `bundle_folder`, `get_active_file`, `session_bootstrap`) exist to return whole notes, so they are
