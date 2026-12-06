@@ -157,37 +157,32 @@ it("reserves sufficient audit capacity for a newly accepted review's entire outc
   }
 });
 
+function recordInterruptedHistories(db: Parameters<typeof appendReviewAudit>[0]) {
+  appendReviewAudit(db, { ...request, auditId: "pending", event: "requested" });
+  appendReviewAudit(db, { ...request, auditId: "awaiting-execution", event: "requested" });
+  appendReviewAudit(db, {
+    ...request,
+    auditId: "awaiting-execution",
+    event: "approved",
+    at: NOW + 1,
+  });
+  appendReviewAudit(db, { ...request, auditId: "executing", event: "requested" });
+  appendReviewAudit(db, { ...request, auditId: "executing", event: "approved", at: NOW + 1 });
+  appendReviewAudit(db, {
+    ...request,
+    auditId: "executing",
+    event: "execution_started",
+    at: NOW + 2,
+  });
+}
+
 it("records interrupted histories without restoring decisions", async () => {
   const dir = makeTempDir("review-interrupted-");
   const cfg = authorityConfig(dir);
   try {
     const first = await openOauthDb(cfg);
     try {
-      appendReviewAudit(first.db, { ...request, auditId: "pending", event: "requested" });
-      appendReviewAudit(first.db, {
-        ...request,
-        auditId: "awaiting-execution",
-        event: "requested",
-      });
-      appendReviewAudit(first.db, {
-        ...request,
-        auditId: "awaiting-execution",
-        event: "approved",
-        at: NOW + 1,
-      });
-      appendReviewAudit(first.db, { ...request, auditId: "executing", event: "requested" });
-      appendReviewAudit(first.db, {
-        ...request,
-        auditId: "executing",
-        event: "approved",
-        at: NOW + 1,
-      });
-      appendReviewAudit(first.db, {
-        ...request,
-        auditId: "executing",
-        event: "execution_started",
-        at: NOW + 2,
-      });
+      recordInterruptedHistories(first.db);
     } finally {
       first.close();
     }

@@ -9,8 +9,13 @@ import { parseCliArgs } from "../src/cli/args";
 import { run_auth } from "../src/cli/commands/auth";
 import { makeTempDir, rmTemp } from "./tmp";
 
-it("records explicit reviewer designations with a durable administrative history", async () => {
-  const dir = makeTempDir("as-reviewers-");
+type Parsed = ReturnType<typeof ServerConfigSchema.parse>;
+type OauthDb = Awaited<ReturnType<typeof openOauthDb>>["db"];
+type Candidate = ReturnType<typeof reviewerCandidate>;
+
+const REFUSED = "Reviewer designation unavailable";
+
+function writeReviewerFixture(dir: string): { vault: string; configPath: string; cfg: Parsed } {
   const vault = join(dir, "vault");
   mkdirSync(vault);
   writeFileSync(join(vault, "agenda.md"), "Meeting agenda");
@@ -39,6 +44,10 @@ it("records explicit reviewer designations with a durable administrative history
   writeFileSync(configPath, JSON.stringify(raw));
   const cfg = ServerConfigSchema.parse(raw);
   mkdirSync(cfg.cacheDir);
+  return { vault, configPath, cfg };
+}
+
+async function seedReviewerGrants(cfg: Parsed): Promise<void> {
   const store = await openOauthDb(cfg);
   try {
     store.db
@@ -69,27 +78,113 @@ it("records explicit reviewer designations with a durable administrative history
   } finally {
     store.close();
   }
-  let output = "";
+}
+
+async function reviewerCommand(
+  capture: { output: string },
+  configPath: string,
+  ...args: string[]
+) {
+  capture.output = "";
+  const parsed = parseCliArgs([
+    "auth",
+    "as",
+    "reviewers",
+    ...args,
+    "--config",
+    configPath,
+    "--json",
+  ]);
+  expect(parsed.kind).toBe("auth");
+  if (parsed.kind !== "auth") throw new Error("expected auth command");
+  await run_auth(parsed);
+  return JSON.parse(capture.output);
+}
+
+async function expectRefused(
+  add: (grant: string, user?: string, readGrant?: string) => Promise<unknown>,
+): Promise<void> {
+  await expect(add("missing")).rejects.toThrow(REFUSED);
+  await expect(add("unbound")).rejects.toThrow(REFUSED);
+  await expect(add("g", "noread")).rejects.toThrow(REFUSED);
+  await expect(add("g", "operator", "g")).rejects.toThrow(REFUSED);
+  await expect(add("g", "operator", "missing")).rejects.toThrow(REFUSED);
+}
+
+function reviewerCandidate(cfg: Parsed, vault: string, designationId: string) {
+  const as = cfg.auth.as;
+  if (!as) throw new Error("missing test AS configuration");
+  return {
+    designationId,
+    operatorSub: "u",
+    caller: {
+      grantId: "g",
+      callerSub: "u",
+      clientId: "client",
+      vault: "work",
+      resource: "https://vault.example/mcp",
+    },
+    root: vault,
+    as,
+    now: 20,
+    acl: new FolderAcl({
+      readOnly: false,
+      defaultScopes: [],
+      rules: [],
+      readPaths: ["agenda.md"],
+    }),
+  };
+}
+
+function expectReadPolicy(db: OauthDb, candidate: Candidate, itemId: string): void {
+  expect(db.prepare("SELECT scope, revoked_at FROM grants WHERE id = 'g'").get()).toEqual({
+    scope: "read:notes write:notes",
+    revoked_at: null,
+  });
+  expect(reviewerReadPolicyMatches(db, { ...candidate, path: "agenda.md" })).toBe(true);
+  db.prepare("UPDATE grants SET scope = 'write:notes' WHERE id = 'g'").run();
+  expect(reviewerReadPolicyMatches(db, { ...candidate, path: "agenda.md" })).toBe(false);
+  db.prepare("UPDATE grants SET scope = 'read:notes write:notes' WHERE id = 'g'").run();
+  expect(reviewerReadPolicyMatches(db, { ...candidate, path: "agenda.md" })).toBe(true);
+  expect(
+    reviewerReadPolicyMatches(db, {
+      ...candidate,
+      as: {
+        ...candidate.as,
+        clients: candidate.as.clients.filter((c) => c.clientId !== "reader-client"),
+      },
+      path: "agenda.md",
+    }),
+  ).toBe(false);
+  expect(
+    reviewerReadPolicyMatches(db, {
+      ...candidate,
+      caller: { ...candidate.caller, resource: "https://second.example/mcp" },
+      path: "agenda.md",
+    }),
+  ).toBe(false);
+  expect(reviewerReadPolicyMatches(db, { ...candidate, path: "draft.md" })).toBe(false);
+  expect(
+    reviewerReadPolicyMatches(db, {
+      ...candidate,
+      designationId: itemId,
+      path: "agenda.md",
+    }),
+  ).toBe(false);
+  db.prepare("UPDATE grants SET revoked_at = 10 WHERE id = 'reader'").run();
+  expect(reviewerReadPolicyMatches(db, { ...candidate, path: "agenda.md" })).toBe(false);
+}
+
+it("records explicit reviewer designations with a durable administrative history", async () => {
+  const dir = makeTempDir("as-reviewers-");
+  const { vault, configPath, cfg } = writeReviewerFixture(dir);
+  await seedReviewerGrants(cfg);
+  const capture = { output: "" };
   const spy = vi.spyOn(process.stdout, "write").mockImplementation((s) => {
-    output += String(s);
+    capture.output += String(s);
     return true;
   });
-  const command = async (...args: string[]) => {
-    output = "";
-    const parsed = parseCliArgs([
-      "auth",
-      "as",
-      "reviewers",
-      ...args,
-      "--config",
-      configPath,
-      "--json",
-    ]);
-    expect(parsed.kind).toBe("auth");
-    if (parsed.kind !== "auth") throw new Error("expected auth command");
-    await run_auth(parsed);
-    return JSON.parse(output);
-  };
+  const command = (...args: string[]) => reviewerCommand(capture, configPath, ...args);
   try {
     expect(await command("list")).toEqual([]);
     const add = (grant: string, user = "operator", readGrant = "reader") =>
@@ -105,13 +200,7 @@ it("records explicit reviewer designations with a durable administrative history
     });
     const again = await add("g");
     expect(again.id).toBe(item.id);
-    await expect(add("missing")).rejects.toThrow("Reviewer designation unavailable");
-    await expect(add("unbound")).rejects.toThrow("Reviewer designation unavailable");
-    await expect(add("g", "noread")).rejects.toThrow("Reviewer designation unavailable");
-    await expect(add("g", "operator", "g")).rejects.toThrow("Reviewer designation unavailable");
-    await expect(add("g", "operator", "missing")).rejects.toThrow(
-      "Reviewer designation unavailable",
-    );
+    await expectRefused(add);
     expect(await command("list")).toMatchObject([item]);
     await command("revoke", item.id);
     expect(await command("list")).toEqual([]);
@@ -123,79 +212,9 @@ it("records explicit reviewer designations with a durable administrative history
     expect(await command("list")).toMatchObject([renewed]);
     const reopened = await openOauthDb(cfg);
     try {
-      expect(
-        reopened.db.prepare("SELECT scope, revoked_at FROM grants WHERE id = 'g'").get(),
-      ).toEqual({
-        scope: "read:notes write:notes",
-        revoked_at: null,
-      });
-      const as = cfg.auth.as;
-      if (!as) throw new Error("missing test AS configuration");
-      const candidate = {
-        designationId: renewed.id as string,
-        operatorSub: "u",
-        caller: {
-          grantId: "g",
-          callerSub: "u",
-          clientId: "client",
-          vault: "work",
-          resource: "https://vault.example/mcp",
-        },
-        root: vault,
-        as,
-        now: 20,
-        acl: new FolderAcl({
-          readOnly: false,
-          defaultScopes: [],
-          rules: [],
-          readPaths: ["agenda.md"],
-        }),
-      };
-      expect(reviewerReadPolicyMatches(reopened.db, { ...candidate, path: "agenda.md" })).toBe(
-        true,
-      );
-      reopened.db.prepare("UPDATE grants SET scope = 'write:notes' WHERE id = 'g'").run();
-      expect(reviewerReadPolicyMatches(reopened.db, { ...candidate, path: "agenda.md" })).toBe(
-        false,
-      );
-      reopened.db
-        .prepare("UPDATE grants SET scope = 'read:notes write:notes' WHERE id = 'g'")
-        .run();
-      expect(reviewerReadPolicyMatches(reopened.db, { ...candidate, path: "agenda.md" })).toBe(
-        true,
-      );
-      expect(
-        reviewerReadPolicyMatches(reopened.db, {
-          ...candidate,
-          as: {
-            ...candidate.as,
-            clients: candidate.as.clients.filter((c) => c.clientId !== "reader-client"),
-          },
-          path: "agenda.md",
-        }),
-      ).toBe(false);
-      expect(
-        reviewerReadPolicyMatches(reopened.db, {
-          ...candidate,
-          caller: { ...candidate.caller, resource: "https://second.example/mcp" },
-          path: "agenda.md",
-        }),
-      ).toBe(false);
-      expect(reviewerReadPolicyMatches(reopened.db, { ...candidate, path: "draft.md" })).toBe(
-        false,
-      );
-      expect(
-        reviewerReadPolicyMatches(reopened.db, {
-          ...candidate,
-          designationId: item.id,
-          path: "agenda.md",
-        }),
-      ).toBe(false);
-      reopened.db.prepare("UPDATE grants SET revoked_at = 10 WHERE id = 'reader'").run();
-      expect(reviewerReadPolicyMatches(reopened.db, { ...candidate, path: "agenda.md" })).toBe(
-        false,
-      );
-      await expect(add("g")).rejects.toThrow("Reviewer designation unavailable");
+      const candidate = reviewerCandidate(cfg, vault, renewed.id as string);
+      expectReadPolicy(reopened.db, candidate, item.id);
+      await expect(add("g")).rejects.toThrow(REFUSED);
     } finally {
       reopened.close();
     }

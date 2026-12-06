@@ -27,6 +27,23 @@ import { VirtualAuthenticator } from "./webauthn-authenticator";
 // Isolate lifecycle unit fixtures; managed-review-effect.test.ts covers the real baseline check.
 vi.mock("../src/vault/review-baseline", () => ({ managedReviewBaselineMatches: () => true }));
 
+type Rp = ReturnType<typeof relyingPartyOf>;
+type Verified = Parameters<typeof advanceReviewCredentialCounter>[1];
+type Session = Parameters<typeof advanceReviewCredentialCounter>[2];
+type Choice = "approve" | "decline";
+type Stage = "options" | "finish";
+
+const TOKEN_PATTERNS = {
+  approve: {
+    options: /data-approve-options="([A-Za-z0-9_-]{43})"/,
+    finish: /data-approve-finish="([A-Za-z0-9_-]{43})"/,
+  },
+  decline: {
+    options: /data-decline-options="([A-Za-z0-9_-]{43})"/,
+    finish: /data-decline-finish="([A-Za-z0-9_-]{43})"/,
+  },
+} as const;
+
 async function enrolledFixture(db: Database, now: number) {
   provisionOauthDb(db);
   const user = claimOperator(db, { username: "operator", passwordHash: "fixture", now });
@@ -44,6 +61,34 @@ async function enrolledFixture(db: Database, now: number) {
     ok: true,
   });
   return { user, sessionId, session, rp, authenticator, credential };
+}
+
+function expectCommitOrdering(
+  db: Database,
+  verified: Verified,
+  session: Session,
+  credentialId: string,
+  expiresAt: number,
+  now: number,
+): void {
+  const history = { auditId: "fixture-history", designationId: "fixture-designation", at: now };
+  const event = { ...history, event: "invalidated" as const };
+  const advance = () => advanceReviewCredentialCounter(db, verified, session, now);
+  expect(() => commitReviewAuditWith(db, event, advance)).toThrow("review audit unavailable");
+  expect(findCredential(db, credentialId)?.signCount).toBe(0);
+  appendReviewAudit(db, { ...history, event: "requested" });
+  expect(() =>
+    commitReviewAuditWith(db, event, () =>
+      advanceReviewCredentialCounter(db, verified, session, expiresAt),
+    ),
+  ).toThrow("review audit unavailable");
+  expect(findCredential(db, credentialId)?.signCount).toBe(0);
+  commitReviewAuditWith(db, event, advance);
+  expect(findCredential(db, credentialId)?.signCount).toBe(1);
+  expect(db.prepare("SELECT event FROM review_audit ORDER BY id").all()).toEqual([
+    { event: "requested" },
+    { event: "invalidated" },
+  ]);
 }
 
 it("verifies an ordinary cryptographic assertion against the bound current credential without recording a decision", async () => {
@@ -83,24 +128,7 @@ it("verifies an ordinary cryptographic assertion against the bound current crede
       ),
     ).toBeUndefined();
     if (!verified) throw new Error("fixture assertion unavailable");
-    const history = { auditId: "fixture-history", designationId: "fixture-designation", at: now };
-    const event = { ...history, event: "invalidated" as const };
-    const advance = () => advanceReviewCredentialCounter(db, verified, session, now);
-    expect(() => commitReviewAuditWith(db, event, advance)).toThrow("review audit unavailable");
-    expect(findCredential(db, credential.credentialId)?.signCount).toBe(0);
-    appendReviewAudit(db, { ...history, event: "requested" });
-    expect(() =>
-      commitReviewAuditWith(db, event, () =>
-        advanceReviewCredentialCounter(db, verified, session, binding.expiresAt),
-      ),
-    ).toThrow("review audit unavailable");
-    expect(findCredential(db, credential.credentialId)?.signCount).toBe(0);
-    commitReviewAuditWith(db, event, advance);
-    expect(findCredential(db, credential.credentialId)?.signCount).toBe(1);
-    expect(db.prepare("SELECT event FROM review_audit ORDER BY id").all()).toEqual([
-      { event: "requested" },
-      { event: "invalidated" },
-    ]);
+    expectCommitOrdering(db, verified, session, credential.credentialId, binding.expiresAt, now);
     expect(removeCredential(db, user.sub, credential.credentialId)).toBe(true);
     expect(
       await verifyReviewPasskeyAssertion(db, binding, session, assertion, () => now),
@@ -123,6 +151,27 @@ async function decisionFixture(db: Database, now: number) {
   const reviewId = store.add(prepared, now);
   if (!reviewId) throw new Error("fixture review unavailable");
   return { ...enrolled, store, prepared, reviewId };
+}
+
+function expectRepeatAdmission(
+  store: PendingReviewStore,
+  prepared: Awaited<ReturnType<typeof decisionFixture>>["prepared"],
+  reviewId: string,
+  decidedAt: number,
+): void {
+  expect(store.add(prepared, decidedAt + 1)).toBeUndefined();
+  expect(
+    store.add({ ...prepared, effect: { ...prepared.effect, rel: "minutes.md" } }, decidedAt + 1),
+  ).toBeDefined();
+  expect(store.add(prepared, decidedAt + 119_999)).toBeUndefined();
+  expect(store.status(reviewId, prepared.currentCaller, decidedAt + 119_999)).toEqual({
+    state: "declined",
+    recordedAt: decidedAt,
+  });
+  const fresh = store.add(prepared, decidedAt + 120_000);
+  expect(fresh).toBeDefined();
+  expect(fresh).not.toBe(reviewId);
+  expect(store.status(reviewId, prepared.currentCaller, decidedAt + 120_000)).toBeUndefined();
 }
 
 it.each([0, 899_999])(
@@ -165,27 +214,124 @@ it.each([0, 899_999])(
         { event: "requested" },
         { event: "declined" },
       ]);
-      expect(store.add(prepared, decidedAt + 1)).toBeUndefined();
-      expect(
-        store.add(
-          { ...prepared, effect: { ...prepared.effect, rel: "minutes.md" } },
-          decidedAt + 1,
-        ),
-      ).toBeDefined();
-      expect(store.add(prepared, decidedAt + 119_999)).toBeUndefined();
-      expect(store.status(reviewId, prepared.currentCaller, decidedAt + 119_999)).toEqual({
-        state: "declined",
-        recordedAt: decidedAt,
-      });
-      const fresh = store.add(prepared, decidedAt + 120_000);
-      expect(fresh).toBeDefined();
-      expect(fresh).not.toBe(reviewId);
-      expect(store.status(reviewId, prepared.currentCaller, decidedAt + 120_000)).toBeUndefined();
+      expectRepeatAdmission(store, prepared, reviewId, decidedAt);
     } finally {
       db.close();
     }
   },
 );
+
+function mountComposition(cache: Database, db: Database, rp: Rp, store: PendingReviewStore) {
+  return createHttpApp({
+    name: "review-fixture",
+    version: "test",
+    registry: new ToolRegistry({ rootResolver: () => undefined }),
+    auth: ServerConfigSchema.shape.auth.parse({
+      mode: "jwt",
+      requireJti: true,
+      resource: `${rp.origin}/mcp`,
+      as: { enabled: true, issuer: rp.origin },
+    }),
+    db: cache,
+    oauthDb: db,
+    vaultId: "main",
+    acl: new FolderAcl({ readOnly: false, defaultScopes: [], rules: [] }),
+    privateReviewBrowser: { store, active: () => true },
+  });
+}
+
+async function expectInbox(
+  app: HttpApp["app"],
+  rp: Rp,
+  headers: Record<string, string>,
+  reviewId: string,
+): Promise<string> {
+  const inbox = await app.request(`${rp.origin}/oauth/review`, { headers });
+  expect(inbox.status).toBe(200);
+  expect(inbox.headers.get("cache-control")).toBe("no-store");
+  expect((await app.request(`${rp.origin}/oauth/review`)).status).toBe(404);
+  const list = await inbox.text();
+  expect(list).toContain("agenda.md");
+  expect(list).not.toContain("Before");
+  expect(list).not.toContain("After");
+  expect(list).not.toContain(`/${reviewId}`);
+  const csrf = /name="csrf" value="([A-Za-z0-9_-]{43})"/.exec(list)?.[1];
+  if (!csrf) throw new Error("fixture form unavailable");
+  return csrf;
+}
+
+async function expectPresented(
+  app: HttpApp["app"],
+  rp: Rp,
+  headers: Record<string, string>,
+  reviewId: string,
+  csrf: string,
+  db: Database,
+): Promise<string> {
+  const present = (body: URLSearchParams) =>
+    app.request(`${rp.origin}/oauth/review/present`, {
+      method: "POST",
+      headers: { ...headers, "content-type": "application/x-www-form-urlencoded" },
+      body,
+    });
+  expect(
+    (await present(new URLSearchParams({ review: reviewId, csrf: "a".repeat(1024) }))).status,
+  ).toBe(413);
+  const page = await present(new URLSearchParams({ review: reviewId, csrf }));
+  expect(page.status).toBe(200);
+  const html = await page.text();
+  expect(html).toContain("Before");
+  expect(html).toContain("After");
+  expect(db.prepare("SELECT event FROM review_audit ORDER BY id").all()).toEqual([
+    { event: "requested" },
+  ]);
+  return html;
+}
+
+async function expectDecision(
+  app: HttpApp["app"],
+  rp: Rp,
+  headers: Record<string, string>,
+  reviewId: string,
+  choice: Choice,
+  html: string,
+  authenticator: VirtualAuthenticator,
+  db: Database,
+): Promise<void> {
+  const token = (stage: Stage) => {
+    const value = TOKEN_PATTERNS[choice][stage].exec(html)?.[1];
+    if (!value) throw new Error("fixture decision token unavailable");
+    return value;
+  };
+  expect((await app.request(`${rp.origin}/oauth/assets/review.js`, { headers })).status).toBe(200);
+  expect(
+    (await app.request(`${rp.origin}/oauth/review.css`, { headers })).headers.get("content-type"),
+  ).toContain("text/css");
+  const request = (stage: Stage, body: unknown, padding = "") =>
+    app.request(`${rp.origin}/oauth/review/${choice}/${stage}`, {
+      method: "POST",
+      headers: { ...headers, "x-review-csrf": token(stage), "x-review-handle": reviewId },
+      body: JSON.stringify(body) + padding,
+    });
+  expect((await request("options", { note: "a".repeat(65_536) })).status).toBe(413);
+  const optionsResponse = await request("options", {}, " ".repeat(20 * 1024));
+  expect(optionsResponse.status).toBe(200);
+  expect(optionsResponse.headers.get("cache-control")).toBe("no-store");
+  const options = (await optionsResponse.json()) as Parameters<typeof authenticator.assert>[0];
+  expect(options.userVerification).toBe("required");
+  const finished = await request("finish", { response: authenticator.assert(options) });
+  expect(finished.status).toBe(200);
+  const state = choice === "approve" ? "approved" : "declined";
+  expect(await finished.json()).toEqual({ state });
+  expect(db.prepare("SELECT event FROM review_audit ORDER BY id").all()).toEqual([
+    { event: "requested" },
+    { event: state },
+  ]);
+  for (let i = 0; i < 5; i++) expect((await request("options", {})).status).toBe(404);
+  expect((await request("options", {})).status).toBe(429);
+  const remaining = await app.request(`${rp.origin}/oauth/review`, { headers });
+  expect(await remaining.text()).not.toContain("agenda.md");
+}
 
 it.each(["approve", "decline"] as const)(
   "records a private %s decision through the bounded HTTP composition",
@@ -197,23 +343,7 @@ it.each(["approve", "decline"] as const)(
     try {
       provisionCacheDb(cache);
       const { sessionId, rp, authenticator, store, reviewId } = await decisionFixture(db, now);
-      const auth = ServerConfigSchema.shape.auth.parse({
-        mode: "jwt",
-        requireJti: true,
-        resource: `${rp.origin}/mcp`,
-        as: { enabled: true, issuer: rp.origin },
-      });
-      handle = createHttpApp({
-        name: "review-fixture",
-        version: "test",
-        registry: new ToolRegistry({ rootResolver: () => undefined }),
-        auth,
-        db: cache,
-        oauthDb: db,
-        vaultId: "main",
-        acl: new FolderAcl({ readOnly: false, defaultScopes: [], rules: [] }),
-        privateReviewBrowser: { store, active: () => true },
-      });
+      handle = mountComposition(cache, db, rp, store);
       const app = handle.app;
       const headers = {
         host: new URL(rp.origin).host,
@@ -221,71 +351,9 @@ it.each(["approve", "decline"] as const)(
         origin: rp.origin,
         "content-type": "application/json",
       };
-      const inbox = await app.request(`${rp.origin}/oauth/review`, { headers });
-      expect(inbox.status).toBe(200);
-      expect(inbox.headers.get("cache-control")).toBe("no-store");
-      expect((await app.request(`${rp.origin}/oauth/review`)).status).toBe(404);
-      const list = await inbox.text();
-      expect(list).toContain("agenda.md");
-      expect(list).not.toContain("Before");
-      expect(list).not.toContain("After");
-      expect(list).not.toContain(`/${reviewId}`);
-      const csrf = /name="csrf" value="([A-Za-z0-9_-]{43})"/.exec(list)?.[1];
-      if (!csrf) throw new Error("fixture form unavailable");
-      const present = (body: URLSearchParams) =>
-        app.request(`${rp.origin}/oauth/review/present`, {
-          method: "POST",
-          headers: { ...headers, "content-type": "application/x-www-form-urlencoded" },
-          body,
-        });
-      expect(
-        (await present(new URLSearchParams({ review: reviewId, csrf: "a".repeat(1024) }))).status,
-      ).toBe(413);
-      const page = await present(new URLSearchParams({ review: reviewId, csrf }));
-      expect(page.status).toBe(200);
-      const html = await page.text();
-      expect(html).toContain("Before");
-      expect(html).toContain("After");
-      expect(db.prepare("SELECT event FROM review_audit ORDER BY id").all()).toEqual([
-        { event: "requested" },
-      ]);
-      const token = (stage: "options" | "finish") => {
-        const value = new RegExp(`data-${choice}-${stage}="([A-Za-z0-9_-]{43})"`).exec(html)?.[1];
-        if (!value) throw new Error("fixture decision token unavailable");
-        return value;
-      };
-      expect((await app.request(`${rp.origin}/oauth/assets/review.js`, { headers })).status).toBe(
-        200,
-      );
-      expect(
-        (await app.request(`${rp.origin}/oauth/review.css`, { headers })).headers.get(
-          "content-type",
-        ),
-      ).toContain("text/css");
-      const request = (stage: "options" | "finish", body: unknown, padding = "") =>
-        app.request(`${rp.origin}/oauth/review/${choice}/${stage}`, {
-          method: "POST",
-          headers: { ...headers, "x-review-csrf": token(stage), "x-review-handle": reviewId },
-          body: JSON.stringify(body) + padding,
-        });
-      expect((await request("options", { note: "a".repeat(65_536) })).status).toBe(413);
-      const optionsResponse = await request("options", {}, " ".repeat(20 * 1024));
-      expect(optionsResponse.status).toBe(200);
-      expect(optionsResponse.headers.get("cache-control")).toBe("no-store");
-      const options = (await optionsResponse.json()) as Parameters<typeof authenticator.assert>[0];
-      expect(options.userVerification).toBe("required");
-      const finished = await request("finish", { response: authenticator.assert(options) });
-      expect(finished.status).toBe(200);
-      const state = choice === "approve" ? "approved" : "declined";
-      expect(await finished.json()).toEqual({ state });
-      expect(db.prepare("SELECT event FROM review_audit ORDER BY id").all()).toEqual([
-        { event: "requested" },
-        { event: state },
-      ]);
-      for (let i = 0; i < 5; i++) expect((await request("options", {})).status).toBe(404);
-      expect((await request("options", {})).status).toBe(429);
-      const remaining = await app.request(`${rp.origin}/oauth/review`, { headers });
-      expect(await remaining.text()).not.toContain("agenda.md");
+      const csrf = await expectInbox(app, rp, headers, reviewId);
+      const html = await expectPresented(app, rp, headers, reviewId, csrf, db);
+      await expectDecision(app, rp, headers, reviewId, choice, html, authenticator, db);
     } finally {
       await handle?.close();
       cache.close();

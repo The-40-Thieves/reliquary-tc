@@ -48,18 +48,27 @@ afterEach(async () => {
   for (const d of dirs.splice(0)) rmTemp(d);
 });
 
-async function boot(
-  reuse?: string,
-  review?: {
-    bindVault: boolean;
-    persona?: boolean;
-    status?: boolean;
-    observe: (identity: unknown, resolve?: () => ReviewCallerIdentity | undefined) => void;
-  },
-) {
-  const dir = reuse ?? makeTempDir("as-conformance-");
-  if (reuse === undefined) dirs.push(dir);
-  const config = ServerConfigSchema.parse({
+type Opened = Awaited<ReturnType<typeof openAuthRegistry>>;
+type Oauth = Awaited<ReturnType<typeof openOauthDb>>;
+type ReviewAuthPolicy = "disabled" | "issuer" | "resource" | "token age" | "algorithms";
+type BootReview = {
+  bindVault: boolean;
+  persona?: boolean;
+  status?: boolean;
+  observe: (identity: unknown, resolve?: () => ReviewCallerIdentity | undefined) => void;
+};
+
+function onceAsync(fn: () => Promise<void>): () => Promise<void> {
+  let done = false;
+  return async () => {
+    if (done) return;
+    done = true;
+    await fn();
+  };
+}
+
+function bootConfig(dir: string, review?: BootReview) {
+  return ServerConfigSchema.parse({
     vaults: [{ id: "v1", path: dir }],
     cacheDir: dir,
     ...(review?.persona
@@ -77,28 +86,36 @@ async function boot(
       },
     },
   });
-  const auth = config.auth as ServerConfig["auth"];
-  let registryClockOffset = 0;
-  const opened = await openAuthRegistry(config, { now: () => Date.now() + registryClockOffset });
-  await ensureAsKey(opened.registry, { alg: "ES256", accessTokenSeconds: 1800 });
-  const oauth = await openOauthDb(config);
+}
+
+async function seedOperator(oauth: Oauth, bindVault: boolean): Promise<void> {
   claimOperator(oauth.db, {
     username: "operator",
     passwordHash: await hashPassword(PASSWORD),
     now: Date.now(),
   });
-  if (review?.bindVault) {
+  if (bindVault) {
     oauth.db.prepare("UPDATE users SET vaults_allowed = 'v1' WHERE username = 'operator'").run();
   }
+}
+
+function serverPlumbing(vaultRegistry: VaultRegistry) {
   const db = openMemoryDb();
   provisionCacheDb(db);
-  const vaultRegistry = new VaultRegistry([{ id: "v1", path: dir }]);
   const exporter = new InMemorySpanExporter();
   const provider = new TracerProvider({ spanProcessors: [new SimpleSpanProcessor({ exporter })] });
   const registry = new ToolRegistry({
     rootResolver: (id) => vaultRegistry.resolve(id).root,
     tracer: provider.getTracer("as-flow"),
   });
+  return { db, exporter, provider, registry };
+}
+
+function observeListVaults(
+  registry: ToolRegistry,
+  vaultRegistry: VaultRegistry,
+  review?: BootReview,
+) {
   for (const t of buildRegistryTools(
     {
       vaultRegistry,
@@ -118,6 +135,76 @@ async function boot(
       } as never);
     }
   }
+}
+
+function applyAuthPolicy(auth: ServerConfig["auth"], policy: ReviewAuthPolicy): void {
+  const as = auth.as;
+  if (!as) throw new Error("missing test AS");
+  if (policy === "disabled") as.enabled = false;
+  if (policy === "issuer") as.issuer = "https://other.example";
+  if (policy === "resource") auth.resource = "https://other.example/mcp";
+  if (policy === "token age") auth.tokenTtlSeconds = 1;
+  if (policy === "algorithms") auth.algorithms = ["EdDSA"];
+}
+
+function serverAccessors(p: {
+  dir: string;
+  port: number;
+  auth: ServerConfig["auth"];
+  oauth: Oauth;
+  opened: Opened;
+  clock: { offset: number };
+  exporter: InMemorySpanExporter;
+}) {
+  const { dir, auth, oauth, opened, clock, exporter } = p;
+  return {
+    base: `http://127.0.0.1:${p.port}`,
+    dir,
+    secret: serverSecret(dir),
+    /** Every attribute of every span the server has finished, as one string. */
+    telemetry: () =>
+      JSON.stringify(exporter.getFinishedSpans().map((sp) => [sp.name, sp.attributes])),
+    spanCount: () => exporter.getFinishedSpans().length,
+    grantId: () => (oauth.db.prepare("SELECT id FROM grants").get() as { id: string }).id,
+    setAccountScopes: (scopes: string) =>
+      oauth.db
+        .prepare("UPDATE users SET scopes_allowed = ? WHERE username = 'operator'")
+        .run(scopes),
+    setClientRedirects: (redirectUris: string[]) => {
+      const client = auth.as?.clients[0];
+      if (!client) throw new Error("missing test client");
+      client.redirectUris = redirectUris;
+    },
+    setReviewAuthPolicy: (policy: ReviewAuthPolicy) => applyAuthPolicy(auth, policy),
+    rotateAsKey: async () =>
+      opened.registry.rotateKey({
+        purpose: "as",
+        alg: "ES256",
+        generated: await generateSigningKey("ES256"),
+        graceSeconds: 1860,
+        accessTokenSeconds: 1800,
+      }),
+    advanceRegistryClock: (milliseconds: number) => {
+      clock.offset += milliseconds;
+    },
+    revoke: (grantId: string) =>
+      revokeGrant(oauth.db, opened.registry, grantId, "test completed", Date.now()),
+  };
+}
+
+async function boot(reuse?: string, review?: BootReview) {
+  const dir = reuse ?? makeTempDir("as-conformance-");
+  if (reuse === undefined) dirs.push(dir);
+  const config = bootConfig(dir, review);
+  const auth = config.auth as ServerConfig["auth"];
+  const clock = { offset: 0 };
+  const opened = await openAuthRegistry(config, { now: () => Date.now() + clock.offset });
+  await ensureAsKey(opened.registry, { alg: "ES256", accessTokenSeconds: 1800 });
+  const oauth = await openOauthDb(config);
+  await seedOperator(oauth, review?.bindVault ?? false);
+  const vaultRegistry = new VaultRegistry([{ id: "v1", path: dir }]);
+  const { db, exporter, provider, registry } = serverPlumbing(vaultRegistry);
+  observeListVaults(registry, vaultRegistry, review);
   const reviews = review?.status ? new PendingReviewStore(oauth.db) : undefined;
   const handle: HttpHandle = await startHttp({
     name: "reliquary-tc",
@@ -136,62 +223,24 @@ async function boot(
     host: "127.0.0.1",
     port: 0,
   });
-  let stopped = false;
-  const stop = async (): Promise<void> => {
-    if (stopped) return;
-    stopped = true;
+  const stop = onceAsync(async () => {
     await handle.close();
     reviews?.close(Date.now());
     await provider.shutdown();
     oauth.close();
     opened.close();
-  };
+  });
   closers.push(stop);
-  return {
-    stop,
-    reviews,
-    base: `http://127.0.0.1:${handle.port}`,
+  const accessors = serverAccessors({
     dir,
-    secret: serverSecret(dir),
-    /** Every attribute of every span the server has finished, as one string. */
-    telemetry: () =>
-      JSON.stringify(exporter.getFinishedSpans().map((sp) => [sp.name, sp.attributes])),
-    spanCount: () => exporter.getFinishedSpans().length,
-    grantId: () => (oauth.db.prepare("SELECT id FROM grants").get() as { id: string }).id,
-    setAccountScopes: (scopes: string) =>
-      oauth.db
-        .prepare("UPDATE users SET scopes_allowed = ? WHERE username = 'operator'")
-        .run(scopes),
-    setClientRedirects: (redirectUris: string[]) => {
-      const client = auth.as?.clients[0];
-      if (!client) throw new Error("missing test client");
-      client.redirectUris = redirectUris;
-    },
-    setReviewAuthPolicy: (
-      policy: "disabled" | "issuer" | "resource" | "token age" | "algorithms",
-    ) => {
-      const as = auth.as;
-      if (!as) throw new Error("missing test AS");
-      if (policy === "disabled") as.enabled = false;
-      if (policy === "issuer") as.issuer = "https://other.example";
-      if (policy === "resource") auth.resource = "https://other.example/mcp";
-      if (policy === "token age") auth.tokenTtlSeconds = 1;
-      if (policy === "algorithms") auth.algorithms = ["EdDSA"];
-    },
-    rotateAsKey: async () =>
-      opened.registry.rotateKey({
-        purpose: "as",
-        alg: "ES256",
-        generated: await generateSigningKey("ES256"),
-        graceSeconds: 1860,
-        accessTokenSeconds: 1800,
-      }),
-    advanceRegistryClock: (milliseconds: number) => {
-      registryClockOffset += milliseconds;
-    },
-    revoke: (grantId: string) =>
-      revokeGrant(oauth.db, opened.registry, grantId, "test completed", Date.now()),
-  };
+    port: handle.port,
+    auth,
+    oauth,
+    opened,
+    clock,
+    exporter,
+  });
+  return { stop, reviews, ...accessors };
 }
 
 type Server = Awaited<ReturnType<typeof boot>>;
@@ -305,10 +354,13 @@ function authorizeQuery(challenge: string, scope: string, state?: string) {
   });
 }
 
-/** The whole dance a browser and a client perform; `seen` holds every secret it touched. */
-async function walk(s: Server, persona?: string, scope = "read:vault"): Promise<Walked> {
-  const { verifier, challenge } = pkce();
-  const jar = new Jar();
+async function approveAuthorization(
+  s: Server,
+  jar: Jar,
+  challenge: string,
+  scope: string,
+  persona?: string,
+) {
   const q = authorizeQuery(challenge, scope, "xyz");
   const a = await call(s, `/oauth/authorize?${q}`, { jar });
   expect(a.res.status).toBe(303);
@@ -337,6 +389,14 @@ async function walk(s: Server, persona?: string, scope = "read:vault"): Promise<
     },
   });
   expect(approved.res.status).toBe(303);
+  return approved;
+}
+
+/** The whole dance a browser and a client perform; `seen` holds every secret it touched. */
+async function walk(s: Server, persona?: string, scope = "read:vault"): Promise<Walked> {
+  const { verifier, challenge } = pkce();
+  const jar = new Jar();
+  const approved = await approveAuthorization(s, jar, challenge, scope, persona);
   const location = approved.res.headers.get("location") ?? "";
   const back = new URL(location);
   expect(back.origin + back.pathname).toBe("http://127.0.0.1:41999/callback");

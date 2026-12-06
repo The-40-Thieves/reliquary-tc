@@ -26,25 +26,37 @@ const BEFORE = "# Meeting agenda\n";
 const RESOURCE = "https://vault.example/mcp";
 const NOW = 1_800_000_000_000;
 
-function fixture() {
-  const memoryDefense = { mode: "redact" as const, pii: false };
-  const toolVisibility = { ...ALLOW_ALL, disabled: [] as string[] };
-  let observe: WriteNoteConfirmationObserver | undefined;
-  let observationCount = 0;
-  let observerUnavailable = false;
-  const v = makeTestVault({
-    files: { "agenda.md": BEFORE },
-    memoryDefense,
-    registryOpts: { toolVisibility },
-    onWriteNoteConfirmationRequired: (plan, ctx) => {
-      observationCount++;
-      if (observerUnavailable) throw new Error("fixture observer unavailable");
-      observe?.(plan, ctx);
-    },
-  });
-  const oauth = openMemoryDb();
-  provisionOauthDb(oauth);
-  const auth = ServerConfigSchema.parse({
+type Vault = ReturnType<typeof makeTestVault>;
+type Db = ReturnType<typeof openMemoryDb>;
+type Auth = ReturnType<typeof ServerConfigSchema.parse>["auth"];
+type As = NonNullable<Auth["as"]>;
+type F = ReturnType<typeof fixture>;
+
+type ReviewState = {
+  prepared?: ReturnType<typeof prepareWriteNoteReview>;
+  acl: FolderAcl;
+  memoryDefense: VaultMemoryDefenseConfig;
+  requireCas: boolean;
+  kind: VaultKind;
+  personas: PersonasConfig | undefined;
+  auth: Auth;
+  policyLookups: number;
+};
+
+type Observer = { current?: WriteNoteConfirmationObserver; count: number; unavailable: boolean };
+
+type Parts = {
+  v: Vault;
+  oauth: Db;
+  state: ReviewState;
+  observer: Observer;
+  toolVisibility: { disabled: string[] };
+  auth: Auth;
+  as: As;
+};
+
+function reviewAuthFixture(v: Vault): Auth {
+  return ServerConfigSchema.parse({
     vaults: [{ id: v.id, path: v.root }],
     auth: {
       mode: "jwt",
@@ -60,8 +72,10 @@ function fixture() {
       },
     },
   }).auth;
-  const as = auth.as;
-  if (!as) throw new Error("missing test AS config");
+}
+
+function seedReviewerAccess(oauth: Db, vaultId: string) {
+  provisionOauthDb(oauth);
   oauth
     .prepare(
       "INSERT INTO users (sub, username, password_hash, created_at) VALUES ('operator', 'operator', 'fixture', ?)",
@@ -76,23 +90,21 @@ function fixture() {
         `INSERT INTO grants (id, sub, client_id, redirect_uri, scope, resource, vault, created_at)
        VALUES (?, 'operator', ?, ?, ?, ?, ?, ?)`,
       )
-      .run(id, id, `https://${id}.example/cb`, scope, RESOURCE, v.id, NOW);
+      .run(id, id, `https://${id}.example/cb`, scope, RESOURCE, vaultId, NOW);
   }
   const designation = addReviewerDesignation(oauth, {
     username: "operator",
     grantId: "writer",
     readGrantId: "reader",
-    vaults: [v.id],
+    vaults: [vaultId],
     now: NOW,
   });
   if (!designation) throw new Error("missing test designation");
-  const caller = {
-    callerSub: "operator",
-    clientId: "writer",
-    grantId: "writer",
-    vault: v.id,
-    resource: RESOURCE,
-  };
+  return designation;
+}
+
+function reviewCallerFor(vaultId: string): { caller: ReturnType<typeof callerOf>; ctx: Partial<CallerContext> } {
+  const caller = callerOf(vaultId);
   const ctx: Partial<CallerContext> = {
     caller: caller.callerSub,
     authenticated: true,
@@ -105,77 +117,126 @@ function fixture() {
     reviewCaller: () => caller,
     now: () => NOW,
   };
-  let prepared: ReturnType<typeof prepareWriteNoteReview>;
-  let reviewAcl = v.acl;
-  let reviewMemoryDefense: VaultMemoryDefenseConfig = memoryDefense;
-  let reviewRequireCas = false;
-  let reviewKind: VaultKind = "private";
-  let reviewPersonas: PersonasConfig | undefined;
-  let reviewAuth = auth;
-  let policyLookups = 0;
-  observe = (plan, context) => {
-    prepared = prepareWriteNoteReview(plan, context, {
+  return { caller, ctx };
+}
+
+function callerOf(vaultId: string) {
+  return {
+    callerSub: "operator",
+    clientId: "writer",
+    grantId: "writer",
+    vault: vaultId,
+    resource: RESOURCE,
+  };
+}
+
+function reviewObserver(state: ReviewState, oauth: Db, v: Vault, as: As): WriteNoteConfirmationObserver {
+  return (plan, context) => {
+    state.prepared = prepareWriteNoteReview(plan, context, {
       db: oauth,
       as,
       currentVaultPolicy: () => {
-        policyLookups++;
+        state.policyLookups++;
         return {
           root: v.vaultRegistry.resolve(v.id).root,
-          acl: reviewAcl,
-          kind: reviewKind,
+          acl: state.acl,
+          kind: state.kind,
           registry: v.registry,
-          personas: reviewPersonas,
-          auth: reviewAuth,
-          writePolicy: { requireCas: reviewRequireCas, memoryDefense: reviewMemoryDefense },
+          personas: state.personas,
+          auth: state.auth,
+          writePolicy: { requireCas: state.requireCas, memoryDefense: state.memoryDefense },
         };
       },
     });
   };
+}
+
+function changedAuth(auth: Auth, as: As, role: string): Auth {
   return {
-    ...v,
-    oauth,
-    designation,
-    ctx,
-    prepared: () => prepared,
-    observationCount: () => observationCount,
-    stopObserver: () => {
-      observerUnavailable = true;
+    ...auth,
+    resource: role === "AS resource" ? "https://other.example/mcp" : auth.resource,
+    as: {
+      ...as,
+      enabled: role !== "AS disabled",
+      clients:
+        role === "AS reader registration"
+          ? as.clients.filter((client) => client.clientId !== "reader")
+          : as.clients,
     },
-    policyLookups: () => policyLookups,
+  };
+}
+
+function reviewControls(p: Parts) {
+  const { v, oauth, state, observer, toolVisibility, auth, as } = p;
+  return {
+    prepared: () => state.prepared,
+    observationCount: () => observer.count,
+    stopObserver: () => {
+      observer.unavailable = true;
+    },
+    policyLookups: () => state.policyLookups,
     setReviewAcl: (acl: FolderAcl) => {
-      reviewAcl = acl;
+      state.acl = acl;
     },
     setReviewWritePolicy: (md: VaultMemoryDefenseConfig, requireCas: boolean) => {
-      reviewMemoryDefense = md;
-      reviewRequireCas = requireCas;
+      state.memoryDefense = md;
+      state.requireCas = requireCas;
     },
     disableTool: (name: string) => {
       toolVisibility.disabled = [name];
     },
     setReviewKind: (kind: VaultKind) => {
-      reviewKind = kind;
+      state.kind = kind;
     },
     setReviewPersonas: (personas: PersonasConfig) => {
-      reviewPersonas = personas;
+      state.personas = personas;
     },
     changeReviewAuth: (role: string) => {
-      reviewAuth = {
-        ...auth,
-        resource: role === "AS resource" ? "https://other.example/mcp" : auth.resource,
-        as: {
-          ...as,
-          enabled: role !== "AS disabled",
-          clients:
-            role === "AS reader registration"
-              ? as.clients.filter((client) => client.clientId !== "reader")
-              : as.clients,
-        },
-      };
+      state.auth = changedAuth(auth, as, role);
     },
     cleanup: () => {
       oauth.close();
       v.cleanup();
     },
+  };
+}
+
+function fixture() {
+  const memoryDefense = { mode: "redact" as const, pii: false };
+  const toolVisibility = { ...ALLOW_ALL, disabled: [] as string[] };
+  const observer: Observer = { count: 0, unavailable: false };
+  const v = makeTestVault({
+    files: { "agenda.md": BEFORE },
+    memoryDefense,
+    registryOpts: { toolVisibility },
+    onWriteNoteConfirmationRequired: (plan, ctx) => {
+      observer.count++;
+      if (observer.unavailable) throw new Error("fixture observer unavailable");
+      observer.current?.(plan, ctx);
+    },
+  });
+  const oauth = openMemoryDb();
+  const auth = reviewAuthFixture(v);
+  const as = auth.as;
+  if (!as) throw new Error("missing test AS config");
+  const designation = seedReviewerAccess(oauth, v.id);
+  const { ctx } = reviewCallerFor(v.id);
+  const state: ReviewState = {
+    acl: v.acl,
+    memoryDefense,
+    requireCas: false,
+    kind: "private",
+    personas: undefined,
+    auth,
+    policyLookups: 0,
+  };
+  observer.current = reviewObserver(state, oauth, v, as);
+  return {
+    ...v,
+    oauth,
+    designation,
+    ctx,
+    ...reviewControls({ v, oauth, state, observer, toolVisibility, auth, as }),
   };
 }
 
@@ -287,7 +348,7 @@ it.each([16_384, 16_385])(
   },
 );
 
-async function requestReplacement(f: ReturnType<typeof fixture>, ctx = f.ctx) {
+async function requestReplacement(f: F, ctx = f.ctx) {
   const result = await f.call(
     "write_note",
     { vault: f.id, path: "agenda.md", mode: "overwrite", content: "# Revised agenda\n" },
@@ -297,7 +358,7 @@ async function requestReplacement(f: ReturnType<typeof fixture>, ctx = f.ctx) {
   if (!result.ok) expect(result.error.code).toBe("elicit_required");
 }
 
-async function expectPreparationUnavailable(f: ReturnType<typeof fixture>, ctx = f.ctx) {
+async function expectPreparationUnavailable(f: F, ctx = f.ctx) {
   await requestReplacement(f, ctx);
   expect(f.prepared()).toBeUndefined();
   expect(f.read("agenda.md")).toBe(BEFORE);
@@ -412,6 +473,46 @@ it("requires a current, unambiguous administrative reviewer designation", async 
   }
 });
 
+function withdrawAuthority(
+  f: F,
+  role: string,
+  persona: { vaults: string[]; scopes: string[] },
+  gate: { current: boolean },
+): void {
+  if (role === "requester") gate.current = false;
+  else if (role === "reviewer")
+    f.oauth.prepare("UPDATE grants SET revoked_at = ? WHERE id = 'reader'").run(NOW + 1);
+  else if (role === "tool availability") f.disableTool("write_note");
+  else if (role === "read tool availability") f.disableTool("read_note");
+  else if (role === "vault kind") f.setReviewKind("docs");
+  else if (role.startsWith("AS ")) f.changeReviewAuth(role);
+  else if (role.startsWith("persona "))
+    f.setReviewPersonas({
+      editor: {
+        ...persona,
+        toolVisibility: {
+          ...ALLOW_ALL,
+          disabled: [role === "persona read visibility" ? "read_note" : "write_note"],
+        },
+      },
+    });
+  else if (["processing mode", "PII policy", "CAS policy"].includes(role))
+    f.setReviewWritePolicy(
+      { mode: role === "processing mode" ? "block" : "redact", pii: role === "PII policy" },
+      role === "CAS policy",
+    );
+  else
+    f.setReviewAcl(
+      new FolderAcl({
+        readOnly: role === "read-only policy",
+        rules: [],
+        defaultScopes: [],
+        ...(role === "read path policy" ? { readPaths: ["minutes.md"] } : {}),
+        ...(role === "write path policy" ? { writePaths: ["minutes.md"] } : {}),
+      }),
+    );
+}
+
 it.each([
   "requester",
   "reviewer",
@@ -433,8 +534,8 @@ it.each([
   const f = fixture();
   try {
     const resolve = f.ctx.reviewCaller;
-    let current = true;
-    f.ctx.reviewCaller = () => (current ? resolve?.() : undefined);
+    const gate = { current: true };
+    f.ctx.reviewCaller = () => (gate.current ? resolve?.() : undefined);
     const persona = { vaults: [f.id], scopes: ["read:notes", "write:notes"] };
     if (role.startsWith("persona ")) {
       f.ctx.persona = "editor";
@@ -446,38 +547,7 @@ it.each([
     if (!prepared) throw new Error("fixture review unavailable");
     const store = new PendingReviewStore(f.oauth);
     expect(store.add(prepared, NOW)).toBeDefined();
-    if (role === "requester") current = false;
-    else if (role === "reviewer")
-      f.oauth.prepare("UPDATE grants SET revoked_at = ? WHERE id = 'reader'").run(NOW + 1);
-    else if (role === "tool availability") f.disableTool("write_note");
-    else if (role === "read tool availability") f.disableTool("read_note");
-    else if (role === "vault kind") f.setReviewKind("docs");
-    else if (role.startsWith("AS ")) f.changeReviewAuth(role);
-    else if (role.startsWith("persona "))
-      f.setReviewPersonas({
-        editor: {
-          ...persona,
-          toolVisibility: {
-            ...ALLOW_ALL,
-            disabled: [role === "persona read visibility" ? "read_note" : "write_note"],
-          },
-        },
-      });
-    else if (["processing mode", "PII policy", "CAS policy"].includes(role))
-      f.setReviewWritePolicy(
-        { mode: role === "processing mode" ? "block" : "redact", pii: role === "PII policy" },
-        role === "CAS policy",
-      );
-    else
-      f.setReviewAcl(
-        new FolderAcl({
-          readOnly: role === "read-only policy",
-          rules: [],
-          defaultScopes: [],
-          ...(role === "read path policy" ? { readPaths: ["minutes.md"] } : {}),
-          ...(role === "write path policy" ? { writePaths: ["minutes.md"] } : {}),
-        }),
-      );
+    withdrawAuthority(f, role, persona, gate);
     expect(store.expire(NOW + 1)).toBe(1);
     expect(store.add(prepared, NOW + 1)).toBeUndefined();
     expect(f.oauth.prepare("SELECT event FROM review_audit ORDER BY id").all()).toEqual([

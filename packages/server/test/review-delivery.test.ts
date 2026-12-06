@@ -4,6 +4,85 @@ import { resolveElicitConfirmation, reviewDeliveryContext } from "../src/mcp/eli
 import { startHttp } from "../src/transports/http";
 import { makeTestVault } from "./m1-helpers";
 
+type Surface = "flat" | "triad" | "domain";
+type DeliveryResult = { structuredContent?: { details?: unknown }; resultType?: unknown };
+
+const MODERN = "2026-07-28";
+
+function recordDeliveryContext(vault: ReturnType<typeof makeTestVault>): unknown[] {
+  const seen: unknown[] = [];
+  const tool = vault.registry.list().find((def) => def.name === "write_note");
+  if (!tool) throw new Error("test write tool unavailable");
+  const handler = tool.handler;
+  tool.handler = (input, ctx) => {
+    seen.push(ctx.reviewDeliveryUnavailable);
+    return handler(input, ctx);
+  };
+  return seen;
+}
+
+function writeRequest(surface: Surface, vaultId: string) {
+  const input = { vault: vaultId, path: "agenda.md", content: "After", mode: "overwrite" };
+  const name = surface === "triad" ? "call_capability" : surface === "domain" ? "notes" : "write_note";
+  const args =
+    surface === "triad"
+      ? { name: "write_note", args: input }
+      : surface === "domain"
+        ? { action: "write_note", args: input }
+        : input;
+  return { name, args };
+}
+
+async function postWrite(
+  port: number,
+  surface: Surface,
+  name: string,
+  args: unknown,
+  version: string | undefined,
+  capabilities: object,
+): Promise<DeliveryResult> {
+  const endpoint = surface === "flat" ? "/mcp" : `/mcp/${surface}`;
+  const response = await fetch(`http://127.0.0.1:${port}${endpoint}`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+      "mcp-method": "tools/call",
+      "mcp-name": name,
+      ...(version ? { "mcp-protocol-version": version } : {}),
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: {
+        name,
+        arguments: args,
+        _meta: {
+          "io.modelcontextprotocol/clientInfo": { name: "test", version: "1" },
+          "io.modelcontextprotocol/clientCapabilities": capabilities,
+          ...(version ? { "io.modelcontextprotocol/protocolVersion": version } : {}),
+        },
+      },
+    }),
+  });
+  expect(response.status).toBe(200);
+  const body = await response.text();
+  const line = body.split("\n").find((part) => part.startsWith("data: "));
+  return JSON.parse(line ? line.slice(6) : body).result;
+}
+
+function expectDeliveryDecision(result: DeliveryResult, unavailable: string | undefined): void {
+  if (unavailable) {
+    expect(result.structuredContent?.details).toMatchObject({
+      approval_delivery: "not_offered",
+      approval_unavailable: unavailable,
+    });
+  } else {
+    expect(result.resultType).toBe("input_required");
+  }
+}
+
 it.each(["flat", "triad", "domain"] as const)(
   "uses the native delivery decision for a %s write review marker",
   async (surface) => {
@@ -14,14 +93,7 @@ it.each(["flat", "triad", "domain"] as const)(
         observations++;
       },
     });
-    const seen: unknown[] = [];
-    const tool = vault.registry.list().find((def) => def.name === "write_note");
-    if (!tool) throw new Error("test write tool unavailable");
-    const handler = tool.handler;
-    tool.handler = (input, ctx) => {
-      seen.push(ctx.reviewDeliveryUnavailable);
-      return handler(input, ctx);
-    };
+    const seen = recordDeliveryContext(vault);
     const config = ServerConfigSchema.parse({
       vaults: [{ id: vault.id, path: vault.root }],
       auth: { mode: "none" },
@@ -39,61 +111,17 @@ it.each(["flat", "triad", "domain"] as const)(
       port: 0,
     });
     try {
-      const modern = "2026-07-28";
-      const input = { vault: vault.id, path: "agenda.md", content: "After", mode: "overwrite" };
-      const name =
-        surface === "triad" ? "call_capability" : surface === "domain" ? "notes" : "write_note";
-      const args =
-        surface === "triad"
-          ? { name: "write_note", args: input }
-          : surface === "domain"
-            ? { action: "write_note", args: input }
-            : input;
+      const { name, args } = writeRequest(surface, vault.id);
       for (const [version, capabilities, unavailable] of [
         [undefined, { elicitation: {} }, "delivery_unsupported"],
-        [modern, { elicitation: { form: {} } }, undefined],
-        [modern, { elicitation: { url: {} } }, "form_not_declared"],
-        [modern, {}, "form_not_declared"],
-        [modern, { elicitation: {} }, undefined],
+        [MODERN, { elicitation: { form: {} } }, undefined],
+        [MODERN, { elicitation: { url: {} } }, "form_not_declared"],
+        [MODERN, {}, "form_not_declared"],
+        [MODERN, { elicitation: {} }, undefined],
       ] as const) {
-        const endpoint = surface === "flat" ? "/mcp" : `/mcp/${surface}`;
-        const response = await fetch(`http://127.0.0.1:${http.port}${endpoint}`, {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            accept: "application/json, text/event-stream",
-            "mcp-method": "tools/call",
-            "mcp-name": name,
-            ...(version ? { "mcp-protocol-version": version } : {}),
-          },
-          body: JSON.stringify({
-            jsonrpc: "2.0",
-            id: 1,
-            method: "tools/call",
-            params: {
-              name,
-              arguments: args,
-              _meta: {
-                "io.modelcontextprotocol/clientInfo": { name: "test", version: "1" },
-                "io.modelcontextprotocol/clientCapabilities": capabilities,
-                ...(version ? { "io.modelcontextprotocol/protocolVersion": version } : {}),
-              },
-            },
-          }),
-        });
-        expect(response.status).toBe(200);
-        const body = await response.text();
-        const line = body.split("\n").find((part) => part.startsWith("data: "));
-        const result = JSON.parse(line ? line.slice(6) : body).result;
+        const result = await postWrite(http.port, surface, name, args, version, capabilities);
         expect(seen.at(-1)).toBe(unavailable);
-        if (unavailable) {
-          expect(result.structuredContent?.details).toMatchObject({
-            approval_delivery: "not_offered",
-            approval_unavailable: unavailable,
-          });
-        } else {
-          expect(result.resultType).toBe("input_required");
-        }
+        expectDeliveryDecision(result, unavailable);
         expect(vault.read("agenda.md")).toBe("Before");
       }
       expect(seen).toHaveLength(5);

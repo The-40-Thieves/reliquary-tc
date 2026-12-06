@@ -17,6 +17,135 @@ function onlyVault(cfg: ServerConfig) {
   return vault;
 }
 
+const incompatible: Array<[string, (cfg: ServerConfig) => void]> = [
+  [
+    "securityProfile",
+    (cfg) => {
+      cfg.securityProfile = "trusted-local";
+    },
+  ],
+  [
+    "vaults",
+    (cfg) => {
+      cfg.vaults.push({ ...onlyVault(cfg), id: "second" });
+    },
+  ],
+  [
+    "vaults",
+    (cfg) => {
+      onlyVault(cfg).path = "/data/other";
+    },
+  ],
+  [
+    "cacheDir",
+    (cfg) => {
+      cfg.cacheDir = "/data/vault";
+    },
+  ],
+  [
+    "auth",
+    (cfg) => {
+      cfg.auth.mode = "none";
+    },
+  ],
+  [
+    "auth",
+    (cfg) => {
+      cfg.auth.as = undefined;
+    },
+  ],
+  [
+    "auth",
+    (cfg) => {
+      if (cfg.auth.as) cfg.auth.as.issuer = "http://localhost";
+    },
+  ],
+  [
+    "auth",
+    (cfg) => {
+      cfg.auth.resource = "https://other.example.invalid/mcp";
+    },
+  ],
+  [
+    "auth.requireJti",
+    (cfg) => {
+      cfg.auth.requireJti = false;
+    },
+  ],
+  [
+    "transports",
+    (cfg) => {
+      cfg.transports.stdio = true;
+    },
+  ],
+  [
+    "transports",
+    (cfg) => {
+      cfg.transports.http.enabled = false;
+    },
+  ],
+  [
+    "vault bridge or commands",
+    (cfg) => {
+      onlyVault(cfg).mode = "auto";
+    },
+  ],
+  [
+    "vault bridge or commands",
+    (cfg) => {
+      onlyVault(cfg).restApiUrl = "https://bridge.example.invalid";
+    },
+  ],
+  [
+    "uri.allowOsLaunch",
+    (cfg) => {
+      cfg.uri.allowOsLaunch = true;
+    },
+  ],
+  [
+    "experiential.captureContent",
+    (cfg) => {
+      cfg.experiential.captureContent = true;
+    },
+  ],
+  [
+    "sessions.autoOpen",
+    (cfg) => {
+      cfg.sessions.autoOpen = true;
+    },
+  ],
+  [
+    "maintenance.wikiPages",
+    (cfg) => {
+      cfg.maintenance.wikiPages.enabled = true;
+    },
+  ],
+  [
+    "custom provider module",
+    (cfg) => {
+      cfg.embeddings.provider = "module";
+    },
+  ],
+  [
+    "plur.command",
+    (cfg) => {
+      cfg.plur = { command: ["synthetic-plur"], apiPrefix: "", timeoutMs: 5000 };
+    },
+  ],
+  [
+    "toolVisibility.disabled (add_vault)",
+    (cfg) => {
+      cfg.toolVisibility?.disabled.splice(0, 1);
+    },
+  ],
+  [
+    "toolVisibility.disabled (session_rerun)",
+    (cfg) => {
+      cfg.toolVisibility?.disabled.pop();
+    },
+  ],
+];
+
 describe("managed deployment configuration", () => {
   it("accepts the dedicated configuration without enabling review", () => {
     expect(() => assertManagedReviewConfig(config(), "1")).not.toThrow();
@@ -33,140 +162,14 @@ describe("managed deployment configuration", () => {
     expect(() => assertManagedReviewConfig(cfg, "1")).toThrow("sessions.traceContent");
   });
 
-  const incompatible: Array<[string, (cfg: ServerConfig) => void]> = [
-    [
-      "securityProfile",
-      (cfg) => {
-        cfg.securityProfile = "trusted-local";
-      },
-    ],
-    [
-      "vaults",
-      (cfg) => {
-        cfg.vaults.push({ ...onlyVault(cfg), id: "second" });
-      },
-    ],
-    [
-      "vaults",
-      (cfg) => {
-        onlyVault(cfg).path = "/data/other";
-      },
-    ],
-    [
-      "cacheDir",
-      (cfg) => {
-        cfg.cacheDir = "/data/vault";
-      },
-    ],
-    [
-      "auth",
-      (cfg) => {
-        cfg.auth.mode = "none";
-      },
-    ],
-    [
-      "auth",
-      (cfg) => {
-        cfg.auth.as = undefined;
-      },
-    ],
-    [
-      "auth",
-      (cfg) => {
-        if (cfg.auth.as) cfg.auth.as.issuer = "http://localhost";
-      },
-    ],
-    [
-      "auth",
-      (cfg) => {
-        cfg.auth.resource = "https://other.example.invalid/mcp";
-      },
-    ],
-    [
-      "auth.requireJti",
-      (cfg) => {
-        cfg.auth.requireJti = false;
-      },
-    ],
-    [
-      "transports",
-      (cfg) => {
-        cfg.transports.stdio = true;
-      },
-    ],
-    [
-      "transports",
-      (cfg) => {
-        cfg.transports.http.enabled = false;
-      },
-    ],
-    [
-      "vault bridge or commands",
-      (cfg) => {
-        onlyVault(cfg).mode = "auto";
-      },
-    ],
-    [
-      "vault bridge or commands",
-      (cfg) => {
-        onlyVault(cfg).restApiUrl = "https://bridge.example.invalid";
-      },
-    ],
-    [
-      "uri.allowOsLaunch",
-      (cfg) => {
-        cfg.uri.allowOsLaunch = true;
-      },
-    ],
-    [
-      "experiential.captureContent",
-      (cfg) => {
-        cfg.experiential.captureContent = true;
-      },
-    ],
-    [
-      "sessions.autoOpen",
-      (cfg) => {
-        cfg.sessions.autoOpen = true;
-      },
-    ],
-    [
-      "maintenance.wikiPages",
-      (cfg) => {
-        cfg.maintenance.wikiPages.enabled = true;
-      },
-    ],
-    [
-      "custom provider module",
-      (cfg) => {
-        cfg.embeddings.provider = "module";
-      },
-    ],
-    [
-      "plur.command",
-      (cfg) => {
-        cfg.plur = { command: ["synthetic-plur"], apiPrefix: "", timeoutMs: 5000 };
-      },
-    ],
-    [
-      "toolVisibility.disabled (add_vault)",
-      (cfg) => {
-        cfg.toolVisibility?.disabled.splice(0, 1);
-      },
-    ],
-    [
-      "toolVisibility.disabled (session_rerun)",
-      (cfg) => {
-        cfg.toolVisibility?.disabled.pop();
-      },
-    ],
-  ];
   it.each(incompatible)("refuses incompatible %s", (field, change) => {
     const cfg = config();
     change(cfg);
     expect(() => assertManagedReviewConfig(cfg, "1")).toThrow(`incompatible ${field}`);
   });
+});
 
+describe("managed deployment configuration", () => {
   it("refuses an invalid deployment marker without echoing it", () => {
     expect(() => assertManagedReviewConfig(config(), "invalid")).toThrow(
       "managed review deployment: incompatible deployment mode",
