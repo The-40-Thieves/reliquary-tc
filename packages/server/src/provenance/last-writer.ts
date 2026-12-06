@@ -63,7 +63,8 @@ function parseBody(raw: string): ProvenanceBody | undefined {
     return undefined;
   }
   if (!isObject(parsed) || !Array.isArray(parsed.paths)) return undefined;
-  const whole = ["verified", "unauthenticated", "self_reported"].every((k) => isObject(parsed[k]));
+  const { verified, unauthenticated, self_reported } = parsed;
+  const whole = isObject(verified) && isObject(unauthenticated) && isObject(self_reported);
   return whole ? (parsed as unknown as ProvenanceBody) : undefined;
 }
 
