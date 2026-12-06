@@ -81,8 +81,12 @@ function logEpisode(edb: Database, id: string, vaultId: string | null, ts: numbe
     .run(id, ts, vaultId);
 }
 
-async function explain(v: M2Vault): Promise<Link[]> {
-  const out = await v.call("explain_answer", { vault: "test", session_id: "s1" });
+async function explain(v: M2Vault, limit?: number): Promise<Link[]> {
+  const out = await v.call("explain_answer", {
+    vault: "test",
+    session_id: "s1",
+    ...(limit === undefined ? {} : { limit }),
+  });
   if (!out.ok) throw new Error(`explain_answer failed: ${JSON.stringify(out)}`);
   return (out.data as { links: Link[] }).links;
 }
@@ -119,6 +123,22 @@ describe("explain_answer vault scope", () => {
     });
 
     const links = await explain(v);
+
+    expect(links.map((l) => l.chunk_id)).toEqual([here]);
+  });
+
+  it("applies the limit after leaving out retrievals that do not belong to this vault", async () => {
+    const { v, edb, here } = await setup();
+    logRetrieval(edb, { id: "r1", chunk: here, at: AT - 300, query: "foxes", group: null });
+    logRetrieval(edb, {
+      id: "r2",
+      chunk: "chunk-of-unknown-origin",
+      at: AT - 200,
+      query: "newer question with no vault on record",
+      group: null,
+    });
+
+    const links = await explain(v, 1);
 
     expect(links.map((l) => l.chunk_id)).toEqual([here]);
   });
