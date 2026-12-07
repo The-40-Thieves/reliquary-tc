@@ -231,7 +231,7 @@ it("hands the governed writer the reviewed replacement and the expected prior ve
         expectedBefore: contentHash(BEFORE),
         expectedExactReplacement: {
           vaultId: vault.id,
-          root: vault.root,
+          root,
           rel: f.rel,
           before: BEFORE,
           after: AFTER,
