@@ -66,6 +66,17 @@ describe("reading and refusing", () => {
         confirmed: true,
       }),
     ).toEqual({ ok: false, reason: "unrepresentable", vaults: ["two words"] });
+    // An id with a line break would read back as two ids, which may both be vaults of the config.
+    for (const id of ["v1\nv2", "v1,v2", " v1"]) {
+      expect(
+        changeAccountVaults(flow.db, {
+          username: "operator",
+          vaults: [id],
+          knownVaults: [id, "v1", "v2"],
+          confirmed: true,
+        }),
+      ).toEqual({ ok: false, reason: "unrepresentable", vaults: [id] });
+    }
     expect(stored(flow)).toBeNull();
   });
 
