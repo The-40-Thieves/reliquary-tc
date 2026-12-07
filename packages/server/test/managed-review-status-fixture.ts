@@ -12,6 +12,9 @@ import { createMcpServer } from "../src/mcp/server";
 import {
   AFTER,
   type Base,
+  BEFORE,
+  type Binding,
+  baseParts,
   callerCtx,
   cleanups,
   type Harness,
@@ -19,9 +22,12 @@ import {
   ON,
   outstanding,
   RESOURCE,
+  reviewConfig,
   type Switch,
   wired,
+  wireTools,
 } from "./managed-review-live-fixture";
+import { preparedReviewFixture } from "./review-fixture";
 
 export const REVIEW_PAGE = "https://example.invalid/oauth/review";
 export const SCOPES = ["read:notes", "write:notes"];
@@ -149,4 +155,31 @@ export function designate(h: Harness, grantId: string): void {
 /** Every address in the text that points at the review page. */
 export function reviewAddresses(text: string): string[] {
   return text.match(/https:\/\/example\.invalid\/oauth\/review[^\s]*/g) ?? [];
+}
+
+/** The production tool wiring around a stand-in review service that admits every request and
+ * never has an approval to claim. `calls` counts what reached the stand-in's own members. */
+export function standIn(over: Partial<Binding["store"]> = {}, before = BEFORE) {
+  const base = baseParts(reviewConfig(ON));
+  const root = base.vaultRegistry.resolve("v1").root;
+  const effect = { vaultId: "v1", root, rel: NOTE, before, after: AFTER };
+  const calls = { prepare: 0, admit: 0, claim: 0 };
+  wireTools(base, "1")?.bind({
+    available: () => true,
+    prepare: () => {
+      calls.prepare++;
+      return preparedReviewFixture(effect, "operator");
+    },
+    store: {
+      admit: () => ({ reviewId: `review-${++calls.admit}`, created: true }),
+      status: () => ({ state: "pending", expiresAt: Date.now() + 60_000 }),
+      claimExecution: () => {
+        calls.claim++;
+        return undefined;
+      },
+      finishExecution: () => "uncertain",
+      ...over,
+    },
+  });
+  return { ...base, sub: "writer-sub", calls };
 }

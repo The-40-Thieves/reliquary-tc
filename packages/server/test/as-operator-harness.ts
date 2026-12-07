@@ -79,6 +79,8 @@ export async function makeOperator(
     registry?: AsOperatorDeps["registry"];
     /** The audit sink the reset page writes to (`AsOperatorDeps.audit`). */
     audit?: AsOperatorDeps["audit"];
+    /** Told when a browser session ended (`AsOperatorDeps.sessionsEnded`). */
+    sessionsEnded?: AsOperatorDeps["sessionsEnded"];
   } = {},
 ): Promise<OperatorFixture> {
   const { mountAsOperator } = await import("../src/auth/as-operator");
@@ -115,6 +117,7 @@ export async function makeOperator(
       : {}),
     ...(opts.registry !== undefined ? { registry: opts.registry } : {}),
     ...(opts.audit !== undefined ? { audit: opts.audit } : {}),
+    ...(opts.sessionsEnded !== undefined ? { sessionsEnded: opts.sessionsEnded } : {}),
   });
   return { app, db, clock, logs, env, calls, issuer, url: (path) => `${issuer}${path}` };
 }
