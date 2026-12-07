@@ -25,7 +25,10 @@ export interface AuthCommand {
     | "as-clients-remove"
     | "as-reviewers-list"
     | "as-reviewers-add"
-    | "as-reviewers-revoke";
+    | "as-reviewers-revoke"
+    | "as-vaults-show"
+    | "as-vaults-set"
+    | "as-vaults-clear";
   configPath?: string;
   json?: boolean;
   /** `revoke`: the token id to revoke. */
@@ -52,6 +55,10 @@ export interface AuthCommand {
   /** `as set-password`, `as reset-credentials`: the operator account name (default `operator`; for a
    *  reset, the only operator). */
   user?: string;
+  /** `as vaults set`: the vault ids the account is limited to. */
+  vaults?: string[];
+  /** `as vaults set|clear`: apply even though a live grant stops issuing. */
+  yes?: boolean;
   /** `as set-password`, `as reset-credentials`: read the password from standard input instead of prompting. */
   stdin?: boolean;
   /** `as reset-credentials`: also revoke every grant and refresh-token family of the operator. */
@@ -105,14 +112,17 @@ function parseAuthAsEntries(
   };
 }
 
-function parseReviewers(rest: string[]): AuthCommand | { kind: "error"; message: string } {
-  const action = rest[0];
-  const args = rest.slice(1);
-  const bad = {
-    kind: "error" as const,
-    message:
-      "auth as reviewers requires list, add <grant-id> --user <operator> --read-grant <id>, or revoke <designation-id>",
-  };
+type Parsed = AuthCommand | { kind: "error"; message: string };
+
+/**
+ * A strict scan for the commands that take no positional config path: every flag must be listed and
+ * may appear once, a value flag must carry a non-empty value. Undefined on any violation.
+ */
+function scanStrict(
+  args: string[],
+  valueFlags: readonly string[],
+  switches: readonly string[],
+): { ids: string[]; values: Map<string, string>; seen: Set<string> } | undefined {
   const seen = new Set<string>();
   const values = new Map<string, string>();
   const ids: string[] = [];
@@ -123,20 +133,34 @@ function parseReviewers(rest: string[]): AuthCommand | { kind: "error"; message:
       continue;
     }
     const name = arg.split("=", 1)[0] as string;
-    if (seen.has(name)) return bad;
+    if (seen.has(name)) return undefined;
     seen.add(name);
-    if (
-      name === "--config" ||
-      ((name === "--user" || name === "--read-grant") && action === "add")
-    ) {
+    if (valueFlags.includes(name)) {
       const value = flagValue(arg === name ? [arg, args[i + 1] ?? ""] : [arg], name);
-      if (!value) return bad;
+      if (!value) return undefined;
       values.set(name, value);
       if (arg === name) i++;
-    } else if (arg !== "--json" && !(arg === "--all" && action === "list")) {
-      return bad;
+    } else if (arg !== name || !switches.includes(name)) {
+      return undefined;
     }
   }
+  return { ids, values, seen };
+}
+
+function parseReviewers(rest: string[]): Parsed {
+  const action = rest[0];
+  const bad = {
+    kind: "error" as const,
+    message:
+      "auth as reviewers requires list, add <grant-id> --user <operator> --read-grant <id>, or revoke <designation-id>",
+  };
+  const scan = scanStrict(
+    rest.slice(1),
+    action === "add" ? ["--config", "--user", "--read-grant"] : ["--config"],
+    action === "list" ? ["--json", "--all"] : ["--json"],
+  );
+  if (scan === undefined) return bad;
+  const { ids, values, seen } = scan;
   const user = values.get("--user");
   const readGrantId = values.get("--read-grant");
   const configPath = values.get("--config");
@@ -154,9 +178,43 @@ function parseReviewers(rest: string[]): AuthCommand | { kind: "error"; message:
   return bad;
 }
 
+/** `auth as vaults show|set|clear`: an account's allowed vaults. */
+function parseVaults(rest: string[]): Parsed {
+  const action = rest[0];
+  const bad = {
+    kind: "error" as const,
+    message:
+      "auth as vaults requires show --user <name>, set --user <name> --vaults <id>[,<id>...] [--yes], or clear --user <name> [--yes]",
+  };
+  if (action !== "show" && action !== "set" && action !== "clear") return bad;
+  const scan = scanStrict(
+    rest.slice(1),
+    action === "set" ? ["--config", "--user", "--vaults"] : ["--config", "--user"],
+    action === "show" ? ["--json"] : ["--json", "--yes"],
+  );
+  const user = scan?.values.get("--user");
+  if (scan === undefined || scan.ids.length > 0 || !user) return bad;
+  const configPath = scan.values.get("--config");
+  const base = {
+    kind: "auth" as const,
+    ...(configPath ? { configPath } : {}),
+    json: scan.seen.has("--json"),
+    user,
+  };
+  if (action === "show") return { ...base, sub: "as-vaults-show" };
+  const yes = scan.seen.has("--yes");
+  if (action === "clear") return { ...base, sub: "as-vaults-clear", yes };
+  const vaults = (scan.values.get("--vaults") ?? "")
+    .split(",")
+    .map((id) => id.trim())
+    .filter(Boolean);
+  return vaults.length === 0 ? bad : { ...base, sub: "as-vaults-set", vaults, yes };
+}
+
 /** `auth as <sub>`: `set-password`, `reset-credentials` and `grants`. */
 function parseAuthAs(rest: string[]): AuthCommand | { kind: "error"; message: string } {
   if (rest[0] === "reviewers") return parseReviewers(rest.slice(1));
+  if (rest[0] === "vaults") return parseVaults(rest.slice(1));
   if (rest[0] === "grants" || rest[0] === "clients")
     return parseAuthAsEntries(rest.slice(1), rest[0] === "clients");
   const reset = rest[0] === "reset-credentials";

@@ -390,11 +390,34 @@ is presented as acceptable or unacceptable.
   the requirement off.
 - A reviewer designation needs the requesting grant and a read-only
   reviewing grant to be bound to the vault. Consent binds a grant to a vault
-  only through the account's allowed vaults or a persona, the reviewing
-  grant must have no persona, and no command or page sets the account's
-  allowed vaults. Through product surfaces alone a designation cannot
-  currently be created. The automated tests set the field or insert the
-  grants directly in the database.
+  only through the account's allowed vaults or a persona, and the reviewing
+  grant must have no persona. The account's allowed vaults are set from the
+  host with `reliquary-tc auth as vaults set`, so a designation can be
+  created through product commands, in this order:
+  1. `reliquary-tc auth as set-password` creates the operator account.
+  2. `reliquary-tc auth as vaults set --user <name> --vaults <vault id>`
+     limits the account to the one vault. From then on a grant approved
+     without a persona is bound to that vault.
+  3. In the browser, the operator approves the requesting client's grant
+     (`read:notes write:notes`) and the reviewing client's grant
+     (`read:notes` only), neither with a persona.
+  4. `reliquary-tc auth as reviewers add <requesting grant id> --user <name>
+     --read-grant <reviewing grant id>` records the designation. The grant
+     ids come from `reliquary-tc auth as grants list`.
+  Step 2 must come before step 3: a grant approved without a persona while
+  the account is unbounded names no vault and cannot be designated. The end-to-end test
+  follows this order with the same commands. Narrower suites still set the
+  field or insert the grants directly in the database.
+- Changing an account's allowed vaults does not revoke or edit a grant. The
+  bound is read again at each code exchange, each refresh and each remembered
+  consent. A grant whose vault is outside the new bound is refused there
+  (`invalid_grant`, or the consent page asks again) and issues again if the
+  bound later allows it. A grant that names no vault issues for the one
+  allowed vault while the bound holds exactly one, and is refused while it
+  holds several. Access tokens already issued work until they expire, except
+  that a review request and a designation re-read the bound on every call.
+  The command prints this per grant and needs `--yes` when a live grant
+  would stop, resume or issue for another vault. This behaviour has not been independently reviewed.
 - Review is offered for a path only where the filesystem distinguishes
   case. On other filesystems the call gets the ordinary refusal.
 

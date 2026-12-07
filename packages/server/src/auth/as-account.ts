@@ -13,7 +13,8 @@ export interface AccountBounds {
   vaults?: string[];
 }
 
-const list = (raw: string | null): string[] | undefined =>
+/** One stored bound as a list; only SQL NULL is unbounded (undefined). */
+export const allowedList = (raw: string | null): string[] | undefined =>
   raw === null ? undefined : raw.split(/[\s,]+/).filter(Boolean);
 
 /** The bounds of an ENABLED account, or undefined when `sub` is not one (gone or disabled: nothing may issue). */
@@ -24,8 +25,8 @@ export function accountBounds(db: Database, sub: string): AccountBounds | undefi
     )
     .get(sub) as { scopes_allowed: string | null; vaults_allowed: string | null } | undefined;
   if (row === undefined) return undefined;
-  const scopes = list(row.scopes_allowed);
-  const vaults = list(row.vaults_allowed);
+  const scopes = allowedList(row.scopes_allowed);
+  const vaults = allowedList(row.vaults_allowed);
   return { ...(scopes ? { scopes } : {}), ...(vaults ? { vaults } : {}) };
 }
 
