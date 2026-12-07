@@ -46,6 +46,8 @@ export interface ChildProcessHostOptions {
   shutdownGraceMs?: number;
   /** embeddings.timeoutMs: the deadline for one embed or stats request, and for the ready message. */
   timeoutMs?: number;
+  /** The deadline for a stats request alone. Defaults to timeoutMs. */
+  statsTimeoutMs?: number;
   idleRecycleSeconds?: number;
 }
 
@@ -84,6 +86,7 @@ export function createChildProcessHost(opts: ChildProcessHostOptions): EmbedderH
   const now = opts.now ?? Date.now;
   const graceMs = opts.shutdownGraceMs ?? SHUTDOWN_GRACE_MS;
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const statsTimeoutMs = opts.statsTimeoutMs ?? timeoutMs;
   const queue: Job[] = [];
   const drainWaiters: Array<() => void> = [];
   let inFlight: Job | undefined;
@@ -193,17 +196,22 @@ export function createChildProcessHost(opts: ChildProcessHostOptions): EmbedderH
   // only a memory probe, so a stats reply that never comes gives up on that request and spares the child.
   const armDeadline = (running: Running): void => {
     clearDeadline(running);
-    running.deadline = setTimeout(() => {
-      running.deadline = undefined;
-      if (inFlight?.request.t === "stats") {
-        const job = inFlight;
-        inFlight = undefined;
-        job.reject(err.embeddingProviderError("embedder child did not answer a stats request"));
-        pump();
-        return;
-      }
-      running.proc.kill("SIGKILL");
-    }, timeoutMs);
+    // The ready message always gets the request deadline, whatever is queued behind it.
+    const stats = running.ready && inFlight?.request.t === "stats";
+    running.deadline = setTimeout(
+      () => {
+        running.deadline = undefined;
+        if (inFlight?.request.t === "stats") {
+          const job = inFlight;
+          inFlight = undefined;
+          job.reject(err.embeddingProviderError("embedder child did not answer a stats request"));
+          pump();
+          return;
+        }
+        running.proc.kill("SIGKILL");
+      },
+      stats ? statsTimeoutMs : timeoutMs,
+    );
   };
 
   // The grace timer starts once, so a child that is already dying is not given a second grace period.
