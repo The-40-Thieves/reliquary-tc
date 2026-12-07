@@ -105,7 +105,7 @@ gate in CI.
 | THE-316 | _internal planning reference — see repo history_ | — | 3 |
 | THE-374 | _internal planning reference — see repo history_ | — | 6 |
 | THE-375 | _internal planning reference — see repo history_ | — | 1 |
-| THE-376 | _internal planning reference — see repo history_ | — | 3 |
+| THE-376 | _internal planning reference — see repo history_ | — | 2 |
 | THE-378 | Obsidian Git + Remotely Save bridges (THE-378, THE-381). | CHANGELOG.md (1.8.0) | 3 |
 | THE-379 | _internal planning reference — see repo history_ | — | 1 |
 | THE-380 | _internal planning reference — see repo history_ | — | 1 |
@@ -143,7 +143,7 @@ gate in CI.
 | THE-452 | _internal planning reference — see repo history_ | — | 3 |
 | THE-453 | _internal planning reference — see repo history_ | — | 4 |
 | THE-454 | _internal planning reference — see repo history_ | — | 5 |
-| THE-455 | _internal planning reference — see repo history_ | — | 6 |
+| THE-455 | _internal planning reference — see repo history_ | — | 5 |
 | THE-456 | _internal planning reference — see repo history_ | — | 7 |
 | THE-457 | _internal planning reference — see repo history_ | — | 10 |
 | THE-458 | THE-458 remainders closed | CHANGELOG.md (1.12.0) | 11 |
@@ -395,6 +395,6 @@ gate in CI.
 | THE-1131 | New `toolFacade.profile` (`"full"` \| `"core"`, default `"full"`) — an OPT-IN, smaller curated tool surface; the default does not change (THE-1131, PR #984). | CHANGELOG.md (1.31.4) | 9 |
 | THE-1133 | `@modelcontextprotocol/server` 2.0.0→2.1.0, dev `@modelcontextprotocol/sdk` 1.29.0→1.30.1 (THE-1133, PR 1). | CHANGELOG.md (1.31.4) | 1 |
 
-376 distinct ticket(s) across 988 source file(s) under
+376 distinct ticket(s) across 989 source file(s) under
 `packages/*/src`; 222 resolved to a public summary, 154
 fall back to the internal-reference placeholder above.
