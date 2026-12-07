@@ -168,7 +168,7 @@ secrets, note contents or approval state.
   write-ownership lease (Linux native addon and mount layout) with a direct
   install of what the lease installs, replaces the fixed data paths with
   temporary directories, and on Windows and macOS replaces the filesystem
-  case check. It has been run on Windows only.
+  case check. It was written and first run on Windows.
 - TLS and a reverse proxy. The test speaks plain HTTP to the listener with
   the host header a proxy would forward.
 - Provisioning through product commands alone. Designating a reviewer needs
