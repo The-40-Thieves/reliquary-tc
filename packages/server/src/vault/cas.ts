@@ -10,6 +10,7 @@
 import { err, grantsAll } from "@the-40-thieves/reliquary-tc-shared";
 import type { FolderAcl } from "../acl";
 import { callerCanReadVaultPath } from "./acl-path";
+import { noteReadProof } from "./write-gate";
 
 /** The caller fields a read decision needs; structural so a vault-layer module takes no mcp import. */
 interface ReadCaller {
@@ -90,7 +91,10 @@ export function checkCas(check: CasCheck): void {
     check.readScope ?? "read:notes",
   );
   if (!mayRead) throw err.invalidInput(CONTENT_READ_REQUIRED, { path: check.rel });
-  if (check.prevHash === check.currentHash) return;
+  if (check.prevHash === check.currentHash) {
+    noteReadProof(check.rel);
+    return;
+  }
   throw casConflict(
     check.message,
     { path: check.rel, expected: check.prevHash },

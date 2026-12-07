@@ -7,10 +7,12 @@ import { contentHash } from "./paths";
 
 /** A caller's verdict on note writes: `check` throws to block the write. `origin` is told where a
  *  note was moved from, for the gate's own bookkeeping. `wrote` is told after any write at a gated
- *  chokepoint (a note or not) is let through, so the gate knows whether the call has written yet. */
+ *  chokepoint (a note or not) is let through, so the gate knows whether the call has written yet.
+ *  `proved` is told that the call supplied a prev_hash for a note and it matched. */
 export type NoteWriteGate = {
   check(abs: string, text: string): void;
   origin?(destRel: string, srcRel: string): void;
+  proved?: typeof noteReadProof;
   wrote?(abs: string): void;
 };
 
@@ -116,4 +118,10 @@ export function markBeforeNoteWrite(
 export function noteWriteOrigin(destRel: string, srcRel: string): void {
   const current = frame.getStore();
   if (current !== undefined && !current.closed) current.gate.origin?.(destRel, srcRel);
+}
+
+/** Tell the frame's gate that the call's prev_hash for `rel` matched: the caller read that version. */
+export function noteReadProof(rel: string): void {
+  const current = frame.getStore();
+  if (current !== undefined && !current.closed) current.gate.proved?.(rel);
 }
