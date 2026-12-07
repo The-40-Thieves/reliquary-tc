@@ -73,12 +73,15 @@ function claimable(
  * authorizes or retries an effect. */
 export class ReviewExecutions {
   readonly #executing = new Map<string, Executing>();
+  readonly #db: Database;
 
-  constructor(private readonly db: Database) {}
+  constructor(db: Database) {
+    this.#db = db;
+  }
 
   #append(review: PendingReview, phase: "started" | ReviewExecutionOutcome, at: number): boolean {
     try {
-      appendReviewAudit(this.db, {
+      appendReviewAudit(this.#db, {
         auditId: review.auditId,
         designationId: review.prepared.designationId,
         event: `execution_${phase}`,
@@ -101,14 +104,14 @@ export class ReviewExecutions {
     if (!review || this.#executing.has(review.reviewId)) return undefined;
     try {
       commitReviewAuditWith(
-        this.db,
+        this.#db,
         {
           auditId: review.auditId,
           designationId: review.prepared.designationId,
           event: "execution_started",
           at: now,
         },
-        () => claimable(this.db, approved(), review, request, now),
+        () => claimable(this.#db, approved(), review, request, now),
       );
     } catch {
       return undefined;
@@ -155,7 +158,7 @@ export class ReviewExecutions {
     const held = this.#executing.get(reviewId);
     if (!held || !sameReviewCaller(caller, held.review.prepared.caller)) return undefined;
     const { auditId, prepared } = held.review;
-    if (!reviewAuditIsExecuting(this.db, auditId, prepared.designationId, held.startedAt))
+    if (!reviewAuditIsExecuting(this.#db, auditId, prepared.designationId, held.startedAt))
       return undefined;
     return { state: "executing" as const, recordedAt: held.startedAt };
   }
