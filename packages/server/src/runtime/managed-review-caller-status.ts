@@ -11,7 +11,8 @@ type Prepared = Parameters<PendingReviewStore["admit"]>[0];
 type Store = Pick<PendingReviewStore, "admit" | "status">;
 
 /** One caller's one request. Another caller sending the same content never shares a key. */
-function requestKey(...[plan, ctx]: Observed): string | undefined {
+function requestKey(observed: Observed): string | undefined {
+  const [plan, ctx] = observed;
   const who = ctx.reviewCaller?.();
   if (!who) return undefined;
   const { callerSub, clientId, grantId, vault, resource } = who;
@@ -37,7 +38,7 @@ export function createReviewCallerStatus(config: ServerConfig) {
       const now = (ctx.now ?? Date.now)();
       const admitted = prepared ? store.admit(prepared, now) : undefined;
       try {
-        const key = requestKey(...observed);
+        const key = requestKey(observed);
         const liveCaller = ctx.reviewCaller;
         if (!key || !liveCaller) return undefined;
         const before = remembered.get(key);
