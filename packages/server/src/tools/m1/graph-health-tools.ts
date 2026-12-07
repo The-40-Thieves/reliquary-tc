@@ -16,6 +16,7 @@ import { ScanWarnings, scanWarningsShape } from "../scan-warnings";
 import { scanProvenanceSteps } from "../wiki-scan";
 import { defineTool } from "./define";
 import { INDEX_NAMES_MAX, withoutIndexLinksSteps } from "./index-links";
+import { cycleLinkContextSteps, linkContextShape } from "./link-cycle-context";
 import {
   CYCLE_SCAN_WORK_CAP,
   defaultCyclePage,
@@ -86,6 +87,7 @@ const FindLinkCyclesOutput = z.object({
   skipped_shorter: z.number().int(),
   /** Links left out because they join an `index_names` note and a note under its folder. */
   ignored_index_links: z.number().int().optional(),
+  ...linkContextShape,
 });
 
 const NOT_A_PATH = "a note name or glob, not a path";
@@ -259,7 +261,7 @@ export function buildGraphHealthTools(deps: M1Deps): ToolDefinition[] {
       name: "find_link_cycles",
       domain: "links",
       description:
-        "Detect circular internal-link chains (a -> b -> ... -> a) in the readable note graph. Returns up to `limit` cycles as ordered path lists. Loops shorter than `min_length` links (default 3, which skips a note and the index it links back to) are skipped, as are loops longer than `max_length`. `folder` limits the cycle members to one folder. `index_names` lists index-note names or globs (for example `index`, `README`, or `{folder}` for a note named like its folder): links between such a note and the notes in its folder or below are left out, and `ignored_index_links` counts them. `property` names one frontmatter property (for example `superseded_by`): only links written in it count, and `min_length` then defaults to 2, since a pair there is a data error.",
+        "Detect circular internal-link chains (a -> b -> ... -> a) in the readable note graph. Returns up to `limit` cycles as ordered path lists. Loops shorter than `min_length` links (default 3, which skips a note and the index it links back to) are skipped, as are loops longer than `max_length`. `folder` limits the cycle members to one folder. `index_names` lists index-note names or globs (for example `index`, `README`, or `{folder}` for a note named like its folder): links between such a note and the notes in its folder or below are left out, and `ignored_index_links` counts them. `property` names one frontmatter property (for example `superseded_by`): only links written in it count, and `min_length` then defaults to 2, since a pair there is a data error. `include_context` adds `link_context`: for each returned cycle, the line each of its links is written on (`line`, `text`), so a loop of pointers (see X, defined in X) can be told from one whose notes hold the fact.",
       inputSchema: z
         .object({
           vault: VaultId,
@@ -279,6 +281,7 @@ export function buildGraphHealthTools(deps: M1Deps): ToolDefinition[] {
             .max(INDEX_NAMES_MAX)
             .optional(),
           property: z.string().trim().min(1).max(200).optional(),
+          include_context: z.boolean().default(false),
         })
         .strict(),
       outputSchema: FindLinkCyclesOutput,
@@ -305,6 +308,21 @@ export function buildGraphHealthTools(deps: M1Deps): ToolDefinition[] {
           }),
           ctx.signal,
         );
+        // Before the refusal count is read below: a read refused here is counted with the rest.
+        const context = input.include_context
+          ? await drainYielding(
+              cycleLinkContextSteps(
+                {
+                  root: v.root,
+                  notes: g.notes,
+                  refusals: g.warnings.refusals,
+                  property: input.property,
+                },
+                scan.cycles,
+              ),
+              ctx.signal,
+            )
+          : {};
         return {
           ...g.warnings.out(),
           ...g.warnings.refusals.out(),
@@ -317,6 +335,7 @@ export function buildGraphHealthTools(deps: M1Deps): ToolDefinition[] {
           skipped_longer_truncated: scan.skippedLongerTruncated,
           skipped_shorter: scan.skippedShorter,
           ...(structure ? { ignored_index_links: structure.ignored } : {}),
+          ...context,
         };
       },
     }),

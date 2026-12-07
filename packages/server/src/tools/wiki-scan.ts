@@ -107,10 +107,19 @@ function matchesFile(index: { paths: Set<string>; names: Set<string> }, path: st
 /** A note's links for a scan: property links, then body links. Bad frontmatter YAML does not fail
  *  the scan: the note is named in `warnings`, it has no property links, and its body still counts. */
 export function linksOf(root: string, rel: string, warnings: ScanWarnings): ExtractedLink[] {
+  return readLinks(root, rel, warnings)?.links ?? [];
+}
+
+/** linksOf with the note's raw text; null when the safe open refused the read (counted). */
+export function readLinks(
+  root: string,
+  rel: string,
+  warnings: ScanWarnings,
+): { raw: string; links: ExtractedLink[] } | null {
   const raw = warnings.refusals.read(root, rel);
-  if (raw === null) return [];
+  if (raw === null) return null;
   // A generated page (the wiki index) links every page it lists: those are not authored links.
-  return isGeneratedPage(raw) ? [] : warnings.links(raw, rel);
+  return { raw, links: isGeneratedPage(raw) ? [] : warnings.links(raw, rel) };
 }
 
 /** The fields that say a link was written in a property: `source: "property"` plus its `property`
