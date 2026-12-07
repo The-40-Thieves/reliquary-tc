@@ -437,7 +437,7 @@ it("behaves exactly as before when nothing supplies the dependency", async () =>
   }
 });
 
-it("names the dependency nowhere outside the notes tools", () => {
+it("names the dependency only in the notes tools and the one runtime module that supplies it", () => {
   const source = join(__dirname, "..", "src");
   const naming = readdirSync(source, { recursive: true, encoding: "utf8" })
     .filter((file) => file.endsWith(".ts"))
@@ -445,6 +445,7 @@ it("names the dependency nowhere outside the notes tools", () => {
     .map((file) => file.replaceAll("\\", "/"))
     .sort();
   expect(naming).toEqual([
+    "runtime/managed-review-admission.ts",
     "tools/m1/index.ts",
     "tools/m1/notes-tools.ts",
     "tools/m1/notes/write-reviewed.ts",
