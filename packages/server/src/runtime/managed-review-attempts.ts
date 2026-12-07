@@ -11,10 +11,10 @@ type Attempt = Pick<CallerContext, "caller" | "now">;
  * means this call gets the ordinary refusal, with no preparation, claim, admission or notice.
  * Refused attempts are not counted, so a caller that keeps resending still gets through once per
  * window slot. At most MAX_CALLERS callers of MAX_PREPARATIONS times each are remembered. */
-export function createReviewAttemptBudget(): (attempt: Attempt) => boolean {
+export function createReviewAttemptBudget() {
   const spent = new Map<string, number[]>();
   let lastNow = 0;
-  return ({ caller, now }) => {
+  return ({ caller, now }: Attempt): boolean => {
     try {
       const at = (now ?? Date.now)();
       if (!caller || !Number.isSafeInteger(at) || at < 0) return false;
