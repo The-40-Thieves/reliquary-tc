@@ -181,7 +181,7 @@ export function* conventionsScanSteps(
       const note = parseNoteLenient(raw, rel);
       const fm = note.frontmatter;
       const linked = hasLinkRules(eff);
-      if ((eff.filenameUnique || linked) && all === undefined)
+      if ((eff.filenameUnique !== undefined || linked) && all === undefined)
         all =
           folder === undefined || folder === ""
             ? paths

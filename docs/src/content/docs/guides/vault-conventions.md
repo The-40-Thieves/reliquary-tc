@@ -162,7 +162,7 @@ conventions:
 
 | Key | What it does |
 | --- | --- |
-| `style` | `wikilink` means a link to another note must be a wikilink. A Markdown link to a note, such as `[text](note.md)`, breaks the rule (`link_not_wikilink`). |
+| `style` | `wikilink` means a link to another note must be a wikilink. A Markdown link to a note or a Markdown embed of one, such as `[text](note.md)` or `![text](note.md)`, breaks the rule (`link_not_wikilink`). |
 | `dangling` | `false` means every link to a note must resolve to a note (`link_dangling`). |
 | `parent` | `true` means every note needs a parent link (`link_parent_missing`): a link in its `up` or `parent` property, or a link to its folder's index note. A list of property names replaces `up` and `parent`. |
 | `severity` | `warn` or `block` for every link rule, or a map with `style`, `dangling`, `parent` and `"*"`. Defaults to `warn`. |
@@ -179,7 +179,7 @@ target has no file extension or ends in `.md`. These are never judged:
 
 A folder's index note is the note named like its folder (`Projects/Projects.md`), or `index.md` or `README.md` <!-- config-path:ignore -->
 in it, in any case. An index note needs no parent link itself. A link in a parent property counts even when its
-target does not exist; `dangling: false` covers that.
+target does not exist; `dangling: false` covers that. An attachment in a parent property is not a parent link.
 
 `dangling` and the index-note half of `parent` resolve a link the way Obsidian does, by path or by note name,
 over the notes the caller may read. A link to a note the caller cannot read is reported exactly like a link to
