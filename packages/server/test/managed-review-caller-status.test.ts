@@ -2,7 +2,7 @@
 // a real MCP server renders over the production wiring (wireM1Tools and wireTransports).
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 import { errorToCallToolResult } from "../src/mcp/error-rendering";
 import {
   AFTER,
@@ -29,11 +29,6 @@ import {
   type Who,
 } from "./managed-review-status-fixture";
 import { preparedReviewFixture } from "./review-fixture";
-
-vi.mock("../src/runtime/managed-review-config", () => ({ assertManagedReviewConfig: () => {} }));
-vi.mock("../src/runtime/managed-review-ownership", () => ({
-  acquireManagedReviewOwnership: () => {},
-}));
 
 const HOW =
   `Nothing was changed.\nReview page: ${REVIEW_PAGE}\n` +

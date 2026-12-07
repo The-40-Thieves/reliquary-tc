@@ -1,5 +1,5 @@
 // The production wiring (wireM1Tools and wireTransports) around one registry, for tests that drive
-// a reviewed write_note. Each test file still mocks the two deployment preconditions itself.
+// a reviewed write_note.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ServerConfigSchema, type ToolResult } from "@the-40-thieves/reliquary-tc-shared";
