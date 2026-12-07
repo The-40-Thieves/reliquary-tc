@@ -667,8 +667,8 @@ The bundled server is off until you enable it. Set these in the config (every ke
   On the host, `reliquary-tc auth as vaults show|set|clear --user <name>` reads and writes `vaults_allowed`
   (`set --vaults <id>[,<id>...]` takes vault ids of the config; `clear` removes the bound). An account limited to
   exactly one vault has every grant approved without a persona bound to that vault. The command revokes and edits no
-  grant: it prints what the new bound does to each live grant and needs `--yes` when one would stop issuing. Such a
-  grant gets `invalid_grant` at its next code exchange and every refresh and is asked for consent again; a grant that
+  grant: it prints what the new bound does to each live grant and needs `--yes` when one would stop, resume or issue for
+  another vault. A grant that stops gets `invalid_grant` at its next code exchange and every refresh and is asked for consent again; a grant that
   names no vault issues for the one allowed vault, or is refused while several are allowed. Access tokens already
   issued are not revoked and work until they expire (revoke the grant to end them at once).
   `POST /oauth/revoke` (RFC 7009) revokes a refresh token's family or an access token's `jti`, and answers an empty

@@ -396,11 +396,14 @@ Usage:
                                           does to each live grant of the account; none is revoked or
                                           edited. A grant whose vault is outside the bound stops
                                           issuing (invalid_grant at its next code exchange and every
-                                          refresh; consent is asked again): that needs --yes, and
-                                          without it nothing is changed and the exit code is non-zero.
+                                          refresh; consent is asked again). A change that makes a
+                                          live grant stop, resume or issue for another vault needs
+                                          --yes: without it nothing is changed and the exit code is
+                                          non-zero.
                                           Access tokens already issued work until they expire.
   reliquary-tc auth as vaults clear --user <name> [--yes] [--config <path>] [--json]
                                           Remove the bound: the account may be granted any vault again.
+                                          Needs --yes under the same rule.
   reliquary-tc elicit [path] --hash <args_hash> [--hash <args_hash> ...] --tool <name>
                         [--vault <id>] [--caller <id>] [--state-fp <fp>] [--json]
                                           Mint a single-use HITL confirmation token bound to the

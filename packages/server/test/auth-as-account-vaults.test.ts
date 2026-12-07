@@ -118,7 +118,9 @@ describe("a grant whose vault leaves the bound", () => {
     change(flow, ["v1"], true);
     expect((await refresh(flow, first.refresh)).res.status).toBe(400);
 
-    const cleared = change(flow, null);
+    expect(change(flow, null)).toMatchObject({ ok: true, applied: false });
+    expect(stored(flow)).toBe("v1");
+    const cleared = change(flow, null, true);
     expect(cleared).toMatchObject({ ok: true, applied: true, next: null });
     expect(effects(cleared)).toEqual([
       {

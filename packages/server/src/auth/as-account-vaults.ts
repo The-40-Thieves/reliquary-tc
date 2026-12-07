@@ -25,6 +25,9 @@ export type Issuance =
  */
 export type GrantEffect = "unchanged" | "rebound" | "stops" | "resumes" | "blocked";
 
+/** The effects that change what a live grant issues, so the change needs confirming. */
+const CONFIRMED_EFFECTS: ReadonlySet<GrantEffect> = new Set(["rebound", "stops", "resumes"]);
+
 export interface GrantVaultEffect {
   id: string;
   clientId: string;
@@ -41,7 +44,7 @@ export type VaultsChange =
   | { ok: false; reason: "unknown_vault" | "unrepresentable"; vaults: string[] }
   | {
       ok: true;
-      /** False only when a grant would stop issuing and the change was not confirmed. */
+      /** False only when a live grant's issuance would change and the change was not confirmed. */
       applied: boolean;
       account: AccountVaults;
       next: string[] | null;
@@ -106,7 +109,8 @@ function refusal(
 /**
  * Set (`vaults`: a non-empty list of configured vault ids) or clear (`null`) the allowed vaults of an
  * enabled account. The effect on the account's live grants is always returned. The column is written
- * unless a grant would stop issuing and `confirmed` is false. No grant row is revoked or edited.
+ * unless a live grant would stop, resume or switch vault and `confirmed` is false. No grant row is
+ * revoked or edited.
  */
 export function changeAccountVaults(
   db: Database,
@@ -124,7 +128,7 @@ export function changeAccountVaults(
     const account = readAccountVaults(db, input.username);
     if (account === undefined) return { ok: false, reason: "unknown_user" };
     const grants = grantEffects(db, account.sub, next);
-    const applied = input.confirmed || !grants.some((g) => g.effect === "stops");
+    const applied = input.confirmed || grants.every((g) => !CONFIRMED_EFFECTS.has(g.effect));
     if (applied) {
       db.prepare("UPDATE users SET vaults_allowed = ? WHERE sub = ? AND disabled_at IS NULL").run(
         next === null ? null : next.join(","),

@@ -167,7 +167,7 @@ describe("the command", () => {
     expect(await bound()).toBeNull();
   });
 
-  it("prints the effect and changes nothing without --yes when a live grant would stop issuing", async () => {
+  it("prints the effect and changes nothing without --yes when a live grant's issuance would change", async () => {
     await seedGrant("keeps", "alpha");
     await seedGrant("loses", "beta");
     await seedGrant("floats", null);

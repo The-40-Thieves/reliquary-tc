@@ -2,7 +2,7 @@
 // vaults (`users.vaults_allowed` in oauth.db), the upper bound every consent, code exchange and
 // refresh re-reads. Same authorization boundary as the other `auth as` commands: write access to
 // `<cacheDir>` is the credential. It revokes and edits no grant; it prints what the new bound does
-// to each live grant of the account and refuses, without `--yes`, a change that stops one issuing.
+// to each live grant of the account and refuses, without `--yes`, a change that stops, resumes or moves what one issues.
 import { mkdirSync } from "node:fs";
 import {
   type AccountVaults,
@@ -70,7 +70,7 @@ function report(r: Extract<VaultsChange, { ok: true }>): { human: string; json: 
   const head = `account ${r.account.username}: allowed vaults ${shown(r.account.vaults)} -> ${shown(r.next)}`;
   const grants = r.grants.length > 0 ? r.grants.map(grantLine) : ["no live grants"];
   const tail = needsYes
-    ? "NOT applied: a live grant would stop issuing. Repeat with --yes to apply."
+    ? "NOT applied: this changes what a live grant issues. Repeat with --yes to apply."
     : "applied";
   return {
     human: [head, ...grants, ...NOTES, tail].join("\n"),
@@ -121,7 +121,9 @@ export async function runAuthAsVaults(cmd: Cmd<"auth">): Promise<void> {
   if (!result.ok) throw new CliError(refusalMessage(result, username));
   out(report(result));
   if (!result.applied) {
-    throw new CliError("nothing was changed: a live grant would stop issuing (repeat with --yes)");
+    throw new CliError(
+      "nothing was changed: this changes what a live grant issues (repeat with --yes)",
+    );
   }
   await auditAuthEvent(cfg, "auth_account_vaults_changed");
 }

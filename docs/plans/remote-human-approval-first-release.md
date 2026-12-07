@@ -416,8 +416,8 @@ is presented as acceptable or unacceptable.
   allowed vault while the bound holds exactly one, and is refused while it
   holds several. Access tokens already issued work until they expire, except
   that a review request and a designation re-read the bound on every call.
-  The command prints this per grant and needs `--yes` when a grant would
-  stop issuing. This behaviour has not been independently reviewed.
+  The command prints this per grant and needs `--yes` when a live grant
+  would stop, resume or issue for another vault. This behaviour has not been independently reviewed.
 - Review is offered for a path only where the filesystem distinguishes
   case. On other filesystems the call gets the ordinary refusal.
 
