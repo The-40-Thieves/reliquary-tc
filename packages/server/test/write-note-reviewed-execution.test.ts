@@ -1,11 +1,11 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { ServerConfigSchema } from "@the-40-thieves/reliquary-tc-shared";
+import { ServerConfigSchema, type ToolResult } from "@the-40-thieves/reliquary-tc-shared";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { addReviewerDesignation } from "../src/auth/as-reviewer-designations";
 import { openOauthDb } from "../src/auth/oauth-db";
 import { issueElicitToken } from "../src/elicit";
-import type { CallerContext, ToolResult } from "../src/mcp/registry";
+import type { CallerContext } from "../src/mcp/registry";
 import { ALLOW_ALL } from "../src/mcp/visibility";
 import { startManagedReviewLifecycle } from "../src/runtime/managed-review-lifecycle";
 import { prepareWriteNoteReview } from "../src/tools/m1/notes/write-plan";
