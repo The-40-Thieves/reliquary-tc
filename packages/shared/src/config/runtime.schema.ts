@@ -213,6 +213,18 @@ export const ThrottleConfigSchema = z
   .prefault({});
 export type ThrottleConfig = z.infer<typeof ThrottleConfigSchema>;
 
+/** Deployment switch for managed review (browser review of a write by a designated reviewer). */
+export const ManagedReviewConfigSchema = z
+  .object({
+    enabled: z
+      .boolean()
+      .default(false)
+      .describe(
+        "Deployment-wide switch for managed review, the browser review of a write_note by a designated reviewer. It is one of three requirements: the dedicated managed review deployment, this key, and `managedReview.enabled` on the vault. Off by default. Reserved: nothing admits or runs a review on it yet, so managed review stays unavailable whatever its value.",
+      ),
+  })
+  .prefault({});
+
 // THE-252: write-safety policy. requireCas gates compare-and-swap on the destructive write paths.
 export const WritesConfigSchema = z
   .object({
