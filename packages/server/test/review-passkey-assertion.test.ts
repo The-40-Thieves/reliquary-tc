@@ -1,14 +1,8 @@
 import { ServerConfigSchema } from "@the-40-thieves/reliquary-tc-shared";
 import { expect, it, vi } from "vitest";
 import { FolderAcl } from "../src/acl";
-import { claimOperator, createSession, lookupSession } from "../src/auth/as-operator-store";
-import {
-  parseRegistrationBody,
-  registrationOptions,
-  relyingPartyOf,
-  verifyRegistration,
-} from "../src/auth/as-passkey";
-import { addCredential, findCredential, removeCredential } from "../src/auth/as-passkey-store";
+import type { relyingPartyOf } from "../src/auth/as-passkey";
+import { findCredential, removeCredential } from "../src/auth/as-passkey-store";
 import { appendReviewAudit, commitReviewAuditWith } from "../src/auth/review-audit";
 import {
   advanceReviewCredentialCounter,
@@ -16,13 +10,13 @@ import {
 } from "../src/auth/review-passkey-assertion";
 import { createReviewPasskeyOptions } from "../src/auth/review-passkey-options";
 import { PendingReviewStore } from "../src/auth/review-pending";
-import { provisionCacheDb, provisionOauthDb } from "../src/db/provision";
+import { provisionCacheDb } from "../src/db/provision";
 import type { Database } from "../src/db/types";
 import { ToolRegistry } from "../src/mcp/registry";
 import { createHttpApp, type HttpApp } from "../src/transports/http";
 import { openMemoryDb } from "./helpers";
-import { preparedReviewFixture } from "./review-fixture";
-import { VirtualAuthenticator } from "./webauthn-authenticator";
+import { enrolledReviewerFixture, preparedReviewFixture } from "./review-fixture";
+import type { VirtualAuthenticator } from "./webauthn-authenticator";
 
 // Isolate lifecycle unit fixtures; managed-review-effect.test.ts covers the real baseline check.
 vi.mock("../src/vault/review-baseline", () => ({ managedReviewBaselineMatches: () => true }));
@@ -44,24 +38,7 @@ const TOKEN_PATTERNS = {
   },
 } as const;
 
-async function enrolledFixture(db: Database, now: number) {
-  provisionOauthDb(db);
-  const user = claimOperator(db, { username: "operator", passwordHash: "fixture", now });
-  if (!user.ok) throw new Error("fixture account unavailable");
-  const sessionId = createSession(db, user.sub, now);
-  const session = lookupSession(db, sessionId, now);
-  if (!session) throw new Error("fixture session unavailable");
-  const rp = relyingPartyOf("https://example.invalid");
-  const authenticator = new VirtualAuthenticator(rp.origin, rp.rpID);
-  const enrollment = await registrationOptions(rp, { sub: user.sub, username: "operator" }, []);
-  const body = parseRegistrationBody(authenticator.register(enrollment));
-  if (!body) throw new Error("fixture enrollment unavailable");
-  const credential = await verifyRegistration(rp, body, enrollment.challenge);
-  expect(addCredential(db, { ...credential, sub: user.sub, createdAt: now, session })).toEqual({
-    ok: true,
-  });
-  return { user, sessionId, session, rp, authenticator, credential };
-}
+const enrolledFixture = enrolledReviewerFixture;
 
 function expectCommitOrdering(
   db: Database,
