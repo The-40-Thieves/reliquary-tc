@@ -28,7 +28,8 @@ const record = (value: unknown): Record<string, unknown> | undefined =>
 
 /** URL prompts declared in this request's own envelope: not the handshake, not the tool input. */
 function declaresUrlPrompt(envelope: unknown): boolean {
-  const declared = record(record(envelope)?.[CLIENT_CAPABILITIES_META_KEY]);
+  const meta = record(envelope);
+  const declared = record(meta && Reflect.get(meta, CLIENT_CAPABILITIES_META_KEY));
   return record(record(declared?.elicitation)?.url) !== undefined;
 }
 
