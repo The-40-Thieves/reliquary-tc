@@ -53,7 +53,8 @@ type Wired = {
 function auditConfig(dir: string): Parsed {
   return ServerConfigSchema.parse({
     cacheDir: dir,
-    vaults: [{ id: "v1", path: dir, caseSensitive: true }],
+    managedReview: { enabled: true },
+    vaults: [{ id: "v1", path: dir, caseSensitive: true, managedReview: { enabled: true } }],
     auth: {
       mode: "jwt",
       requireJti: true,

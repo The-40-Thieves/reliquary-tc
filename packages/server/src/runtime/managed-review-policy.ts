@@ -7,6 +7,7 @@ import { withFolderPins } from "../vault/folder-links";
 import { hasManagedReviewOwnership } from "../vault/managed-write-ownership";
 import { normalizeVaultPath, resolveVaultPathChecked } from "../vault/paths";
 import type { VaultRegistry } from "../vault/registry";
+import { managedReviewKeysOn } from "./managed-review-enabled";
 
 function compiledPolicyOf(config: ServerConfig): string {
   const vault = config.vaults[0];
@@ -56,6 +57,7 @@ export function createManagedReviewPolicyResolver(deps: {
       const configured = config.vaults[0];
       if (
         !active() ||
+        !managedReviewKeysOn(config, vaultId) ||
         config.vaults.length !== 1 ||
         configured?.id !== vaultId ||
         vaultRegistry.list().length !== 1 ||
