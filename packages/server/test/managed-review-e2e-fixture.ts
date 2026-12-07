@@ -35,7 +35,12 @@ const MARKER = "RELIQUARY_TC_MANAGED_REVIEW_DEPLOYMENT";
 export const BEFORE = "# Meeting agenda\n";
 export const AFTER = "# Revised agenda\n";
 /** One note per scenario, so each review has its own note. */
-export const NOTES = { plain: "agenda.md", link: "minutes.md", shared: "budget.md" };
+export const NOTES = {
+  plain: "agenda.md",
+  link: "minutes.md",
+  shared: "budget.md",
+  kept: "roadmap.md",
+};
 export const NO_PROMPTS = {};
 export const LINK_PROMPTS = { elicitation: { url: {} } };
 export const SCOPES = "read:notes write:notes";

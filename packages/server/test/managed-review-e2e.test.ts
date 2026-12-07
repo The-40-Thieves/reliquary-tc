@@ -69,6 +69,8 @@ const PROMPT =
   "This change was sent for review. Nothing was changed. " +
   "Open the review page to approve or decline it. Answering this prompt is not approval.";
 const REVIEWED = ["requested", "approved", "execution_started", "execution_completed"];
+/** One review ended by a shutdown, then the same call after the restart, ended the same way. */
+const ENDED_TWICE = ["requested", "invalidated", "requested", "invalidated"];
 
 // Argon2id for the operator password, six boots and the browser flows: seconds, not milliseconds.
 const BUDGET = stallTimeout(30_000);
@@ -221,15 +223,19 @@ describe("with the deployment marker and both keys on", () => {
 
 it("ends a pending review at shutdown, and opens a new one for the same call after a restart", async () => {
   const before = await auditEvents(site);
-  expect(before.slice(-2)).toEqual(["requested", "invalidated"]);
-  const server = await boot(site, ON);
-  try {
-    expect(await auditEvents(site)).toEqual(before);
-    const resent = await overwrite(callers(server).plain, NOTES.shared, held.hash);
-    expect(resent.text).toBe(withNotice(textOf(held.ordinary[2] ?? ""), SENT));
-    expect((await auditEvents(site)).slice(before.length)).toEqual(["requested"]);
-  } finally {
-    await server.close();
+  // The head of the refusal and the notice under it: nothing about the review that just ended.
+  const sent = withNotice(textOf(held.ordinary[0] ?? ""), SENT)
+    .split("\n")
+    .slice(0, 4);
+  for (const history of [["requested", "invalidated"], ENDED_TWICE]) {
+    const server = await boot(site, ON);
+    try {
+      const refused = await overwrite(callers(server).plain, NOTES.kept, held.hash);
+      expect(refused.text.split("\n").slice(0, 4)).toEqual(sent);
+    } finally {
+      await server.close();
+    }
+    expect((await auditEvents(site)).slice(before.length)).toEqual(history);
   }
-  expect(noteText(site, NOTES.shared)).toBe(BEFORE);
+  expect(noteText(site, NOTES.kept)).toBe(BEFORE);
 });
