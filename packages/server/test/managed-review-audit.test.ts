@@ -53,7 +53,8 @@ type Wired = {
 function auditConfig(dir: string): Parsed {
   return ServerConfigSchema.parse({
     cacheDir: dir,
-    vaults: [{ id: "v1", path: dir, caseSensitive: true }],
+    managedReview: { enabled: true },
+    vaults: [{ id: "v1", path: dir, caseSensitive: true, managedReview: { enabled: true } }],
     auth: {
       mode: "jwt",
       requireJti: true,
@@ -202,6 +203,23 @@ function expectConfigGates(setup: Setup, w: Wired): void {
   configured.memoryDefense = { mode: "redact", pii: false };
   expect(currentPolicy?.("v1", "agenda.md")).toBeUndefined();
   delete configured.memoryDefense;
+  expect(currentPolicy?.("v1", "agenda.md")?.registry).toBe(w.registry);
+  expectEnablementGates(setup, w);
+}
+
+function expectEnablementGates(setup: Setup, w: Wired): void {
+  const { cfg } = setup;
+  const currentPolicy = w.wiring.managedReviewPolicy;
+  const configured = cfg.vaults[0];
+  if (!configured) throw new Error("fixture vault unavailable");
+  expect(cfg.managedReview.enabled).toBe(true);
+  cfg.managedReview.enabled = false;
+  expect(currentPolicy?.("v1", "agenda.md")).toBeUndefined();
+  cfg.managedReview.enabled = true;
+  expect(currentPolicy?.("v1", "agenda.md")?.registry).toBe(w.registry);
+  configured.managedReview = { enabled: false };
+  expect(currentPolicy?.("v1", "agenda.md")).toBeUndefined();
+  configured.managedReview = { enabled: true };
   expect(currentPolicy?.("v1", "agenda.md")?.registry).toBe(w.registry);
 }
 
