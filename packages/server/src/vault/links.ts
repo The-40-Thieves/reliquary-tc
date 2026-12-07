@@ -107,6 +107,50 @@ function stringLeaves(value: unknown, out: string[], depth = 0): void {
     for (const v of Object.values(value)) stringLeaves(v, out, depth + 1);
 }
 
+const OPENS_QUOTE = new Set([" ", "\t", "[", "{", ","]);
+
+/** Where a YAML comment starts on `line`: a `#` after white space (or first on the line) and outside
+ *  a quoted scalar. The line's length when it has none. */
+function yamlCommentStart(line: string): number {
+  let quote = "";
+  let prev = " ";
+  let escaped = false;
+  // A single-quoted scalar just closed: a second `'` is the escape `''` and reopens it.
+  let closedSingle = false;
+  let at = 0;
+  for (const ch of line) {
+    const reopens = closedSingle && ch === "'";
+    closedSingle = false;
+    if (escaped) escaped = false;
+    else if (quote === '"' && ch === "\\") escaped = true;
+    else if (quote !== "" && ch === quote) {
+      closedSingle = quote === "'";
+      quote = "";
+    } else if (quote === "") {
+      if (reopens || ((ch === '"' || ch === "'") && OPENS_QUOTE.has(prev))) quote = ch;
+      else if (ch === "#" && (prev === " " || prev === "\t")) return at;
+    }
+    prev = ch;
+    at += ch.length;
+  }
+  return line.length;
+}
+
+/** The first `raw` at or after the cursor that is a value, not text in a YAML comment. */
+function locateInYaml(
+  lines: readonly string[],
+  raw: string,
+  fromLine: number,
+  fromCol: number,
+): { line: number; col: number } | null {
+  for (const [i, text] of lines.entries()) {
+    if (i < fromLine) continue;
+    const col = text.indexOf(raw, i === fromLine ? fromCol : 0);
+    if (col >= 0 && col < yamlCommentStart(text)) return { line: i, col };
+  }
+  return null;
+}
+
 /** Links written in a note's properties, as Obsidian caches them (`CachedMetadata.frontmatterLinks`,
  *  1.4.0+): a `[[wikilink]]` inside a property's string value, in a text property or any item of a
  *  list property. Obsidian requires the value quoted ("internal links must be surrounded by quotes",
@@ -133,13 +177,10 @@ export function extractPropertyLinks(
       for (const textLine of text.split(/\r?\n/)) {
         for (const m of scanWikilinks(textLine)) {
           const { target, display, heading } = splitWikilink(m.inner);
-          let line = curLine;
-          let col = -1;
-          for (let i = curLine; i < lines.length && col < 0; i++) {
-            col = (lines[i] ?? "").indexOf(m.raw, i === curLine ? curCol : 0);
-            if (col >= 0) line = i;
-          }
-          if (col >= 0) {
+          const found = locateInYaml(lines, m.raw, curLine, curCol);
+          const line = found?.line ?? curLine;
+          const col = found?.col ?? -1;
+          if (found) {
             curLine = line;
             curCol = col + m.raw.length;
           }
