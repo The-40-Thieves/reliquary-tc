@@ -153,7 +153,8 @@ export function linkWarnings(
   const toNotes = targets.filter((t) => t.note);
   const out: ConventionWarning[] = [];
   if (eff.linkStyle)
-    for (const t of distinct(toNotes.filter((x) => x.link.kind === "markdown")))
+    // By syntax, not kind: a Markdown embed of a note (`![a](note.md)`) has kind "embed".
+    for (const t of distinct(toNotes.filter((x) => !isWikiSyntax(x.link))))
       out.push({
         ...base,
         code: "link_not_wikilink",
@@ -174,7 +175,8 @@ export function linkWarnings(
           source: eff.linkDangling.source,
           level: level("dangling"),
         });
-  if (eff.linkParent && parentMissing(eff, path, note, targets))
+  // Only a link to a note can be a parent: an attachment in a parent property is none.
+  if (eff.linkParent && parentMissing(eff, path, note, toNotes))
     out.push({
       ...base,
       code: "link_parent_missing",
