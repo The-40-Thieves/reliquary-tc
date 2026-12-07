@@ -27,6 +27,8 @@ type Sent = {
   legacy?: boolean;
   /** Extra tool arguments, for a caller trying to steer the server through its input. */
   extra?: Record<string, unknown>;
+  /** Sent through call_capability instead of by the tool's own name. */
+  triad?: boolean;
 };
 type Wire = {
   resultType?: string;
@@ -42,13 +44,14 @@ export const newCodec = (): Codec =>
 
 function body(capabilities: object, sent: Sent) {
   const version = sent.legacy ? {} : { [`${META}/protocolVersion`]: MODERN };
+  const input = { vault: "v1", path: NOTE, mode: "overwrite", content: AFTER, ...sent.extra };
   return {
     jsonrpc: "2.0",
     id: 1,
     method: "tools/call",
     params: {
-      name: "write_note",
-      arguments: { vault: "v1", path: NOTE, mode: "overwrite", content: AFTER, ...sent.extra },
+      name: sent.triad ? "call_capability" : "write_note",
+      arguments: sent.triad ? { name: "write_note", args: input } : input,
       _meta: {
         [`${META}/clientInfo`]: { name: "link-client", version: "1" },
         [`${META}/clientCapabilities`]: capabilities,
@@ -60,7 +63,7 @@ function body(capabilities: object, sent: Sent) {
   };
 }
 
-async function post(handler: ReturnType<typeof createMcpHandler>, payload: object, legacy = false) {
+async function post(handler: ReturnType<typeof createMcpHandler>, payload: object, sent: Sent) {
   const response = await handler.fetch(
     new Request("https://example.invalid/mcp", {
       method: "POST",
@@ -68,8 +71,8 @@ async function post(handler: ReturnType<typeof createMcpHandler>, payload: objec
         "content-type": "application/json",
         accept: "application/json, text/event-stream",
         "mcp-method": "tools/call",
-        "mcp-name": "write_note",
-        ...(legacy ? {} : { "mcp-protocol-version": MODERN }),
+        "mcp-name": sent.triad ? "call_capability" : "write_note",
+        ...(sent.legacy ? {} : { "mcp-protocol-version": MODERN }),
       },
       body: JSON.stringify(payload),
     }),
@@ -111,14 +114,14 @@ export function modernCaller(h: Wired, capabilities: object, who: Who = {}, code
         context: () => contextOf(h, who),
         visibility: { grantedScopes: new Set(SCOPES) },
         elicitCodec: codec,
-        facadeMode: "flat",
+        facadeMode: "triad",
         era: mcp.era,
       }),
     { legacy: "stateless" },
   );
   cleanups.push(() => handler.close());
   return async (sent: Sent = {}): Promise<Reply> =>
-    received(await post(handler, body(capabilities, sent), sent.legacy));
+    received(await post(handler, body(capabilities, sent), sent));
 }
 
 /** What a sealed native state says, without the seal. */

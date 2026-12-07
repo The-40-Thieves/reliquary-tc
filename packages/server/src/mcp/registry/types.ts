@@ -180,6 +180,8 @@ export interface CallerContext {
   reviewCaller?: () => ReviewCallerIdentity | undefined;
   /** Request-local delivery decision set by the MCP handler; never approval authority. */
   reviewDeliveryUnavailable?: ApprovalUnavailable | undefined;
+  /** Request-local: this client can be shown a review link prompt. Never approval authority. */
+  reviewLinkPrompt?: true | undefined;
   /** Write provenance: the model/project/agent/machine the client CLAIMED in the request's
    *  `io.reliquary-tc/provenance` `_meta` block. Self-reported and never trusted; stored under
    *  `self_reported`. Set by mcp/server.ts's `tools/call` handler; absent when none was sent. */

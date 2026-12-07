@@ -27,7 +27,7 @@ import {
   type Switch,
   wired,
 } from "./managed-review-live-fixture";
-import { REVIEW_PAGE, type Who } from "./managed-review-status-fixture";
+import { decline, REVIEW_PAGE, type Who } from "./managed-review-status-fixture";
 
 const PROMPT =
   "This change was sent for review. Nothing was changed. " +
@@ -56,7 +56,7 @@ function expectLinkPrompt(got: Reply): void {
   expect(got.asks).toEqual([LINK_KEY]);
   expect(got.result.inputRequests?.[LINK_KEY]?.method).toBe("elicitation/create");
   expect(got.link).toEqual({ mode: "url", url: REVIEW_PAGE, message: PROMPT });
-  expect(Object.keys(got.result).sort()).toEqual(["inputRequests", "resultType"]);
+  expect(Object.keys(got.result).sort()).toEqual(["_meta", "inputRequests", "resultType"]);
   expect(got.state).toBeUndefined();
   expect(got.refused).toBe(false);
 }
@@ -208,12 +208,11 @@ it("takes no answer under the link key as approval while the review is pending",
     { action: "accept", content: { approve: true } },
     { action: "accept", content: { approved: true, review: "approved" } },
     { approve: true },
-    "accept",
   ]) {
-    const got = await send({ inputResponses: { [LINK_KEY]: answer } });
-    expect(got.refused || got.rpcError !== undefined).toBe(true);
-    expect(got.asks).toEqual([]);
+    expectTextRefusal(await send({ inputResponses: { [LINK_KEY]: answer } }));
   }
+  // The SDK drops an answer that is not an object, so the request is a first call again.
+  expectLinkPrompt(await send({ inputResponses: { [LINK_KEY]: "accept" } }));
   expect(noteText(live)).toBe(BEFORE);
   expect(events(live)).toEqual(["requested"]);
 });
@@ -267,7 +266,34 @@ it("still confirms natively when the same caller asks for the form instead", asy
   const done = await send({ requestState: form.state, inputResponses: APPROVED });
   expect(done.refused).toBe(false);
   expect(noteText(live)).toBe(AFTER);
-  expect(events(live)).toEqual(["requested"]);
+  // The write went through the native form. The review it left behind is no longer valid.
+  expect(events(live)).toEqual(["requested", "invalidated"]);
+});
+
+it("sends the same prompt, and takes the same retry, through call_capability", async () => {
+  const { live, send } = await pair(BOTH);
+  expectLinkPrompt(await send({ triad: true }));
+  expectTextRefusal(await send({ triad: true, inputResponses: ACCEPT }));
+  await approve(live);
+  expect((await send({ triad: true, inputResponses: ACCEPT })).refused).toBe(false);
+  expect(noteText(live)).toBe(AFTER);
+  expect(events(live).at(-1)).toBe("execution_completed");
+});
+
+it("answers in text, with no prompt and no form, once the reviewer declined", async () => {
+  const { live, send } = await pair(BOTH);
+  expectLinkPrompt(await send());
+  await decline(live);
+  const got = await send();
+  expect(got.refused).toBe(true);
+  expect(got.asks).toEqual([]);
+  expect(got.state).toBeUndefined();
+  expect(got.text).toContain(
+    "The reviewer declined this change. No new review was requested. Nothing was changed.",
+  );
+  expect(got.wire).not.toContain(REVIEW_PAGE);
+  expect(events(live)).toEqual(["requested", "declined"]);
+  expect(noteText(live)).toBe(BEFORE);
 });
 
 it("shows a second caller no link prompt for the first caller's review", async () => {

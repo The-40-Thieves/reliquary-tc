@@ -48,20 +48,40 @@ export function withReviewNotice(refusal: unknown, notice: unknown): unknown {
   });
 }
 
+function noticeOf(details: Record<string, unknown> | undefined): ReviewNotice | undefined {
+  const notice = (details as Record<symbol, unknown> | undefined)?.[NOTICE];
+  return isReviewNotice(notice) ? notice : undefined;
+}
+
+function leadOf({ earlier, page }: ReviewNotice): string {
+  const requested =
+    page === undefined ? "No new review was requested." : "A new review was requested.";
+  const lead = earlier ? `${EARLIER[earlier]} ${requested}` : "This change was sent for review.";
+  return `${lead} Nothing was changed.`;
+}
+
 /** The paragraph for the refusal text, or undefined when the refusal carries no notice. */
 export function renderReviewNotice(
   details: Record<string, unknown> | undefined,
 ): string | undefined {
-  const notice = (details as Record<symbol, unknown> | undefined)?.[NOTICE];
-  if (!isReviewNotice(notice)) return undefined;
-  const { earlier, page } = notice;
-  const requested =
-    page === undefined ? "No new review was requested." : "A new review was requested.";
-  const lead = earlier ? `${EARLIER[earlier]} ${requested}` : "This change was sent for review.";
-  if (page === undefined) return `${lead} Nothing was changed.`;
+  const notice = noticeOf(details);
+  if (notice === undefined) return undefined;
+  if (notice.page === undefined) return leadOf(notice);
   return (
-    `${lead} Nothing was changed.\nReview page: ${page}\n` +
+    `${leadOf(notice)}\nReview page: ${notice.page}\n` +
     "After the reviewer approves it there, send the identical call again, without an elicit_token. " +
     "A reply in chat is not approval. The token steps below still work as before."
   );
+}
+
+/** What a link prompt shows while this caller's request is pending review: `prompt` is absent
+ * when the notice names no page, and the whole value is undefined without a notice. */
+export function reviewLinkOf(
+  details: Record<string, unknown> | undefined,
+): { prompt?: { url: string; message: string } } | undefined {
+  const notice = noticeOf(details);
+  if (notice === undefined) return undefined;
+  if (notice.page === undefined) return {};
+  const message = `${leadOf(notice)} Open the review page to approve or decline it. Answering this prompt is not approval.`;
+  return { prompt: { url: notice.page, message } };
 }

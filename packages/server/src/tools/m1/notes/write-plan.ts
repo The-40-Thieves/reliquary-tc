@@ -253,7 +253,8 @@ export function isWriteNoteReviewCandidate(
     plan.prevHash !== null &&
     ctx.transport === "http" &&
     (ctx.reviewDeliveryUnavailable === "delivery_unsupported" ||
-      ctx.reviewDeliveryUnavailable === "form_not_declared") &&
+      ctx.reviewDeliveryUnavailable === "form_not_declared" ||
+      ctx.reviewLinkPrompt === true) &&
     ctx.authenticated &&
     ctx.authVerified === true &&
     ctx.vaultBound === true &&
