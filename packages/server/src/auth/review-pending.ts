@@ -1,7 +1,6 @@
-import { createHmac, randomBytes, randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import type { Database } from "../db/types";
-import { managedReviewBaselineMatches } from "../vault/review-baseline";
 import { inspectNoteReviewText } from "../vault/review-text";
 import { type SessionGuard, sessionIsCurrent } from "./as-operator-store";
 import { type RelyingParty, relyingPartyOf } from "./as-passkey";
@@ -9,10 +8,26 @@ import type { ReviewCallerIdentity } from "./as-review-identity";
 import {
   appendReviewAudit,
   commitReviewAuditWith,
-  type ReviewRefusalState,
+  type ReviewExecutionOutcome,
+  type ReviewTerminalState,
   reviewAuditIsApproved,
   reviewAuditIsRequested,
 } from "./review-audit";
+import {
+  type ApprovedReview,
+  EXECUTION_WINDOW_MS,
+  type ExecutionClaim,
+  ReviewExecutions,
+} from "./review-execution";
+import {
+  admissionQuotaExceeded,
+  type PendingReview,
+  type ReviewAdmission,
+  reviewComparisonKey,
+  reviewIsCurrent,
+  samePendingComparison,
+  sameReviewCaller,
+} from "./review-match";
 import {
   advanceReviewCredentialCounter,
   type ReviewPasskeyBinding,
@@ -22,26 +37,9 @@ import { createReviewPasskeyOptions } from "./review-passkey-options";
 import { copyPrepared, type PreparedWriteNoteReview } from "./review-prepared";
 import { TerminalReviewStatuses } from "./review-terminal-status";
 
-const MAX_CALLER_PENDING = 3;
-const MAX_VAULT_PENDING = 10;
 const MAX_PENDING = 50;
 const REVIEW_LIFETIME_MS = 15 * 60_000;
 const DECLINE_COOLDOWN_MS = 2 * 60_000;
-const APPROVED_LIFETIME_MS = 2 * 60_000;
-
-interface Admission {
-  readonly callerSub: string;
-  readonly vault: string;
-  readonly expiresAt: number;
-}
-
-interface PendingReview {
-  readonly reviewId: string;
-  readonly auditId: string;
-  readonly prepared: PreparedWriteNoteReview;
-  readonly createdAt: number;
-  readonly expiresAt: number;
-}
 
 interface ReviewChallenge extends ReviewPasskeyBinding {
   readonly choice: "approve" | "decline";
@@ -67,62 +65,11 @@ function challengeOf(
   });
 }
 
-function sameCaller(a: ReviewCallerIdentity, b: ReviewCallerIdentity): boolean {
-  return (
-    a.callerSub === b.callerSub &&
-    a.clientId === b.clientId &&
-    a.grantId === b.grantId &&
-    a.vault === b.vault &&
-    a.resource === b.resource
-  );
-}
-
 function sameSession(a: Readonly<SessionGuard>, b: Readonly<SessionGuard>): boolean {
   return a.idHash === b.idHash && a.sub === b.sub && a.credentialGen === b.credentialGen;
 }
 
-function reviewIsCurrent(prepared: PreparedWriteNoteReview, now: number): boolean {
-  try {
-    const { currentCaller, caller } = prepared;
-    const current = currentCaller();
-    return (
-      current !== undefined &&
-      sameCaller(current, caller) &&
-      prepared.reviewerIsCurrent(now) &&
-      managedReviewBaselineMatches(prepared.effect)
-    );
-  } catch {
-    return false;
-  }
-}
-
-function admissionQuotaExceeded(
-  admissions: readonly Admission[],
-  copy: PreparedWriteNoteReview,
-): boolean {
-  let callers = 0;
-  let vaults = 0;
-  for (const existing of admissions) {
-    if (existing.callerSub === copy.caller.callerSub) callers++;
-    if (existing.vault === copy.effect.vaultId) vaults++;
-  }
-  return callers >= MAX_CALLER_PENDING || vaults >= MAX_VAULT_PENDING;
-}
-
 const only = (reviewId: string) => (review: PendingReview) => review.reviewId === reviewId;
-
-function samePendingComparison(a: PreparedWriteNoteReview, b: PreparedWriteNoteReview): boolean {
-  return (
-    a.designationId === b.designationId &&
-    a.operatorSub === b.operatorSub &&
-    sameCaller(a.caller, b.caller) &&
-    a.effect.vaultId === b.effect.vaultId &&
-    a.effect.root === b.effect.root &&
-    a.effect.rel === b.effect.rel &&
-    a.effect.before === b.effect.before &&
-    a.effect.after === b.effect.after
-  );
-}
 
 /** Private pending lifecycle. Does not authenticate browser requests,
  * render content or authorize execution. */
@@ -140,13 +87,15 @@ export class PendingReviewStore {
   readonly #declines = new Map<string, number>();
   readonly #declineKey = randomBytes(32);
   readonly #terminal: TerminalReviewStatuses;
+  readonly #executions: ReviewExecutions;
   // Keep only bounded admission metadata through the original review window.
-  #admissions: Admission[] = [];
+  #admissions: ReviewAdmission[] = [];
   #lastNow = 0;
   #closed = false;
 
   constructor(private readonly db: Database) {
     this.#terminal = new TerminalReviewStatuses(db);
+    this.#executions = new ReviewExecutions(db);
   }
 
   isOpenFor(db: Database): boolean {
@@ -154,6 +103,14 @@ export class PendingReviewStore {
   }
 
   add(prepared: PreparedWriteNoteReview, now: number): string | undefined {
+    return this.admit(prepared, now)?.reviewId;
+  }
+
+  /** `created` is false when an identical outstanding review was returned, not a new one. */
+  admit(
+    prepared: PreparedWriteNoteReview,
+    now: number,
+  ): { reviewId: string; created: boolean } | undefined {
     if (this.#closed) return undefined;
     if (!Number.isSafeInteger(now) || now < 0 || !Number.isSafeInteger(now + REVIEW_LIFETIME_MS))
       return undefined;
@@ -165,11 +122,12 @@ export class PendingReviewStore {
       const copy = copyPrepared(prepared);
       if (!copy || !reviewIsCurrent(copy, now)) return undefined;
       if (this.#declines.size && this.#declines.has(this.#comparisonKey(copy))) return undefined;
+      if (this.#executions.holds(copy)) return undefined;
       for (const existing of this.#pending.values()) {
         if (!samePendingComparison(existing.prepared, copy)) continue;
         return existing.prepared.operationFingerprint === copy.operationFingerprint &&
           this.#currentStatus(existing)
-          ? existing.reviewId
+          ? { reviewId: existing.reviewId, created: false }
           : undefined;
       }
       if (this.#admissions.length >= MAX_PENDING) return undefined;
@@ -197,7 +155,7 @@ export class PendingReviewStore {
         vault: copy.effect.vaultId,
         expiresAt: now + REVIEW_LIFETIME_MS,
       });
-      return reviewId;
+      return { reviewId, created: true };
     } catch {
       return undefined;
     }
@@ -353,8 +311,11 @@ export class PendingReviewStore {
       const review = this.#pending.get(reviewId);
       const caller = currentCaller();
       if (!caller) return undefined;
-      if (!review) return this.#terminal.status(reviewId, caller, now);
-      if (!sameCaller(caller, review.prepared.caller)) return undefined;
+      if (!review)
+        return (
+          this.#executions.status(reviewId, caller) ?? this.#terminal.status(reviewId, caller, now)
+        );
+      if (!sameReviewCaller(caller, review.prepared.caller)) return undefined;
       return this.#currentStatus(review);
     } catch {
       return undefined;
@@ -467,7 +428,7 @@ export class PendingReviewStore {
     verified: VerifiedAssertion,
     current: number,
   ): boolean {
-    const until = current + (choice === "approve" ? APPROVED_LIFETIME_MS : DECLINE_COOLDOWN_MS);
+    const until = current + (choice === "approve" ? EXECUTION_WINDOW_MS : DECLINE_COOLDOWN_MS);
     if (!Number.isSafeInteger(until)) return false;
     const comparison = choice === "decline" ? this.#comparisonKey(review.prepared) : undefined;
     try {
@@ -563,7 +524,7 @@ export class PendingReviewStore {
     if (!review) return false;
     try {
       const caller = currentCaller();
-      if (!caller || !sameCaller(caller, review.prepared.caller)) return false;
+      if (!caller || !sameReviewCaller(caller, review.prepared.caller)) return false;
     } catch {
       return false;
     }
@@ -622,29 +583,67 @@ export class PendingReviewStore {
     this.#declines.clear();
     this.#declineKey.fill(0);
     this.#terminal.close();
-    return this.invalidateAll(Number.isSafeInteger(now) && now >= 0 ? now : this.#lastNow);
+    const at = Number.isSafeInteger(now) && now >= 0 ? now : this.#lastNow;
+    // An execution still open ends as uncertain, never as a reusable approval.
+    const unavailable = this.#executions.abandon(Math.max(at, this.#lastNow));
+    const count = this.invalidateAll(at);
+    if (unavailable) throw new Error("review audit unavailable");
+    return count;
+  }
+
+  #approvedFor(request: PreparedWriteNoteReview): ApprovedReview | undefined {
+    if (this.#closed) return undefined;
+    for (const review of this.#pending.values()) {
+      const approval = this.#approved.get(review.reviewId);
+      if (
+        approval &&
+        review.prepared.operationFingerprint === request.operationFingerprint &&
+        samePendingComparison(review.prepared, request)
+      )
+        return { review, approval, session: this.#sessions.get(review.reviewId) };
+    }
+    return undefined;
+  }
+
+  /** Claim the caller's approved review for one execution, when the caller resends the identical
+   * call. The review leaves the pending state in this same step. Nothing here performs the effect. */
+  claimExecution(prepared: PreparedWriteNoteReview, now: number): ExecutionClaim | undefined {
+    if (this.#closed) return undefined;
+    try {
+      const request = copyPrepared(prepared);
+      if (!request) return undefined;
+      const { caller } = request;
+      const at = this.#at(now, (review) => sameReviewCaller(review.prepared.caller, caller));
+      const claim = this.#executions.claim(request, at, () => this.#approvedFor(request));
+      if (claim) this.#discard(claim.reviewId);
+      return claim;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Record how a claimed execution ended. Only a recorded outcome is reported as itself: an
+   * unknown claim or an unavailable audit log is uncertain, and the latter closes the store. */
+  finishExecution(
+    claim: ExecutionClaim,
+    outcome: ReviewExecutionOutcome,
+    now: number,
+  ): ReviewExecutionOutcome {
+    const at = Number.isSafeInteger(now) && now >= 0 ? this.#clock(now) : this.#lastNow;
+    const done = this.#executions.finish(claim, outcome, at);
+    if (!done) return "uncertain";
+    if (done.recorded) this.#rememberTerminal(done.review, done.outcome, done.at);
+    else
+      try {
+        this.close(at);
+      } catch {
+        // Closed either way. Startup recovery settles a history the log could not finish.
+      }
+    return done.outcome;
   }
 
   #comparisonKey(prepared: PreparedWriteNoteReview): string {
-    const { caller, effect, designationId, operatorSub } = prepared;
-    return createHmac("sha256", this.#declineKey)
-      .update(
-        JSON.stringify([
-          designationId,
-          operatorSub,
-          caller.callerSub,
-          caller.clientId,
-          caller.grantId,
-          caller.vault,
-          caller.resource,
-          effect.vaultId,
-          effect.root,
-          effect.rel,
-          effect.before,
-          effect.after,
-        ]),
-      )
-      .digest("base64url");
+    return reviewComparisonKey(this.#declineKey, prepared);
   }
 
   #discard(reviewId: string): void {
@@ -654,7 +653,7 @@ export class PendingReviewStore {
     this.#sessions.delete(reviewId);
   }
 
-  #rememberTerminal(review: PendingReview, state: ReviewRefusalState, now: number): void {
+  #rememberTerminal(review: PendingReview, state: ReviewTerminalState, now: number): void {
     if (!this.#closed)
       this.#terminal.remember(
         review.reviewId,
