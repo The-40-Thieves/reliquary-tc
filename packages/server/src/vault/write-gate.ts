@@ -12,7 +12,7 @@ import { contentHash } from "./paths";
 export type NoteWriteGate = {
   check(abs: string, text: string): void;
   origin?(destRel: string, srcRel: string): void;
-  proved?(rel: string): void;
+  proved?: typeof noteReadProof;
   wrote?(abs: string): void;
 };
 

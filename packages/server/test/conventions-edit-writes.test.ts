@@ -245,7 +245,7 @@ describe("restore_note, the warn-only write", () => {
 });
 
 describe("what a caller with a narrow read ACL learns", () => {
-  const SECRET = "TOPSECRET body\n";
+  const HIDDEN = "UNREADABLE-MARKER body\n";
   const append = (v: TestVault) =>
     v.call("append_note", { vault: "test", path: NOTE, content: "more\n" });
 
@@ -254,13 +254,13 @@ describe("what a caller with a narrow read ACL learns", () => {
     for (const level of ["block", "warn"] as const)
       await vault(
         level,
-        { [NOTE]: SECRET },
+        { [NOTE]: HIDDEN },
         async (v) => {
           const r = await append(v);
           expect(r.ok).toBe(true);
           expect(flagsOf(r)).toEqual([]);
-          expect(JSON.stringify(r)).not.toContain("TOPSECRET");
-          expect(JSON.stringify(r)).not.toContain(contentHash(SECRET));
+          expect(JSON.stringify(r)).not.toContain("UNREADABLE-MARKER");
+          expect(JSON.stringify(r)).not.toContain(contentHash(HIDDEN));
           expect(v.read(NOTE)).toContain("more");
         },
         { acl },
