@@ -230,10 +230,22 @@ function mergeLinks(eff: EffectiveConventions, layer: ConventionsLayer): void {
   }
 }
 
+/** The read-before-edit rule, nearest layer winning. */
+function mergeEdits(eff: EffectiveConventions, layer: ConventionsLayer): void {
+  const source = layer.path;
+  if (layer.editPrevHash !== undefined)
+    eff.editPrevHash = layer.editPrevHash ? { source } : undefined;
+  for (const [rule, level] of Object.entries(layer.editSeverity ?? {})) {
+    eff.editSeverity ??= Object.create(null) as Record<string, SourcedSeverity>;
+    setSeverity(eff.editSeverity, rule, level, source);
+  }
+}
+
 function mergeLayer(eff: EffectiveConventions, layer: ConventionsLayer): void {
   const source = layer.path;
   mergeNaming(eff, layer);
   mergeLinks(eff, layer);
+  mergeEdits(eff, layer);
   if (layer.placement) {
     eff.placement ??= Object.create(null) as Record<string, SourcedValues>;
     for (const [type, folders] of Object.entries(layer.placement))
