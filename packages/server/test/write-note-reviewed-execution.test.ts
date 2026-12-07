@@ -432,17 +432,22 @@ it("claims nothing once the note has changed since the approval", () =>
     expect(events(f)).toEqual(["requested", "approved", "invalidated"]);
   }));
 
+/** The claim is spent as failed and nothing the governed writer does has happened. */
+function expectFailedUnwritten(f: Fixture, onDisk: string): void {
+  expect(vault.read(f.rel)).toBe(onDisk);
+  expect(snapshots(f.rel)).toBe(0);
+  expect(reindexed).toEqual([]);
+  expect(f.calls.finish).toEqual(["failed"]);
+  expect(events(f)).toEqual([...STARTED, "execution_failed"]);
+}
+
 it("fails without writing when the note changes after the claim", () =>
   withReview(async (f) => {
     const { refusal } = await approved(f);
     hooks.afterClaim = () => vault.write(f.rel, ELSEWHERE);
     const error = expectRefused(await send(f));
     expect(error.message).toBe(refusal.message);
-    expect(vault.read(f.rel)).toBe(ELSEWHERE);
-    expect(snapshots(f.rel)).toBe(0);
-    expect(reindexed).toEqual([]);
-    expect(f.calls.finish).toEqual(["failed"]);
-    expect(events(f)).toEqual([...STARTED, "execution_failed"]);
+    expectFailedUnwritten(f, ELSEWHERE);
     hooks.afterClaim = undefined;
     expectRefused(await send(f));
     expect(f.calls.finish).toEqual(["failed"]);
@@ -454,14 +459,10 @@ it("fails with the ordinary error when the write is refused before the effect ma
     hooks.afterClaim = () => {
       gate.refuse = true;
     };
-    const result = await send(f, { idempotencyKeyHeader: undefined });
+    const result = await send(f);
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error.message).toBe("fixture write gate refusal");
-    expect(vault.read(f.rel)).toBe(BEFORE);
-    expect(snapshots(f.rel)).toBe(0);
-    expect(reindexed).toEqual([]);
-    expect(f.calls.finish).toEqual(["failed"]);
-    expect(events(f)).toEqual([...STARTED, "execution_failed"]);
+    expectFailedUnwritten(f, BEFORE);
   }));
 
 function expectUncertain(result: ToolResult): void {
