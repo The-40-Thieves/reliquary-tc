@@ -122,7 +122,8 @@ function writeConfig(site: Site, sw: Switches): void {
 /** Write the config, set or clear the deployment marker, and start the server from the file. */
 export async function boot(site: Site, sw: Switches) {
   writeConfig(site, sw);
-  if (sw.marker !== undefined) vi.stubEnv(MARKER, sw.marker);
+  // Always stubbed: an absent marker is removed, so one set in the environment is not inherited.
+  vi.stubEnv(MARKER, sw.marker);
   const config = resolveServeConfig(site.configPath);
   // The one departure from the file: any free port, read back from the listener boot binds.
   config.transports.http.port = 0;
