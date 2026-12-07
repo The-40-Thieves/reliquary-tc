@@ -14,6 +14,7 @@ import { err, ReliquaryTcError } from "@the-40-thieves/reliquary-tc-shared";
 import { noteQualityWarningFor } from "../../../experiential/note-quality";
 import { assessPoison } from "../../../experiential/poison";
 import type { ToolDefinition } from "../../../mcp/registry";
+import { withReviewNotice } from "../../../mcp/review-notice";
 import { frontmatterFallbackSink } from "../../../util/errors";
 import { enforceMemoryDefenseOnNoteWrite, MEMORY_DEFENSE_OFF } from "../../../util/memory-defense";
 import { resolveResponseFormat } from "../../../util/response-format";
@@ -169,12 +170,15 @@ export function createWriteNoteTool(
             reviewedExecution &&
             executeReviewedWrite(reviewedExecution, { plan, input, ctx }, error, write);
           if (reviewed) return reviewed.result;
+          let notice: unknown;
           try {
             if (onConfirmationRequired)
-              observeWriteNoteConfirmation(onConfirmationRequired, plan, input, ctx);
+              notice = observeWriteNoteConfirmation(onConfirmationRequired, plan, input, ctx);
           } catch {
             // Private preparation failure must not alter the native refusal.
           }
+          // Text for the caller only. The refusal stays a refusal, with or without a notice.
+          throw withReviewNotice(error, notice);
         }
         throw error;
       }

@@ -44,6 +44,8 @@ const DECLINED =
   "The reviewer declined this change. No new review was requested. Nothing was changed.";
 const EXPIRED = `The earlier review of this change expired. A new review was requested. ${HOW}`;
 const INVALID = `The earlier review of this change is no longer valid. A new review was requested. ${HOW}`;
+const GONE =
+  "The earlier review of this change is no longer valid. No new review was requested. Nothing was changed.";
 const OFF = { ...ON, marker: undefined };
 
 type Reply = Awaited<ReturnType<Awaited<ReturnType<typeof caller>>>>;
@@ -129,6 +131,17 @@ it("tells the caller the earlier review is no longer valid after the note change
   expect(again.text).toBe(withNotice(await ordinary(), INVALID));
   expect(events(live)).toEqual(["requested", "invalidated", "requested"]);
   expect(outstanding(live)).toHaveLength(1);
+});
+
+it("says the earlier review is no longer valid, and no more, once the designation is gone", async () => {
+  const { live, send, ordinary } = await pair();
+  await send();
+  live.history.prepare("UPDATE reviewer_designations SET revoked_at = ?").run(Date.now());
+  const again = await send();
+  expect(again.text).toBe(withNotice(await ordinary(), GONE));
+  expect(again.text).not.toContain(REVIEW_PAGE);
+  expect(events(live)).toEqual(["requested", "invalidated"]);
+  expect((await send()).text).toBe(again.text);
 });
 
 it("executes the identical resend after approval and says nothing about review", async () => {

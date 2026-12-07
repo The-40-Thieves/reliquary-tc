@@ -1,0 +1,67 @@
+// What a caller is told about its own managed review, carried from review admission to the
+// refusal text. Information only: nothing here, and no reply to it, is an approval.
+import { ReliquaryTcError } from "@the-40-thieves/reliquary-tc-shared";
+
+/** A symbol key: no request, stored record or JSON value can carry it, and it is never serialized,
+ * so the refusal a client receives keeps the same structured details. */
+const NOTICE = Symbol("managedReviewNotice");
+const REVIEW_PATH = "/oauth/review";
+const EARLIER = {
+  declined: "The reviewer declined this change.",
+  expired: "The earlier review of this change expired.",
+  invalidated: "The earlier review of this change is no longer valid.",
+} as const;
+
+export type EarlierReview = keyof typeof EARLIER;
+
+/** `page` is set only while this caller's own request is pending review. */
+export type ReviewNotice = Readonly<{ earlier?: EarlierReview; page?: string }>;
+
+/** The review page of an issuer: its origin and one fixed path, the same for every review. */
+export function reviewPageOf(issuer: string): string | undefined {
+  try {
+    const { protocol, origin } = new URL(issuer);
+    return protocol === "https:" || protocol === "http:" ? `${origin}${REVIEW_PATH}` : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function isReviewNotice(value: unknown): value is ReviewNotice {
+  if (typeof value !== "object" || value === null) return false;
+  const { earlier, page } = value as Record<string, unknown>;
+  if (earlier !== undefined && !(typeof earlier === "string" && Object.hasOwn(EARLIER, earlier)))
+    return false;
+  if (page !== undefined && !(typeof page === "string" && reviewPageOf(page) === page))
+    return false;
+  return earlier !== undefined || page !== undefined;
+}
+
+/** The same refusal, carrying the notice. Anything that is not a notice leaves it untouched. */
+export function withReviewNotice(refusal: unknown, notice: unknown): unknown {
+  if (!(refusal instanceof ReliquaryTcError) || refusal.code !== "elicit_required") return refusal;
+  if (!isReviewNotice(notice)) return refusal;
+  const carried = Object.freeze({ earlier: notice.earlier, page: notice.page });
+  return new ReliquaryTcError(refusal.code, refusal.message, {
+    ...refusal.details,
+    [NOTICE]: carried,
+  });
+}
+
+/** The paragraph for the refusal text, or undefined when the refusal carries no notice. */
+export function renderReviewNotice(
+  details: Record<string, unknown> | undefined,
+): string | undefined {
+  const notice = (details as Record<symbol, unknown> | undefined)?.[NOTICE];
+  if (!isReviewNotice(notice)) return undefined;
+  const { earlier, page } = notice;
+  const requested =
+    page === undefined ? "No new review was requested." : "A new review was requested.";
+  const lead = earlier ? `${EARLIER[earlier]} ${requested}` : "This change was sent for review.";
+  if (page === undefined) return `${lead} Nothing was changed.`;
+  return (
+    `${lead} Nothing was changed.\nReview page: ${page}\n` +
+    "After the reviewer approves it there, send the identical call again, without an elicit_token. " +
+    "A reply in chat is not approval. The token steps below still work as before."
+  );
+}

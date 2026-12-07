@@ -80,20 +80,24 @@ it("executes the approved identical resend and records the completed execution",
   expect(events(h).filter((event) => event === "execution_started")).toHaveLength(1);
 });
 
-it("answers the admitting call exactly as a server without the feature does", async () => {
+/** The refusal as it is serialized for a client. The private review notice is not part of it. */
+const sent = (refusal: ReturnType<typeof refused>) => JSON.parse(JSON.stringify(refusal));
+
+it("serializes the admitting call's refusal exactly as a server without the feature does", async () => {
   const plain = await wired({ ...ON, marker: undefined });
   const live = await wired(ON);
   const expected = refused(await send({ ...plain, sub: live.sub }));
   const admitted = refused(await send(live));
   expect(events(live)).toEqual(["requested"]);
   expect(admitted.message).toBe(expected.message);
-  expect(admitted).toEqual(expected);
+  expect(JSON.stringify(admitted)).toBe(JSON.stringify(expected));
+  expect(sent(admitted)).toEqual(expected);
 });
 
 it("neither admits nor claims once the review service has closed", async () => {
   const h = await wired(ON);
   addNote(h, "later.md");
-  const first = refused(await send(h));
+  const first = sent(refused(await send(h)));
   await approve(h);
   owned.held = false;
   expect(refused(await send(h))).toEqual(first);
@@ -148,6 +152,7 @@ function recorded(sw: Switch) {
     ),
     store: {
       admit: vi.fn<Store["admit"]>(() => ({ reviewId: "review", created: true })),
+      status: vi.fn<Store["status"]>(() => undefined),
       claimExecution: vi.fn<Store["claimExecution"]>(() => state.claim),
       finishExecution: vi.fn<Store["finishExecution"]>(() => "completed"),
     },

@@ -14,6 +14,7 @@ import {
   shellQuote,
 } from "./elicit-command";
 import { sanitizeDisplayText } from "./elicit-form";
+import { renderReviewNotice } from "./review-notice";
 
 // THE-823: real MCP clients drop `structuredContent` on an isError result and render the text block
 // alone, so `details.issues` (the Zod issue array `err.validation` / parseInput attach — see
@@ -210,7 +211,13 @@ function renderElicitInstruction(details: Record<string, unknown> | undefined): 
  *  the error's entire detail line. THE-1082 (GH #945): `elicit_required` gets its own instruction
  *  block (above) instead — it has neither `issues` nor a vault hint to fall through to. */
 export function formatErrorDetail(error: ErrorJSON): string | undefined {
-  if (error.code === "elicit_required") return renderElicitInstruction(error.details);
+  if (error.code === "elicit_required") {
+    // Leads the instruction; absent unless review admission attached it for this very call.
+    const instruction = renderElicitInstruction(error.details);
+    const review = renderReviewNotice(error.details);
+    if (review === undefined) return instruction;
+    return instruction === undefined ? review : `${review}\n${instruction}`;
+  }
   // replay_drift has no field detail to render; clients show the text block alone, so the fix
   // (request a fresh confirmation, never resubmit the old token) has to be in it.
   if (error.code === "replay_drift") return error.recovery;
