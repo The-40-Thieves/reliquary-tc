@@ -10,7 +10,7 @@
 // could use to act on it (the caller decides). Notes Obsidian's Excluded files hides from the index
 // are never the SUBJECT of a proposal, but they still count as link sources and targets.
 
-import type { FolderAcl } from "../../../acl";
+import { type FolderAcl, globPredicate } from "../../../acl";
 import { tableExists } from "../../../db/introspect";
 import type { Database } from "../../../db/types";
 import { readLatestGapReport } from "../../../experiential/gaps";
@@ -38,6 +38,7 @@ import { openContradictionsForPaths } from "./retrieval-runtime";
 import { isGeneratedWikiPath, rawPathFilter, WIKI_INDEX_FILE, WIKI_LOG_FILE } from "./wiki-folder";
 import { inspectGenerated } from "./wiki-generated-seal";
 import { type ConventionsScan, conventionsScanSteps } from "./wiki-lint-conventions";
+import { type IndexTarget, indexNoteFinder, linkFromIndexArgs } from "./wiki-lint-orphan-fix";
 
 export const LINT_CHECKS = [
   "generated_pages",
@@ -92,6 +93,10 @@ export interface LintInput {
   minSimilarity?: number | undefined;
   /** Cap on notes whose vectors are compared pairwise (the pass is O(n^2)). */
   maxNotes: number;
+  /** Orphans check only: find_orphans' `exclude` and `ignore_link_sources` globs. */
+  orphans?:
+    | { exclude?: string[] | undefined; ignoreLinkSources?: string[] | undefined }
+    | undefined;
 }
 
 export interface LintEnv {
@@ -170,6 +175,33 @@ function exactChunkPeers(
     )
     .all(vaultId, path) as Array<{ path: string }>;
   return rows.map((r) => r.path).filter(ok);
+}
+
+const ORPHAN_DETAIL = "No other note links to this page (a link in a property counts).";
+
+/** The orphan proposal: a ready patch_note call on the folder's index note when there is one the
+ *  caller may read, else suggest_links. */
+function orphanProposal(vaultId: string, p: string, index: IndexTarget | undefined): Proposal {
+  const args = index ? linkFromIndexArgs(vaultId, p, index) : undefined;
+  if (index === undefined || args === undefined)
+    return {
+      kind: "orphan",
+      subject: p,
+      detail: ORPHAN_DETAIL,
+      suggested_action:
+        "Link it from a related page or an index note; suggest_links lists candidates from the link graph.",
+      tool: "suggest_links",
+      tool_args: { vault: vaultId, path: p },
+    };
+  return {
+    kind: "orphan",
+    subject: p,
+    related: [index.path],
+    detail: ORPHAN_DETAIL,
+    suggested_action: `Link it from its folder's index note, ${index.path}: the patch_note call in tool_args appends the link. If another page fits better, suggest_links lists candidates.`,
+    tool: "patch_note",
+    tool_args: args,
+  };
 }
 
 /** `signal` is the caller's abort (the request's, or the scheduler's at shutdown): the scans check it
@@ -269,19 +301,34 @@ export async function runWikiLint(
 
   await run("orphans", async () => {
     const orphans = (
-      await drainYielding(scanOrphansSteps(scope, warnings, { folder }), signal)
+      await drainYielding(
+        scanOrphansSteps(scope, warnings, {
+          folder,
+          exclude: input.orphans?.exclude,
+          ignoreLinkSources: input.orphans?.ignoreLinkSources,
+        }),
+        signal,
+      )
     ).filter(subjectOk);
+    if (orphans.length === 0) return undefined;
+    const ignored = (input.orphans?.ignoreLinkSources ?? []).map((g) =>
+      globPredicate(g, env.caseInsensitive ?? false),
+    );
+    const indexOf = indexNoteFinder({
+      notes: await drainYielding(readableNotesSteps(env.root, env.acl, env.grantedScopes), signal),
+      patchable: (p) =>
+        !isGeneratedWikiPath(p, env.wikiFolders ?? env.wikiFolder, env.caseInsensitive) &&
+        !isRaw(p) &&
+        !ignored.some((match) => match(p)),
+      root: env.root,
+      refusals: warnings.refusals,
+    });
+    // Only the proposals that are kept get an index lookup; the rest are cut by the cap.
     push(
       "orphan",
-      orphans.map((p) => ({
-        kind: "orphan" as const,
-        subject: p,
-        detail: "No other note links to this page (a link in a property counts).",
-        suggested_action:
-          "Link it from a related page or an index note; suggest_links lists candidates from the link graph.",
-        tool: "suggest_links",
-        tool_args: { vault: input.vaultId, path: p },
-      })),
+      orphans.map((p, i) =>
+        orphanProposal(input.vaultId, p, i < input.limitPerCheck ? indexOf(p) : undefined),
+      ),
     );
     return undefined;
   });

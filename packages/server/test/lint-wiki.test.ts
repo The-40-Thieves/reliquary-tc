@@ -140,7 +140,11 @@ describe("lint_wiki: one proposal per problem in a fixture vault", () => {
   it("orphan: only the page nothing links to, and never an excluded or denied one", async () => {
     const d = await fixture().data("lint_wiki", {});
     expect(byKind(d, "orphan").map((p) => p.subject)).toEqual(["wiki/Lonely.md"]);
-    expect(byKind(d, "orphan")[0]).toMatchObject({ tool: "suggest_links" });
+    // wiki/Index.md is this folder's hand-written index (the fixture vault has no wiki folder).
+    expect(byKind(d, "orphan")[0]).toMatchObject({
+      tool: "patch_note",
+      tool_args: { path: "wiki/Index.md" },
+    });
   });
 
   it("unresolved_link: grouped per missing target, property links included", async () => {
