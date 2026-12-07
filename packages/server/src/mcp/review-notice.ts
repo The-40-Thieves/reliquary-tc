@@ -6,11 +6,29 @@ import { ReliquaryTcError } from "@the-40-thieves/reliquary-tc-shared";
  * so the refusal a client receives keeps the same structured details. */
 const NOTICE = Symbol("managedReviewNotice");
 const REVIEW_PATH = "/oauth/review";
-export type EarlierReview = "declined" | "expired" | "invalidated";
+/** How this caller's earlier review of the same call ended. */
+export type EarlierReview =
+  | "declined"
+  | "expired"
+  | "invalidated"
+  | "failed"
+  | "completed"
+  | "uncertain";
 const EARLIER: ReadonlyMap<string, string> = new Map<EarlierReview, string>([
   ["declined", "The reviewer declined this change."],
   ["expired", "The earlier review of this change expired."],
   ["invalidated", "The earlier review of this change is no longer valid."],
+  ["failed", "The reviewed write of this change failed before anything was written."],
+]);
+/** Outcomes that are the whole notice. No review is pending after one, so it never names a page,
+ * and neither may say that nothing was changed. */
+const SETTLED: ReadonlyMap<string, string> = new Map<EarlierReview, string>([
+  ["completed", "This change was already applied after review. No new review was requested."],
+  [
+    "uncertain",
+    "The reviewed write of this change did not record its result, so the note may or may not have " +
+      "changed. No new review was requested. Read the note before sending this change again.",
+  ],
 ]);
 
 /** `page` is set only while this caller's own request is pending review. */
@@ -29,6 +47,7 @@ export function reviewPageOf(issuer: string): string | undefined {
 function isReviewNotice(value: unknown): value is ReviewNotice {
   if (typeof value !== "object" || value === null) return false;
   const { earlier, page } = value as Record<string, unknown>;
+  if (typeof earlier === "string" && SETTLED.has(earlier)) return page === undefined;
   if (earlier !== undefined && !(typeof earlier === "string" && EARLIER.has(earlier))) return false;
   if (page !== undefined && !(typeof page === "string" && reviewPageOf(page) === page))
     return false;
@@ -52,6 +71,8 @@ function noticeOf(details: Record<string, unknown> | undefined): ReviewNotice | 
 }
 
 function leadOf({ earlier, page }: ReviewNotice): string {
+  const settled = earlier && SETTLED.get(earlier);
+  if (settled) return settled;
   const requested =
     page === undefined ? "No new review was requested." : "A new review was requested.";
   const told = earlier && EARLIER.get(earlier);

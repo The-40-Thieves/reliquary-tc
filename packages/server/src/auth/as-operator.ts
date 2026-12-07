@@ -92,6 +92,9 @@ export interface AsOperatorDeps {
   registry?: Pick<AuthRegistry, "health" | "revoke">;
   /** Writes the audit row of a completed reset. Absent: none is written. */
   audit?: (eventType: string) => Promise<void>;
+  /** Told after a sign-out or a credential reset has ended browser sessions. It learns nothing
+   *  else and decides nothing here: the sessions are already gone, and a throw is ignored. */
+  sessionsEnded?: () => void;
 }
 
 /** A one-time token of at least SETUP_TOKEN_MIN_LENGTH characters in `env[name]`, else undefined. */
@@ -155,6 +158,13 @@ export function mountAsOperator(app: Hono, deps: AsOperatorDeps): void {
   const env = deps.env ?? process.env;
   const clientIp = deps.clientIp ?? socketClientIp;
   const log = deps.log ?? defaultLog;
+  const sessionsEnded = (): void => {
+    try {
+      deps.sessionsEnded?.();
+    } catch {
+      // The sessions are gone whatever the listener did; the request finishes as it would.
+    }
+  };
   const passwords: PasswordHasher = deps.passwords ?? {
     hash: hashPassword,
     verify: verifyPassword,
@@ -365,6 +375,7 @@ export function mountAsOperator(app: Hono, deps: AsOperatorDeps): void {
       if (!tokenValid(c, "logout", form.get("csrf") ?? "", session)) return forbidden(c);
       const id = presentedSession(c);
       if (id !== undefined) deleteSession(db, id);
+      sessionsEnded();
       log("operator logout");
     }
     clearSession(c);
@@ -509,6 +520,7 @@ export function mountAsOperator(app: Hono, deps: AsOperatorDeps): void {
       if (e instanceof ResetTokenBurnedError) return setupClosed(c);
       throw e;
     }
+    sessionsEnded();
     const pending = reset.revocationPending === true;
     if (deps.audit !== undefined) await deps.audit("auth_credentials_reset");
     log(

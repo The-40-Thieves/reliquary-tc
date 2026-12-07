@@ -127,7 +127,7 @@ export interface HttpAppOptions {
   /** Internal browser composition seam for the managed lifecycle. */
   privateReviewBrowser?: PrivateReviewBrowserOptions;
   /** The operator routes' revocation registry and reset audit (`auth.as`); `wireTransports` supplies both. */
-  operator?: Pick<AsOperatorDeps, "registry" | "audit">;
+  operator?: Pick<AsOperatorDeps, "registry" | "audit" | "sessionsEnded">;
   /** The server's cache directory: where the per-server secret that keys the HITL codec lives
    *  (`auth/server-secret.ts`). `wireTransports` always supplies it; absent -> a per-process random
    *  secret, so confirmations do not survive a restart or cross processes. */
