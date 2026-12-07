@@ -257,13 +257,19 @@ it("accepts no native answer for a request it answered with a link prompt", asyn
   expect(events(live)).toEqual(["requested"]);
 });
 
-it("still confirms natively when the same caller asks for the form instead", async () => {
+/** A caller shown the link prompt, who then asks for the same write declaring form prompts only. */
+async function linkThenForm() {
   const live = await wired(ON);
   const codec = newCodec();
   const send = modernCaller(live, BOTH, {}, codec);
   expectLinkPrompt(await send());
   const form = await modernCaller(live, FORM_ONLY, {}, codec)();
   expectNativeForm(form);
+  return { live, send, form };
+}
+
+it("still confirms natively when the same caller asks for the form instead", async () => {
+  const { live, send, form } = await linkThenForm();
   const done = await send({ requestState: form.state, inputResponses: APPROVED });
   expect(done.refused).toBe(false);
   expect(noteText(live)).toBe(AFTER);
@@ -272,11 +278,7 @@ it("still confirms natively when the same caller asks for the form instead", asy
 });
 
 it("treats a link answer beside a native state or a native answer as a native round", async () => {
-  const live = await wired(ON);
-  const codec = newCodec();
-  const send = modernCaller(live, BOTH, {}, codec);
-  expectLinkPrompt(await send());
-  const form = await modernCaller(live, FORM_ONLY, {}, codec)();
+  const { live, send, form } = await linkThenForm();
   // Neither request is fresh for review, so each gets the native form and not the review refusal.
   expectNativeForm(await send({ requestState: form.state, inputResponses: ACCEPT }));
   expectNativeForm(await send({ inputResponses: { ...APPROVED, ...ACCEPT } }));
