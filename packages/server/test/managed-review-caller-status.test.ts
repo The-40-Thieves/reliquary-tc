@@ -24,43 +24,23 @@ import {
   caller,
   decline,
   designate,
+  GONE,
+  HOW,
+  OFF,
+  pair,
   REVIEW_PAGE,
   reviewAddresses,
+  SENT,
+  structured,
   type Who,
+  withNotice,
 } from "./managed-review-status-fixture";
 import { preparedReviewFixture } from "./review-fixture";
 
-const HOW =
-  `Nothing was changed.\nReview page: ${REVIEW_PAGE}\n` +
-  "After the reviewer approves it there, send the identical call again, without an elicit_token. " +
-  "A reply in chat is not approval. The token steps below still work as before.";
-const SENT = `This change was sent for review. ${HOW}`;
 const DECLINED =
   "The reviewer declined this change. No new review was requested. Nothing was changed.";
 const EXPIRED = `The earlier review of this change expired. A new review was requested. ${HOW}`;
 const INVALID = `The earlier review of this change is no longer valid. A new review was requested. ${HOW}`;
-const GONE =
-  "The earlier review of this change is no longer valid. No new review was requested. Nothing was changed.";
-const OFF = { ...ON, marker: undefined };
-
-type Reply = Awaited<ReturnType<Awaited<ReturnType<typeof caller>>>>;
-
-/** The ordinary refusal with one paragraph added under its first line, and nothing else moved. */
-function withNotice(plain: Reply, notice: string): string {
-  const [head, ...rest] = plain.text.split("\n");
-  return [head, notice, ...rest].join("\n");
-}
-
-const structured = (reply: Reply): string =>
-  JSON.stringify(JSON.parse(reply.wire).structuredContent);
-
-/** A live server and an ordinary one, answering the same caller. */
-async function pair(sw: Switch = ON, who: Who = {}) {
-  const live = await wired(sw);
-  const plain = await wired(OFF);
-  const ordinary = await caller({ ...plain, sub: live.sub }, who);
-  return { live, send: await caller(live, who), ordinary };
-}
 
 it("tells the caller its change was sent for review and how to continue", async () => {
   const { live, send, ordinary } = await pair();
