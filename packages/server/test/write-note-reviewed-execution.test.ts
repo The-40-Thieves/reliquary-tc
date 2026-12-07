@@ -29,6 +29,17 @@ vi.mock("../src/vault/write-gate", async (original) => {
   return { ...actual, preflightNoteWrite };
 });
 
+// Records what the tool hands the governed writer on each write.
+const governed = vi.hoisted(() => ({ writes: [] as unknown[] }));
+vi.mock("../src/vault/persist-note", async (original) => {
+  const actual = await original<typeof import("../src/vault/persist-note")>();
+  const persistGovernedNote: typeof actual.persistGovernedNote = (db, deps, params) => {
+    governed.writes.push(params);
+    return actual.persistGovernedNote(db, deps, params);
+  };
+  return { ...actual, persistGovernedNote };
+});
+
 const NOW = 1_800_000_000_000;
 const BEFORE = "# Meeting agenda\n";
 const AFTER = "# Revised agenda\n";
@@ -271,6 +282,25 @@ it("writes exactly the reviewed bytes once when the approved call is resent", ()
     expect(status?.state).toBe("completed");
   }));
 
+it("hands the governed writer the reviewed replacement and the expected prior version", () =>
+  withReview(async (f) => {
+    await approved(f);
+    governed.writes.length = 0;
+    expect((await send(f)).ok).toBe(true);
+    expect(governed.writes).toEqual([
+      expect.objectContaining({
+        expectedBefore: contentHash(BEFORE),
+        expectedExactReplacement: {
+          vaultId: vault.id,
+          root: vault.root,
+          rel: f.rel,
+          before: BEFORE,
+          after: AFTER,
+        },
+      }),
+    ]);
+  }));
+
 it("keeps the review service open through the write it executes", () =>
   withReview(async (f) => {
     await approved(f);
@@ -369,6 +399,7 @@ it("runs the native confirmation untouched when a valid native token is present"
     const before = { ...f.calls };
     expect((await send(f, { elicitToken: minted })).ok).toBe(true);
     expect(f.calls).toEqual(before);
+    expect(governed.writes.at(-1)).not.toHaveProperty("expectedExactReplacement");
     expect(vault.read(f.rel)).toBe(AFTER);
     expect(snapshots(f.rel)).toBe(1);
     expect(events(f)).toEqual(["requested", "approved", "invalidated"]);
