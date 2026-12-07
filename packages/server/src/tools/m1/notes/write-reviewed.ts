@@ -3,6 +3,7 @@ import type { z } from "zod";
 import type { PendingReviewStore } from "../../../auth/review-pending";
 import type { PreparedWriteNoteReview } from "../../../auth/review-prepared";
 import type { CallerContext } from "../../../mcp/registry";
+import { withReviewNotice } from "../../../mcp/review-notice";
 import { type ExactNoteReplacement, managedReviewEffectMatches } from "../../../vault/persist-note";
 import type { WriteInput } from "./schemas";
 import {
@@ -23,6 +24,7 @@ export interface ReviewedWriteExecution {
 }
 
 type Plan = ReturnType<typeof planWriteNote>;
+type Call = { plan: Plan; input: z.infer<typeof WriteInput>; ctx: CallerContext };
 type Claim = NonNullable<ReturnType<ReviewedWriteExecution["claim"]>>;
 type Outcome = Parameters<ReviewedWriteExecution["finish"]>[1];
 type GovernedWrite<T> = (markEffectCommitted: () => void, reviewed: ExactNoteReplacement) => T;
@@ -91,12 +93,29 @@ function settle(seam: ReviewedWriteExecution, claim: Claim, outcome: Outcome, no
   }
 }
 
+/** Let the observer see the refused call, then hand back the same refusal. What the observer
+ * returns is at most text for the caller: the refusal stays a refusal with or without it, and a
+ * failure while observing leaves it untouched. */
+export function observedRefusal(
+  observe: WriteNoteConfirmationObserver | undefined,
+  call: Call,
+  refusal: unknown,
+): unknown {
+  if (!observe) return refusal;
+  try {
+    const notice = observeWriteNoteConfirmation(observe, call.plan, call.input, call.ctx);
+    return withReviewNotice(refusal, notice);
+  } catch {
+    return refusal;
+  }
+}
+
 /** Run the governed write for a resent call whose review was approved. Undefined means no
  * claim: the caller continues to the native refusal unchanged. After a claim, `finish` runs
  * exactly once on every path and nothing is retried. */
 export function executeReviewedWrite<T>(
   seam: ReviewedWriteExecution,
-  call: { plan: Plan; input: z.infer<typeof WriteInput>; ctx: CallerContext },
+  call: Call,
   refusal: unknown,
   write: GovernedWrite<T>,
 ): { result: T } | undefined {

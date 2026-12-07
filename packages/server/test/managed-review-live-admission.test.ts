@@ -1,27 +1,33 @@
 // Live admission and execution of a reviewed write_note, driven through the two production wiring
 // functions (wireM1Tools and wireTransports) and the late binding between them.
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { ServerConfigSchema, type ToolResult } from "@the-40-thieves/reliquary-tc-shared";
-import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
-import { FolderAcl } from "../src/acl";
-import { addReviewerDesignation } from "../src/auth/as-reviewer-designations";
-import { openOauthDb } from "../src/auth/oauth-db";
-import { provisionCacheDb } from "../src/db/provision";
-import { elicitVerifier } from "../src/elicit";
-import { type CallerContext, ToolRegistry } from "../src/mcp/registry";
-import { MetricsRecorder } from "../src/metrics/registry";
-import type { ManagedReviewAdmission } from "../src/runtime/managed-review-admission";
+import { expect, it, vi } from "vitest";
 import { buildServerRuntime } from "../src/runtime/server-runtime";
-import { type M1WiringDeps, wireM1Tools } from "../src/runtime/tool-wiring";
-import { wireTransports } from "../src/runtime/transport-wiring";
-import { buildMemoryDefenseLookup } from "../src/util/memory-defense";
-import * as caseSensitivity from "../src/vault/case-sensitivity";
-import { installManagedWriteOwnership } from "../src/vault/managed-write-ownership";
-import { VaultRegistry } from "../src/vault/registry";
-import { openMemoryDb } from "./helpers";
-import { enrolledReviewerFixture, preparedReviewFixture } from "./review-fixture";
-import { makeTempDir, rmTemp } from "./tmp";
+import {
+  type Admission,
+  AFTER,
+  addNote,
+  approve,
+  BEFORE,
+  type Binding,
+  baseParts,
+  type Claim,
+  cleanups,
+  events,
+  NOTE,
+  noteText,
+  ON,
+  outstanding,
+  owned,
+  refused,
+  reviewConfig,
+  type Store,
+  type Switch,
+  seedReviewer,
+  send,
+  wired,
+  wireTools,
+} from "./managed-review-live-fixture";
+import { preparedReviewFixture } from "./review-fixture";
 
 // The composition root refuses to boot a managed deployment off its Linux mount layout, so the
 // deployment preconditions are stubbed and only the marker is real.
@@ -29,243 +35,6 @@ vi.mock("../src/runtime/managed-review-config", () => ({ assertManagedReviewConf
 vi.mock("../src/runtime/managed-review-ownership", () => ({
   acquireManagedReviewOwnership: () => {},
 }));
-
-const BEFORE = "# Meeting agenda\n";
-const AFTER = "# Revised agenda\n";
-const ISSUER = "https://example.invalid";
-const RESOURCE = `${ISSUER}/mcp`;
-const NOTE = "agenda.md";
-const ON = { marker: "1", rootKey: true, vaultKey: true };
-
-type Switch = { marker: string | undefined; rootKey: boolean; vaultKey: boolean; second?: boolean };
-type Parsed = ReturnType<typeof ServerConfigSchema.parse>;
-type Refusal = Extract<ToolResult, { ok: false }>["error"];
-type Admission = ManagedReviewAdmission;
-type Binding = Parameters<Admission["bind"]>[0];
-type Store = Binding["store"];
-type Claim = NonNullable<ReturnType<Store["claimExecution"]>>;
-type Base = ReturnType<typeof baseParts>;
-type Harness = Awaited<ReturnType<typeof wired>>;
-
-const cleanups: (() => Promise<void> | void)[] = [];
-// Write ownership is process-lifetime state for one root, so every test shares the first vault.
-const owned = { dir: "", held: true };
-
-beforeAll(() => {
-  owned.dir = makeTempDir("live-admission-v1-");
-  const root = new VaultRegistry([{ id: "v1", path: owned.dir }]).resolve("v1").root;
-  installManagedWriteOwnership(root, () => owned.held);
-  // Simulate the managed Linux filesystem's case behavior on Windows and macOS.
-  vi.spyOn(caseSensitivity, "pathCaseFolding").mockImplementation(() => false);
-});
-
-afterEach(async () => {
-  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
-  owned.held = true;
-});
-
-afterAll(() => rmTemp(owned.dir));
-
-function tempDir(prefix: string): string {
-  const dir = makeTempDir(prefix);
-  cleanups.push(() => rmTemp(dir));
-  return dir;
-}
-
-function reviewConfig(sw: Switch): Parsed {
-  const cacheDir = tempDir("live-admission-cache-");
-  const vault = (id: string, enabled: boolean) => {
-    const path = id === "v1" ? owned.dir : tempDir("live-admission-v2-");
-    writeFileSync(join(path, NOTE), BEFORE);
-    return { id, path, caseSensitive: true, managedReview: { enabled } };
-  };
-  const client = (id: string) => ({
-    clientId: id,
-    name: id,
-    redirectUris: [`https://${id}.example/cb`],
-  });
-  return ServerConfigSchema.parse({
-    // The metrics listener is what opens the auth registry while HTTP stays off.
-    observability: { prometheus: { enabled: true, bind: "127.0.0.1", port: 0 } },
-    transports: { stdio: false, http: { enabled: false } },
-    cacheDir,
-    managedReview: { enabled: sw.rootKey },
-    vaults: [
-      vault("v1", sw.vaultKey),
-      ...(sw.second === undefined ? [] : [vault("v2", sw.second)]),
-    ],
-    auth: {
-      mode: "jwt",
-      requireJti: true,
-      resource: RESOURCE,
-      as: { enabled: true, issuer: ISSUER, clients: ["writer", "reader"].map(client) },
-    },
-  });
-}
-
-/** The registry, vaults and cache every wiring call below shares. */
-function baseParts(cfg: Parsed) {
-  const vaultRegistry = new VaultRegistry(cfg.vaults);
-  const acl = new FolderAcl({ readOnly: false, defaultScopes: [], rules: [] });
-  const registry = new ToolRegistry({
-    aclResolver: () => acl,
-    rootResolver: (id) => vaultRegistry.resolve(id).root,
-    verifyElicit: elicitVerifier,
-    folderPins: vaultRegistry.folderPins,
-  });
-  const cache = openMemoryDb();
-  provisionCacheDb(cache);
-  cleanups.push(() => cache.close());
-  const memoryDefense = buildMemoryDefenseLookup(cfg.vaults);
-  return { cfg, vaultRegistry, acl, registry, cache, memoryDefense };
-}
-
-/** Register the M1 tools exactly as the server does; the result is what it hands the transports. */
-function wireTools(base: Base, marker: string | undefined): Admission | undefined {
-  const deps = {
-    registry: base.registry,
-    config: base.cfg,
-    vaultRegistry: base.vaultRegistry,
-    version: "test",
-    startedAt: 0,
-    db: base.cache,
-    fts: { metadataIndex: () => ({ hasFts: false, ready: () => false }) },
-    indexHealth: { notesReady: false },
-    experientialOpen: false,
-    memoryDefense: base.memoryDefense,
-    managedReviewMode: marker,
-  };
-  return wireM1Tools(deps as unknown as M1WiringDeps);
-}
-
-async function wireReviewTransports(base: Base, sw: Switch, admission: Admission | undefined) {
-  const deps = {
-    config: base.cfg,
-    managedReviewDeployment: sw.marker === "1",
-    managedReviewAdmission: admission,
-    version: "test",
-    registry: base.registry,
-    vaultRegistry: base.vaultRegistry,
-    db: base.cache,
-    firstVaultId: "v1",
-    acl: base.acl,
-    memoryDefenseForM1: base.memoryDefense,
-    jobQueue: {},
-    metrics: new MetricsRecorder(),
-  };
-  const wiring = await wireTransports(deps as unknown as Parameters<typeof wireTransports>[0]);
-  cleanups.push(() => wiring.close());
-  return wiring;
-}
-
-/** A designated reviewer with a passkey, and the writer and reader grants the designation names. */
-async function seedReviewer(cfg: Parsed) {
-  const opened = await openOauthDb(cfg);
-  cleanups.push(() => opened.close());
-  const now = Date.now();
-  const enrolled = await enrolledReviewerFixture(opened.db, now);
-  const vaults = cfg.vaults.map((vault) => vault.id);
-  for (const [id, scope] of [
-    ["writer", "read:notes write:notes"],
-    ["reader", "read:notes"],
-  ]) {
-    opened.db
-      .prepare(
-        `INSERT INTO grants (id, sub, client_id, redirect_uri, scope, resource, vault, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, 'v1', ?)`,
-      )
-      .run(id, enrolled.user.sub, id, `https://${id}.example/cb`, scope, RESOURCE, now);
-  }
-  const designation = addReviewerDesignation(opened.db, {
-    username: "operator",
-    grantId: "writer",
-    readGrantId: "reader",
-    vaults,
-    now,
-  });
-  if (!designation) throw new Error("fixture designation unavailable");
-  return { ...enrolled, history: opened.db };
-}
-
-/** Both production wiring functions around one registry, as the composition root calls them. */
-async function wired(sw: Switch) {
-  const cfg = reviewConfig(sw);
-  const reviewer = await seedReviewer(cfg);
-  const base = baseParts(cfg);
-  const admission = wireTools(base, sw.marker);
-  const wiring = await wireReviewTransports(base, sw, admission);
-  return { ...base, ...reviewer, wiring, admission, sub: reviewer.user.sub };
-}
-
-function callerCtx(h: Pick<Harness, "cache" | "acl" | "sub">, vaultId: string): CallerContext {
-  const identity = {
-    callerSub: h.sub,
-    clientId: "writer",
-    grantId: "writer",
-    vault: vaultId,
-    resource: RESOURCE,
-  };
-  return {
-    caller: h.sub,
-    authenticated: true,
-    authVerified: true,
-    authClient: "writer",
-    vaultBound: true,
-    vaultId,
-    transport: "http",
-    reviewDeliveryUnavailable: "delivery_unsupported",
-    grantedScopes: new Set(["read:notes", "write:notes"]),
-    db: h.cache,
-    acl: h.acl,
-    reviewCaller: () => identity,
-  };
-}
-
-function send(
-  h: Parameters<typeof callerCtx>[0] & Pick<Base, "registry">,
-  vault = "v1",
-  path = NOTE,
-) {
-  const input = { vault, path, mode: "overwrite", content: AFTER };
-  return h.registry.dispatch("write_note", input, callerCtx(h, vault));
-}
-
-function refused(result: ToolResult): Refusal {
-  if (result.ok) throw new Error("expected the confirmation refusal");
-  expect(result.error.code).toBe("elicit_required");
-  return result.error;
-}
-
-function events(h: Pick<Harness, "history">): string[] {
-  const rows = h.history.prepare("SELECT event FROM review_audit ORDER BY id").all();
-  return (rows as { event: string }[]).map((row) => row.event);
-}
-
-function outstanding(h: Harness) {
-  return h.wiring.managedReviews?.listForSession(h.session, Date.now()) ?? [];
-}
-
-function noteText(h: Pick<Base, "vaultRegistry">, vault = "v1", path = NOTE): string {
-  return readFileSync(join(h.vaultRegistry.resolve(vault).root, path), "utf8");
-}
-
-function addNote(h: Pick<Base, "vaultRegistry">, path: string): void {
-  const abs = join(h.vaultRegistry.resolve("v1").root, path);
-  mkdirSync(join(abs, ".."), { recursive: true });
-  writeFileSync(abs, BEFORE);
-}
-
-/** The outstanding review is approved by a real passkey ceremony on the wired store. */
-async function approve(h: Harness): Promise<void> {
-  const store = h.wiring.managedReviews;
-  const reviewId = outstanding(h)[0]?.reviewId;
-  if (!store || !reviewId) throw new Error("no outstanding review to approve");
-  expect(store.present(reviewId, h.session, Date.now())).toBeDefined();
-  const options = await store.beginVerification(reviewId, h.session, "approve", h.rp, Date.now);
-  if (!options) throw new Error("fixture ceremony unavailable");
-  const assertion = h.authenticator.assert(options);
-  expect(await store.finishApproval(reviewId, h.session, assertion, Date.now)).toBe(true);
-}
 
 it("admits one pending review when the marker and both keys are on", async () => {
   const h = await wired(ON);
@@ -311,20 +80,24 @@ it("executes the approved identical resend and records the completed execution",
   expect(events(h).filter((event) => event === "execution_started")).toHaveLength(1);
 });
 
-it("answers the admitting call exactly as a server without the feature does", async () => {
+/** The refusal as it is serialized for a client. The private review notice is not part of it. */
+const sent = (refusal: ReturnType<typeof refused>) => JSON.parse(JSON.stringify(refusal));
+
+it("serializes the admitting call's refusal exactly as a server without the feature does", async () => {
   const plain = await wired({ ...ON, marker: undefined });
   const live = await wired(ON);
   const expected = refused(await send({ ...plain, sub: live.sub }));
   const admitted = refused(await send(live));
   expect(events(live)).toEqual(["requested"]);
   expect(admitted.message).toBe(expected.message);
-  expect(admitted).toEqual(expected);
+  expect(JSON.stringify(admitted)).toBe(JSON.stringify(expected));
+  expect(sent(admitted)).toEqual(expected);
 });
 
 it("neither admits nor claims once the review service has closed", async () => {
   const h = await wired(ON);
   addNote(h, "later.md");
-  const first = refused(await send(h));
+  const first = sent(refused(await send(h)));
   await approve(h);
   owned.held = false;
   expect(refused(await send(h))).toEqual(first);
@@ -379,6 +152,7 @@ function recorded(sw: Switch) {
     ),
     store: {
       admit: vi.fn<Store["admit"]>(() => ({ reviewId: "review", created: true })),
+      status: vi.fn<Store["status"]>(() => undefined),
       claimExecution: vi.fn<Store["claimExecution"]>(() => state.claim),
       finishExecution: vi.fn<Store["finishExecution"]>(() => "completed"),
     },

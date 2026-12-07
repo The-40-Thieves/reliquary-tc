@@ -4,9 +4,13 @@ import type { ToolRegistry } from "../mcp/registry";
 import { type M1Deps, registerM1Tools } from "../tools/m1";
 import type { WriteNoteConfirmationObserver } from "../tools/m1/notes/write-plan";
 import type { ReviewedWriteExecution } from "../tools/m1/notes/write-reviewed";
+import { createReviewCallerStatus } from "./managed-review-caller-status";
 import { isManagedReviewEnabled } from "./managed-review-enabled";
 
-type ReviewStore = Pick<PendingReviewStore, "admit" | "claimExecution" | "finishExecution">;
+type ReviewStore = Pick<
+  PendingReviewStore,
+  "admit" | "status" | "claimExecution" | "finishExecution"
+>;
 
 /** What the open review service lends the write path. Nothing a caller sends reaches it. */
 interface ManagedReviewBinding {
@@ -26,6 +30,7 @@ function createManagedReviewAdmission(config: ServerConfig, mode: string | undef
   if (mode !== "1") return undefined;
   let bound: ManagedReviewBinding | undefined;
   const claimedFrom = new WeakMap<object, ReviewStore>();
+  const callerStatus = createReviewCallerStatus(config);
   const live = (vaultId: string): ManagedReviewBinding | undefined => {
     try {
       const binding = bound;
@@ -41,15 +46,18 @@ function createManagedReviewAdmission(config: ServerConfig, mode: string | undef
     },
     unbind: (): void => {
       bound = undefined;
+      callerStatus.clear();
     },
-    /** Admits a refused write_note for review. It never changes the refusal. */
+    /** Admits a refused write_note for review. The call stays refused; what this returns is
+     * only what the refusal text may tell the caller about its own review. */
     observer: ((plan, ctx) => {
       try {
         const binding = live(plan.v.id);
-        const prepared = binding?.prepare(plan, ctx);
-        if (binding && prepared) binding.store.admit(prepared, (ctx.now ?? Date.now)());
+        if (!binding) return undefined;
+        return callerStatus.admit(binding.store, [plan, ctx], binding.prepare(plan, ctx));
       } catch {
-        // Not admitted. The caller's refusal is unchanged either way.
+        // Not admitted, or nothing to say. The caller's refusal is unchanged.
+        return undefined;
       }
     }) satisfies WriteNoteConfirmationObserver,
     execution: {

@@ -101,8 +101,12 @@ type ObservedWritePlan = ReturnType<typeof planWriteNote> & {
   readonly operationFingerprint: string;
 };
 
-/** Internal observation only; its result cannot satisfy native confirmation. */
-export type WriteNoteConfirmationObserver = (plan: ObservedWritePlan, ctx: CallerContext) => void;
+/** Internal observation only; its result cannot satisfy native confirmation. What it returns is
+ * at most a notice for the refusal text, checked where it is attached. */
+export type WriteNoteConfirmationObserver = (
+  plan: ObservedWritePlan,
+  ctx: CallerContext,
+) => unknown;
 
 let fingerprintKey: Buffer | undefined;
 
@@ -112,7 +116,7 @@ export function observeWriteNoteConfirmation(
   plan: ReturnType<typeof planWriteNote>,
   input: z.infer<typeof WriteInput>,
   ctx: CallerContext,
-): void {
+): unknown {
   if (!isWriteNoteReviewCandidate(plan, ctx)) return;
   if (
     input.content.length > MAX_REVIEW_TEXT_BYTES ||
@@ -130,7 +134,7 @@ export function observeWriteNoteConfirmation(
   const operationFingerprint = createHmac("sha256", fingerprintKey)
     .update(serialized, "utf8")
     .digest("hex");
-  observe({ ...plan, operationFingerprint }, ctx);
+  return observe({ ...plan, operationFingerprint }, ctx);
 }
 interface VaultReviewPolicy {
   root: string;
@@ -335,7 +339,7 @@ export function prepareWriteNoteReview(
     currentVaultPolicy: CurrentVaultPolicy;
   },
 ): PreparedWriteNoteReview | undefined {
-  if (!isWriteNoteReviewCandidate(plan, ctx)) return undefined;
+  if (!isWriteNoteReviewCandidate(plan, ctx)) return;
   try {
     const retained = retainReviewCaller(ctx, plan);
     if (!retained) return undefined;

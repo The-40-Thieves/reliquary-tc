@@ -52,12 +52,12 @@ import {
   WriteInput,
   WriteNoteOutput,
 } from "./schemas";
+import { planWriteNote, type WriteNoteConfirmationObserver } from "./write-plan";
 import {
-  observeWriteNoteConfirmation,
-  planWriteNote,
-  type WriteNoteConfirmationObserver,
-} from "./write-plan";
-import { executeReviewedWrite, type ReviewedWriteExecution } from "./write-reviewed";
+  executeReviewedWrite,
+  observedRefusal,
+  type ReviewedWriteExecution,
+} from "./write-reviewed";
 
 /** Anchor helpers stay context-free and detailed for read_note. This is patch_note's single
  *  boundary: a caller who cannot read the target gets the same refusal for every resolution
@@ -169,12 +169,7 @@ export function createWriteNoteTool(
             reviewedExecution &&
             executeReviewedWrite(reviewedExecution, { plan, input, ctx }, error, write);
           if (reviewed) return reviewed.result;
-          try {
-            if (onConfirmationRequired)
-              observeWriteNoteConfirmation(onConfirmationRequired, plan, input, ctx);
-          } catch {
-            // Private preparation failure must not alter the native refusal.
-          }
+          throw observedRefusal(onConfirmationRequired, { plan, input, ctx }, error);
         }
         throw error;
       }

@@ -1,0 +1,4 @@
+---
+type: Added
+---
+- **A refused `write_note` now tells its caller when the change was sent for managed review.** The refusal text says the change was sent for review, gives the review page address (`<issuer>/oauth/review`, the same for every review), and says to send the identical call again after it is approved. A resent call is told when the reviewer declined, or when the earlier review expired or is no longer valid, and whether a new review was requested. The text is information only: nothing in it, and no reply to it, counts as approval. The error code stays `elicit_required` and the structured details are unchanged. Off by default: it needs the dedicated managed review deployment and both `managedReview.enabled` keys (root and vault). Every other deployment, and every call that was not admitted for review, gets the same refusal as before.
