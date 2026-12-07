@@ -1,8 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { ServerConfigSchema, type ToolResult } from "@the-40-thieves/reliquary-tc-shared";
+import type { ToolResult } from "@the-40-thieves/reliquary-tc-shared";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
-import { addReviewerDesignation } from "../src/auth/as-reviewer-designations";
 import { openOauthDb } from "../src/auth/oauth-db";
 import { issueElicitToken } from "../src/elicit";
 import type { CallerContext } from "../src/mcp/registry";
@@ -15,6 +14,12 @@ import { installManagedWriteOwnership } from "../src/vault/managed-write-ownersh
 import { contentHash } from "../src/vault/paths";
 import { makeTestVault, type TestVault } from "./m1-helpers";
 import { enrolledReviewerFixture } from "./review-fixture";
+import {
+  REVIEW_NOW as NOW,
+  reviewedWriteCaller,
+  reviewedWriteConfig,
+  seedReviewerDesignation,
+} from "./reviewed-write-fixture";
 import { makeTempDir, rmTemp } from "./tmp";
 
 // The write gate is the last refusal before the effect marker; `gate.refuse` simulates it.
@@ -40,11 +45,9 @@ vi.mock("../src/vault/persist-note", async (original) => {
   return { ...actual, persistGovernedNote };
 });
 
-const NOW = 1_800_000_000_000;
 const BEFORE = "# Meeting agenda\n";
 const AFTER = "# Revised agenda\n";
 const ELSEWHERE = "# Edited elsewhere\n";
-const RESOURCE = "https://example.invalid/mcp";
 const STARTED = ["requested", "approved", "execution_started"];
 
 type Fixture = Awaited<ReturnType<typeof reviewFixture>>;
@@ -80,79 +83,15 @@ beforeAll(() => {
 
 afterAll(() => vault.cleanup());
 
-function reviewConfig(dir: string) {
-  return ServerConfigSchema.parse({
-    cacheDir: dir,
-    vaults: [{ id: vault.id, path: root, caseSensitive: true }],
-    auth: {
-      mode: "jwt",
-      requireJti: true,
-      resource: RESOURCE,
-      as: {
-        enabled: true,
-        issuer: "https://example.invalid",
-        clients: [
-          { clientId: "writer", name: "Writer", redirectUris: ["https://writer.example/cb"] },
-          { clientId: "reader", name: "Reader", redirectUris: ["https://reader.example/cb"] },
-        ],
-      },
-    },
-  });
-}
-
-function seedDesignation(oauth: Fixture["oauth"], sub: string) {
-  for (const [id, scope] of [
-    ["writer", "read:notes write:notes"],
-    ["reader", "read:notes"],
-  ]) {
-    oauth
-      .prepare(
-        `INSERT INTO grants (id, sub, client_id, redirect_uri, scope, resource, vault, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(id, sub, id, `https://${id}.example/cb`, scope, RESOURCE, vault.id, NOW);
-  }
-  const designation = addReviewerDesignation(oauth, {
-    username: "operator",
-    grantId: "writer",
-    readGrantId: "reader",
-    vaults: [vault.id],
-    now: NOW,
-  });
-  if (!designation) throw new Error("fixture designation unavailable");
-}
-
-function callerContext(sub: string, clock: { now: number }): Partial<CallerContext> {
-  const caller = {
-    callerSub: sub,
-    clientId: "writer",
-    grantId: "writer",
-    vault: vault.id,
-    resource: RESOURCE,
-  };
-  return {
-    caller: sub,
-    authenticated: true,
-    authVerified: true,
-    authClient: "writer",
-    vaultBound: true,
-    transport: "http",
-    reviewDeliveryUnavailable: "delivery_unsupported",
-    grantedScopes: new Set(["read:notes", "write:notes"]),
-    reviewCaller: () => caller,
-    now: () => clock.now,
-  };
-}
-
 /** A real vault note, a real oauth database and the real review lifecycle around its store. */
 async function reviewFixture() {
   const dir = makeTempDir("obtc-reviewed-");
-  const cfg = reviewConfig(dir);
+  const cfg = reviewedWriteConfig(dir, { id: vault.id, root });
   const opened = await openOauthDb(cfg);
   const oauth = opened.db;
   const clock = { now: NOW };
   const enrolled = await enrolledReviewerFixture(oauth, NOW);
-  seedDesignation(oauth, enrolled.user.sub);
+  seedReviewerDesignation(oauth, enrolled.user.sub, vault.id);
   const lifecycle = startManagedReviewLifecycle(oauth, root, () => clock.now);
   const rel = `agenda-${++serial}.md`;
   vault.write(rel, BEFORE);
@@ -172,7 +111,7 @@ async function reviewFixture() {
     }),
   };
   const calls = { prepare: 0, claim: 0, finish: [] as string[] };
-  const ctx = callerContext(enrolled.user.sub, clock);
+  const ctx = reviewedWriteCaller(enrolled.user.sub, vault.id, clock);
   const input = { vault: vault.id, path: rel, mode: "overwrite", content: AFTER };
   return { ...enrolled, dir, opened, oauth, clock, lifecycle, rel, policy, calls, ctx, input };
 }
@@ -292,7 +231,7 @@ it("hands the governed writer the reviewed replacement and the expected prior ve
         expectedBefore: contentHash(BEFORE),
         expectedExactReplacement: {
           vaultId: vault.id,
-          root: vault.root,
+          root,
           rel: f.rel,
           before: BEFORE,
           after: AFTER,

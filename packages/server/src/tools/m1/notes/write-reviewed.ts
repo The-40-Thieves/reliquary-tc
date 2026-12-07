@@ -63,7 +63,7 @@ function attempt<T>(
   refusal: unknown,
   write: GovernedWrite<T>,
 ): Attempt<T> {
-  let marked = false;
+  const effect: { marked: boolean } = { marked: false };
   try {
     const current = {
       vaultId: plan.v.id,
@@ -74,12 +74,12 @@ function attempt<T>(
     if (!managedReviewEffectMatches(claim.effect, current))
       return { outcome: "failed", error: refusal };
     const result = write(() => {
-      marked = true;
+      effect.marked = true;
       ctx.markEffectCommitted?.();
     }, claim.effect);
     return { outcome: "completed", result };
   } catch (error) {
-    return marked ? { outcome: "uncertain" } : { outcome: "failed", error };
+    return effect.marked ? { outcome: "uncertain" } : { outcome: "failed", error };
   }
 }
 
