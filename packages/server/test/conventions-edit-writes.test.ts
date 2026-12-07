@@ -134,6 +134,13 @@ const BLIND_TOOLS = [
   },
 ];
 
+const TABLE_TOOLS = [
+  "format_table",
+  "insert_table_row",
+  "insert_table_column",
+  "sort_table_by_column",
+];
+
 describe.each(BLIND_TOOLS)("$tool, which takes no prev_hash", (c) => {
   const edit = (v: TestVault) => v.call(c.tool, { vault: "test", ...c.input });
 
@@ -150,6 +157,7 @@ describe.each(BLIND_TOOLS)("$tool, which takes no prev_hash", (c) => {
       expect(violations).toEqual([flag("block", c.path)]);
       expect(violations[0]?.message).toContain(`${c.tool} takes no prev_hash`);
       expect(violations[0]?.message).toContain("patch_note");
+      for (const table of TABLE_TOOLS) expect(violations[0]?.message).toContain(table);
       expect(v.read(c.path)).toBe(c.body);
     });
   });
