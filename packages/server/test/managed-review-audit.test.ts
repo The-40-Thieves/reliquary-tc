@@ -203,6 +203,23 @@ function expectConfigGates(setup: Setup, w: Wired): void {
   expect(currentPolicy?.("v1", "agenda.md")).toBeUndefined();
   delete configured.memoryDefense;
   expect(currentPolicy?.("v1", "agenda.md")?.registry).toBe(w.registry);
+  expectEnablementGates(setup, w);
+}
+
+function expectEnablementGates(setup: Setup, w: Wired): void {
+  const { cfg } = setup;
+  const currentPolicy = w.wiring.managedReviewPolicy;
+  const configured = cfg.vaults[0];
+  if (!configured) throw new Error("fixture vault unavailable");
+  const initialGlobal = cfg.managedReview.enabled;
+  cfg.managedReview.enabled = !initialGlobal;
+  expect(currentPolicy?.("v1", "agenda.md")).toBeUndefined();
+  cfg.managedReview.enabled = initialGlobal;
+  expect(currentPolicy?.("v1", "agenda.md")?.registry).toBe(w.registry);
+  configured.managedReview = { enabled: true };
+  expect(currentPolicy?.("v1", "agenda.md")).toBeUndefined();
+  delete configured.managedReview;
+  expect(currentPolicy?.("v1", "agenda.md")?.registry).toBe(w.registry);
 }
 
 function seedReviewerDesignation(db: OauthDb, cfg: Parsed, now: number) {
