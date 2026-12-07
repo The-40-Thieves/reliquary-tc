@@ -6,13 +6,12 @@ import { ReliquaryTcError } from "@the-40-thieves/reliquary-tc-shared";
  * so the refusal a client receives keeps the same structured details. */
 const NOTICE = Symbol("managedReviewNotice");
 const REVIEW_PATH = "/oauth/review";
-const EARLIER = {
-  declined: "The reviewer declined this change.",
-  expired: "The earlier review of this change expired.",
-  invalidated: "The earlier review of this change is no longer valid.",
-} as const;
-
-export type EarlierReview = keyof typeof EARLIER;
+export type EarlierReview = "declined" | "expired" | "invalidated";
+const EARLIER: ReadonlyMap<string, string> = new Map<EarlierReview, string>([
+  ["declined", "The reviewer declined this change."],
+  ["expired", "The earlier review of this change expired."],
+  ["invalidated", "The earlier review of this change is no longer valid."],
+]);
 
 /** `page` is set only while this caller's own request is pending review. */
 export type ReviewNotice = Readonly<{ earlier?: EarlierReview; page?: string }>;
@@ -30,8 +29,7 @@ export function reviewPageOf(issuer: string): string | undefined {
 function isReviewNotice(value: unknown): value is ReviewNotice {
   if (typeof value !== "object" || value === null) return false;
   const { earlier, page } = value as Record<string, unknown>;
-  if (earlier !== undefined && !(typeof earlier === "string" && Object.hasOwn(EARLIER, earlier)))
-    return false;
+  if (earlier !== undefined && !(typeof earlier === "string" && EARLIER.has(earlier))) return false;
   if (page !== undefined && !(typeof page === "string" && reviewPageOf(page) === page))
     return false;
   return earlier !== undefined || page !== undefined;
@@ -52,12 +50,13 @@ export function withReviewNotice(refusal: unknown, notice: unknown): unknown {
 export function renderReviewNotice(
   details: Record<string, unknown> | undefined,
 ): string | undefined {
-  const notice = (details as Record<symbol, unknown> | undefined)?.[NOTICE];
+  const notice: unknown = details && Reflect.get(details, NOTICE);
   if (!isReviewNotice(notice)) return undefined;
   const { earlier, page } = notice;
   const requested =
     page === undefined ? "No new review was requested." : "A new review was requested.";
-  const lead = earlier ? `${EARLIER[earlier]} ${requested}` : "This change was sent for review.";
+  const told = earlier && EARLIER.get(earlier);
+  const lead = told ? `${told} ${requested}` : "This change was sent for review.";
   if (page === undefined) return `${lead} Nothing was changed.`;
   return (
     `${lead} Nothing was changed.\nReview page: ${page}\n` +

@@ -32,7 +32,9 @@ export function createReviewCallerStatus(config: ServerConfig) {
     }
   };
   return {
-    clear: (): void => remembered.clear(),
+    clear: (): void => {
+      remembered.clear();
+    },
     admit(store: Store, observed: Observed, prepared: Prepared | undefined) {
       const [, ctx] = observed;
       const now = (ctx.now ?? Date.now)();
@@ -54,7 +56,8 @@ export function createReviewCallerStatus(config: ServerConfig) {
         const issuer = enabledAs(config.auth)?.issuer;
         const page = pending && issuer ? reviewPageOf(issuer) : undefined;
         if (admitted && !page) return undefined;
-        return earlier || page ? ({ earlier, page } satisfies ReviewNotice) : undefined;
+        if (earlier === undefined && page === undefined) return undefined;
+        return { earlier, page } satisfies ReviewNotice;
       } catch {
         return undefined;
       }

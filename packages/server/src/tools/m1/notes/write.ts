@@ -14,7 +14,6 @@ import { err, ReliquaryTcError } from "@the-40-thieves/reliquary-tc-shared";
 import { noteQualityWarningFor } from "../../../experiential/note-quality";
 import { assessPoison } from "../../../experiential/poison";
 import type { ToolDefinition } from "../../../mcp/registry";
-import { withReviewNotice } from "../../../mcp/review-notice";
 import { frontmatterFallbackSink } from "../../../util/errors";
 import { enforceMemoryDefenseOnNoteWrite, MEMORY_DEFENSE_OFF } from "../../../util/memory-defense";
 import { resolveResponseFormat } from "../../../util/response-format";
@@ -53,12 +52,12 @@ import {
   WriteInput,
   WriteNoteOutput,
 } from "./schemas";
+import { planWriteNote, type WriteNoteConfirmationObserver } from "./write-plan";
 import {
-  observeWriteNoteConfirmation,
-  planWriteNote,
-  type WriteNoteConfirmationObserver,
-} from "./write-plan";
-import { executeReviewedWrite, type ReviewedWriteExecution } from "./write-reviewed";
+  executeReviewedWrite,
+  observedRefusal,
+  type ReviewedWriteExecution,
+} from "./write-reviewed";
 
 /** Anchor helpers stay context-free and detailed for read_note. This is patch_note's single
  *  boundary: a caller who cannot read the target gets the same refusal for every resolution
@@ -170,15 +169,7 @@ export function createWriteNoteTool(
             reviewedExecution &&
             executeReviewedWrite(reviewedExecution, { plan, input, ctx }, error, write);
           if (reviewed) return reviewed.result;
-          let notice: unknown;
-          try {
-            if (onConfirmationRequired)
-              notice = observeWriteNoteConfirmation(onConfirmationRequired, plan, input, ctx);
-          } catch {
-            // Private preparation failure must not alter the native refusal.
-          }
-          // Text for the caller only. The refusal stays a refusal, with or without a notice.
-          throw withReviewNotice(error, notice);
+          throw observedRefusal(onConfirmationRequired, { plan, input, ctx }, error);
         }
         throw error;
       }
