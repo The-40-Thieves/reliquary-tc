@@ -8,7 +8,8 @@ import { realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { err } from "@the-40-thieves/reliquary-tc-shared";
 import { blockingDelta, checkNote, judges } from "../../conventions/check";
-import { type NameLookup, type NoteNames, readableNoteNames } from "../../conventions/naming";
+import { hasLinkRules, noteLookup } from "../../conventions/links";
+import { type NameLookup, NoteNames, readableNotePaths } from "../../conventions/naming";
 import {
   type ConventionsScope,
   evictConventionsLayer,
@@ -22,6 +23,12 @@ import { CROSS_NOTE_REWRITE_TOOLS } from "../../vault/acl-audit";
 import { enforcePathAcl } from "../../vault/acl-path";
 import { callerMayReadNote } from "../../vault/cas";
 import { parseNoteLenient } from "../../vault/frontmatter";
+import {
+  buildVaultIndex,
+  type ExtractedLink,
+  extractNoteLinks,
+  type VaultIndex,
+} from "../../vault/links";
 import { readNoteBounded } from "../../vault/notes-io";
 import { contentHash, normalizeVaultPath, resolveVaultPath } from "../../vault/paths";
 import type { VaultRegistry } from "../../vault/registry";
@@ -227,20 +234,33 @@ function rewroteSameBytes(result: unknown, rel: string): boolean {
   return before !== undefined && before === reportedHash(result, rel, "content_hash");
 }
 
-/** The note's frontmatter (null when it has none) as the caller may see it; undefined to skip the note. */
-function frontmatterOf(
+/** What the rules read of one note: its frontmatter (null when it has none, or its YAML is broken)
+ *  and, when a link rule applies to it, its links. */
+interface Judged {
+  fm: ReturnType<typeof parseNoteLenient>["frontmatter"];
+  links: ExtractedLink[];
+}
+
+function judgedOf(text: string, rel: string, withLinks: boolean): Judged {
+  const note = parseNoteLenient(text, rel);
+  return { fm: note.frontmatter, links: withLinks ? extractNoteLinks(note) : [] };
+}
+
+/** The note as the caller may see it after the write; undefined to skip the note. */
+function noteOf(
   ctx: CallerContext,
   root: string,
   rel: string,
   result: unknown,
-): ReturnType<typeof parseNoteLenient>["frontmatter"] | undefined {
+  withLinks: boolean,
+): Judged | undefined {
   if (!callerMayReadNote(ctx, root, rel)) return undefined;
   try {
     const { raw } = readNoteBounded(resolveVaultPath(root, rel), NOTE_MAX_BYTES);
     if (raw === null) return undefined;
     const hash = reportedHash(result, rel, "content_hash");
     if (hash !== undefined && contentHash(raw) !== hash) return undefined; // changed again since the write
-    return parseNoteLenient(raw, rel).frontmatter;
+    return judgedOf(raw, rel, withLinks);
   } catch {
     return undefined;
   }
@@ -270,14 +290,23 @@ interface CheckState {
   stamps: ReadonlyMap<string, string | null>;
   tool: string;
   effs: Map<string, ReturnType<typeof resolveConventions>>;
-  /** The frontmatter the gate parsed for each note it judged, with the hash of the bytes it parsed. */
-  parsed: Map<string, { hash: string; fm: ReturnType<typeof parseNoteLenient>["frontmatter"] }>;
+  /** What the gate parsed of each note it judged, with the hash of the bytes it parsed. */
+  parsed: Map<string, Judged & { hash: string }>;
   /** The source note each move or copy destination announced (noteWriteOrigin), keyed by destination. */
   origins: Map<string, string>;
-  /** The readable notes' names, listed on the first unique-name verdict of the call and kept. */
+  /** The notes the caller may read, listed by one walk on the first verdict of the call that needs
+   *  them (a unique name, a link target) and kept; `names` and `index` are built from it. */
+  notes?: string[];
   names?: NoteNames;
+  index?: VaultIndex | undefined;
   /** The notes the gate has let through: each holds its name against the notes written after it. */
   passed: Set<string>;
+}
+
+/** The vault's readable notes plus the notes this call has passed. */
+function listingOf(st: CheckState, ctx: CallerContext, root: string): string[] {
+  st.notes ??= [...readableNotePaths(root, ctx.acl, ctx.grantedScopes), ...st.passed];
+  return st.notes;
 }
 
 /** The unique-name lookup of this call: the vault's readable notes plus the notes the call has passed,
@@ -286,27 +315,31 @@ interface CheckState {
 const namesOf =
   (st: CheckState, ctx: CallerContext, root: string): NameLookup =>
   (path) => {
-    if (st.names === undefined) {
-      st.names = readableNoteNames(root, ctx.acl, ctx.grantedScopes);
-      for (const rel of st.passed) st.names.add(rel);
-    }
+    st.names ??= new NoteNames(listingOf(st, ctx, root));
     const gone = st.tool === "copy_note" ? [] : st.origins.values();
     return st.names.excluding(new Set(gone))(path);
   };
 
-/** The frontmatter the gate already parsed for `rel`, when the write reported those same bytes: the
- *  annotate reuses it instead of reading and parsing the note again. Undefined otherwise. */
-function gatedFrontmatter(
+/** The link-target lookup of this call: a target resolves only to a note the caller may read. */
+const linksTo = (st: CheckState, ctx: CallerContext, root: string) =>
+  noteLookup(() => {
+    st.index ??= buildVaultIndex(listingOf(st, ctx, root));
+    return st.index;
+  });
+
+/** What the gate already parsed of `rel`, when the write reported those same bytes: the annotate
+ *  reuses it instead of reading and parsing the note again. Undefined otherwise. */
+function gatedNote(
   st: CheckState,
   ctx: CallerContext,
   root: string,
   rel: string,
   result: unknown,
-): { fm: ReturnType<typeof parseNoteLenient>["frontmatter"] } | undefined {
+): Judged | undefined {
   const seen = st.parsed.get(rel);
   if (seen === undefined || reportedHash(result, rel, "content_hash") !== seen.hash)
     return undefined;
-  return callerMayReadNote(ctx, root, rel) ? { fm: seen.fm } : undefined;
+  return callerMayReadNote(ctx, root, rel) ? seen : undefined;
 }
 
 /** `abs` relative to `base`, or undefined when it is not strictly inside it. */
@@ -376,24 +409,26 @@ function hasBlockRule(eff: ReturnType<typeof resolveConventions>): boolean {
   return (
     eff.placementSeverity?.value === "block" ||
     blocks(eff.filenameSeverity ?? {}) ||
+    blocks(eff.linkSeverity ?? {}) ||
     blocks(eff.severity) ||
     Object.values(eff.types).some((t) => blocks(t.severity))
   );
 }
 
-/** The note's frontmatter on disk before the write, as the caller may see it: undefined when there is no
- *  such note, the caller may not read it, or it is over NOTE_MAX_BYTES (judged as new, so nothing of it
- *  leaks); null when its YAML is broken. A move or copy does not use it: its source is judged from the
- *  bytes being written. */
-function beforeFrontmatter(
+/** The note on disk before the write, as the caller may see it: undefined when there is no such note,
+ *  the caller may not read it, or it is over NOTE_MAX_BYTES (judged as new, so nothing of it leaks);
+ *  its `fm` is null when its YAML is broken. A move or copy does not use it: its source is judged
+ *  from the bytes being written. */
+function beforeNote(
   ctx: CallerContext,
   root: string,
   rel: string,
-): ReturnType<typeof parseNoteLenient>["frontmatter"] | undefined {
+  withLinks: boolean,
+): Judged | undefined {
   if (!callerMayReadNote(ctx, root, rel)) return undefined;
   try {
     const { raw } = readNoteBounded(resolveVaultPath(root, rel), NOTE_MAX_BYTES);
-    return raw === null ? undefined : parseNoteLenient(raw, rel).frontmatter;
+    return raw === null ? undefined : judgedOf(raw, rel, withLinks);
   } catch {
     return undefined;
   }
@@ -413,19 +448,26 @@ function addedBlocking(
   if (CROSS_NOTE_REWRITE_TOOLS.has(st.tool) && !st.stamps.has(rel)) return [];
   const eff = effOf(st, registry, ctx, root, rel);
   if (!judges(eff, rel) || !hasBlockRule(eff)) return [];
-  const fm = parseNoteLenient(text, rel).frontmatter;
-  st.parsed.set(rel, { hash: contentHash(text), fm });
+  const withLinks = hasLinkRules(eff);
+  const note = judgedOf(text, rel, withLinks);
+  const { fm } = note;
+  st.parsed.set(rel, { hash: contentHash(text), ...note });
   const src = st.origins.get(rel);
   const names = namesOf(st, ctx, root);
-  if (src === undefined)
-    return blockingDelta(eff, rel, beforeFrontmatter(ctx, root, rel), fm, undefined, names);
+  const resolve = linksTo(st, ctx, root);
+  const after = { links: note.links, resolve };
+  if (src === undefined) {
+    const was = beforeNote(ctx, root, rel, withLinks);
+    const before = { links: was?.links ?? [], resolve };
+    return blockingDelta(eff, rel, was?.fm, fm, undefined, names, { before, after });
+  }
   // A move or copy writes the source's bytes, but for the links the tool repointed to moved notes. The
   // verdict judges the bytes being written (no size bound, no disk read): each violation they have
   // under the destination's rules counts only if the source's own bytes did not have it under the
   // source's rules. A source the caller cannot read gets no verdict, so nothing of it shows.
   if (!callerMayReadNote(ctx, root, src)) return [];
   const origin = { eff: effOf(st, registry, ctx, root, src), path: src };
-  return blockingDelta(eff, rel, fm, fm, origin, names);
+  return blockingDelta(eff, rel, fm, fm, origin, names, { before: after, after });
 }
 
 /** Throws the convention_blocked refusal when the write at `abs` would add a blocking violation. */
@@ -444,6 +486,10 @@ function judgeWrite(
     // A note let through holds its name against the notes this call writes after it.
     st.passed.add(rel);
     st.names?.add(rel);
+    if (st.notes !== undefined) {
+      st.notes.push(rel);
+      st.index = undefined;
+    }
     return;
   }
   throw err.conventionBlocked(
@@ -503,11 +549,13 @@ export function conventionsChecker(registry: Pick<VaultRegistry, "resolve">): Co
       for (const rel of candidates) {
         await yieldSlice();
         if (ctx.signal?.aborted) return undefined;
-        const gated = gatedFrontmatter(st, ctx, root, rel, result);
-        const fm = gated !== undefined ? gated.fm : frontmatterOf(ctx, root, rel, result);
-        if (fm === undefined) continue;
         const eff = effOf(st, registry, ctx, root, rel);
-        warnings.push(...checkNote(eff, rel, fm, namesOf(st, ctx, root)));
+        const note =
+          gatedNote(st, ctx, root, rel, result) ??
+          noteOf(ctx, root, rel, result, hasLinkRules(eff));
+        if (note === undefined) continue;
+        const links = { links: note.links, resolve: linksTo(st, ctx, root) };
+        warnings.push(...checkNote(eff, rel, note.fm, namesOf(st, ctx, root), links));
         for (const f of eff.fileWarnings) files.set(`${f.path}\0${f.message}`, f);
         filesOmitted = Math.max(filesOmitted, eff.fileWarningsOmitted);
       }

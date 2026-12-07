@@ -1,5 +1,5 @@
-// The file-name and folder placement rules on the write paths the frontmatter rules are checked on:
-// a create, a move or copy into the folder, and the bulk tools. One table of rules, one set of
+// The file-name, folder placement and link rules on the write paths the frontmatter rules are checked
+// on: a create, a move or copy into the folder, and the bulk tools. One table of rules, one set of
 // scenarios: a warn rule lets the write land with a warning, a block rule refuses it and writes nothing.
 import { linkSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -56,6 +56,29 @@ const CASES: RuleCase[] = [
     files: { "Strict/Notes/SCHEMA.md": layer("  placement:\n    file_types: [md]") },
     bad: { path: "Strict/n.md", content: "x\n" },
     good: { path: "Strict/Notes/n.md", content: "x\n" },
+  },
+  {
+    name: "links.style",
+    code: "link_not_wikilink",
+    rules: (level) => layer(`  links:\n    style: wikilink\n    severity: ${level}`),
+    bad: { path: "Strict/n.md", content: "See [the target](target.md).\n" },
+    good: { path: "Strict/n.md", content: "See [[target]] and [the site](https://example.com).\n" },
+  },
+  {
+    name: "links.dangling",
+    code: "link_dangling",
+    rules: (level) => layer(`  links:\n    dangling: false\n    severity: { dangling: ${level} }`),
+    files: { "Other/target.md": "a note to link to\n" },
+    bad: { path: "Strict/n.md", content: "See [[nowhere]].\n" },
+    good: { path: "Strict/n.md", content: "See [[target]] and ![[diagram.png]].\n" },
+  },
+  {
+    name: "links.parent",
+    code: "link_parent_missing",
+    rules: (level) => layer(`  links:\n    parent: true\n    severity: ${level}`),
+    files: { "Strict/Strict.md": "The index note of the folder.\n" },
+    bad: { path: "Strict/n.md", content: "No way up.\n" },
+    good: { path: "Strict/n.md", content: "Up: [[Strict]].\n" },
   },
 ];
 
@@ -245,6 +268,21 @@ describe("what a write already had is not counted again", () => {
       ],
     });
     expect(itemErrors(r)).toEqual([undefined, "convention_blocked"]);
+  });
+
+  it("a link resolves to a note the same bulk call created before it, not to one it creates after", async () => {
+    const dangling = CASES.find((c) => c.name === "links.dangling") as RuleCase;
+    const v = vaultFor(dangling, "block");
+    const r = await v.callConfirmed("bulk_create_notes", {
+      vault: "test",
+      items: [
+        { path: "Strict/first.md", content: "x\n" },
+        { path: "Strict/second.md", content: "[[first]]\n" },
+        { path: "Strict/third.md", content: "[[fourth]]\n" },
+        { path: "Strict/fourth.md", content: "y\n" },
+      ],
+    });
+    expect(itemErrors(r)).toEqual([undefined, undefined, "convention_blocked", undefined]);
   });
 
   it("a batch of moves is judged on the names it leaves behind", async () => {

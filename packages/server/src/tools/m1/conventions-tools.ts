@@ -78,6 +78,14 @@ export const EffectiveConventionsOutput = Rules.extend({
       severity: SourcedLevel.optional(),
     })
     .optional(),
+  links: z
+    .object({
+      style: z.object({ value: z.literal("wikilink"), source: z.string().optional() }).optional(),
+      dangling: z.object({ value: z.literal(false), source: z.string().optional() }).optional(),
+      parent: SourcedList.optional(),
+      severity: z.record(z.string(), SourcedLevel).optional(),
+    })
+    .optional(),
   searchable: SourcedList.optional(),
   type_key: z.object({ value: z.string(), source: z.string().optional() }).optional(),
   types: z.record(z.string(), Rules),
@@ -144,8 +152,18 @@ function effectiveOf(eff: EffectiveConventions, withSource: boolean, budget = In
     ...(eff.filenamePatterns ? { pattern: eff.filenamePatterns } : {}),
     ...(eff.allowedTypes ? { allowed_types: eff.allowedTypes } : {}),
     ...(eff.fileTypes ? { file_types: eff.fileTypes } : {}),
+    ...(eff.linkParent ? { parent: eff.linkParent } : {}),
   });
-  const { pattern, ...folder } = whole;
+  const { pattern, parent, ...folder } = whole;
+  const origin = (s: { source: string }) => (withSource ? s : {});
+  const links = {
+    ...(eff.linkStyle ? { style: { value: "wikilink" as const, ...origin(eff.linkStyle) } } : {}),
+    ...(eff.linkDangling
+      ? { dangling: { value: false as const, ...origin(eff.linkDangling) } }
+      : {}),
+    ...(eff.linkParent ? { parent } : {}),
+    ...levels(eff.linkSeverity ?? {}),
+  };
   const unique = eff.filenameUnique;
   const filenames = {
     ...(eff.filenamePatterns ? { pattern } : {}),
@@ -163,6 +181,7 @@ function effectiveOf(eff: EffectiveConventions, withSource: boolean, budget = In
           },
         }
       : {}),
+    ...(Object.keys(links).length > 0 ? { links } : {}),
     ...(eff.searchable ? { searchable: list(eff.searchable) } : {}),
     ...(eff.typeKeySource !== ""
       ? {

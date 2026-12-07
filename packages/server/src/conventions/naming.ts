@@ -140,14 +140,14 @@ export class NoteNames {
  *  made without one gives no verdict on that rule. */
 export type NameLookup = ReturnType<NoteNames["excluding"]>;
 
-/** The names of every note the caller may read, by read_note's own decision (so a hard-linked note
- *  holds no name): one walk of the vault, so a caller keeps the result. */
-export function readableNoteNames(
+/** Every note the caller may read, by read_note's own decision (so a hard-linked note holds no name
+ *  and is no link target): one walk of the vault, so a caller keeps the result. */
+export function readableNotePaths(
   root: string,
   acl: FolderAcl | undefined,
   grantedScopes: Iterable<string>,
-): NoteNames {
+): string[] {
   const readable = memoizedReadableResolved(acl, root, grantedScopes);
   const notes = drainSteps(walkVaultSteps(root, { extensions: [".md"] }));
-  return new NoteNames(notes.map((e) => e.relPath).filter(readable));
+  return notes.map((e) => e.relPath).filter(readable);
 }

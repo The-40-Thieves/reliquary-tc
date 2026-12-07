@@ -6,6 +6,7 @@ import { MAX_SCAN_WARNINGS } from "../util/scan-caps";
 import { classificationFold } from "../vault/case-sensitivity";
 import { type Frontmatter, fmHas } from "../vault/frontmatter";
 import { frontmatterTags, normalizeTag, tagMatches } from "../vault/tags";
+import { hasLinkRules, LINK_TARGET_CODES, linkWarnings, type NoteLinks } from "./links";
 import { hasNamingRules, type NameLookup, namingWarnings } from "./naming";
 import { scalarText } from "./parse";
 import type {
@@ -99,6 +100,7 @@ export function judges(eff: EffectiveConventions, path: string): boolean {
   const hasRules =
     Object.keys(eff.placement ?? {}).length > 0 ||
     hasNamingRules(eff) ||
+    hasLinkRules(eff) ||
     (eff.searchable?.values.length ?? 0) > 0 ||
     eff.required !== undefined ||
     Object.keys(eff.values).length > 0 ||
@@ -131,13 +133,14 @@ function placementWarning(
 }
 
 /** Warnings for one note. An effective set with no rules, or a skipped path, yields none. `names` answers
- *  the unique-name rule; without it that rule gives no verdict. */
+ *  the unique-name rule and `links` the link rules; without one, those rules give no verdict. */
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: pre-existing (score 52); split when next modified
 export function checkNote(
   eff: EffectiveConventions,
   path: string,
   fm: Frontmatter | null,
   names?: NameLookup,
+  links?: NoteLinks,
 ): ConventionWarning[] {
   if (!judges(eff, path)) return [];
   const out: ConventionWarning[] = [];
@@ -152,6 +155,7 @@ export function checkNote(
   const placement = placementWarning(eff, path, type);
   if (placement) out.push(placement);
   out.push(...namingWarnings(eff, path, type, names));
+  out.push(...linkWarnings(eff, path, links));
   if (eff.searchable) {
     for (const field of eff.searchable.values) {
       if (!fmHas(fm, field))
@@ -260,10 +264,12 @@ function allowedOf(eff: EffectiveConventions, w: ConventionWarning): string[] {
 /** The values a warning names, one per key: value_not_allowed names several, the others one. */
 const NAME_CODES = new Set(["filename_pattern", "filename_not_unique"]);
 
-/** What tells two violations of one rule apart: the value, or for a rule about the file's name, the
- *  name (a rename to another bad name is a new violation; a move that keeps the name is not). */
+/** What tells two violations of one rule apart: the value, for a link rule the link's target, or for
+ *  a rule about the file's name, the name (a rename to another bad name is a new violation; a move
+ *  that keeps the name is not). */
 const valuesOf = (w: ConventionWarning): string[] => {
   if (w.code === "value_not_allowed") return w.values ?? [];
+  if (LINK_TARGET_CODES.has(w.code)) return (w.values ?? []).map((v) => v.toLowerCase());
   return [NAME_CODES.has(w.code) ? w.path.slice(w.path.lastIndexOf("/") + 1) : ""];
 };
 
@@ -278,8 +284,9 @@ const keyOf = (w: ConventionWarning, value: string): string =>
  * counts. `undefined` beforeFm is a new note (every blocking violation counts); `null` is a note whose
  * YAML is broken, judged as checkNote(eff, path, null). A partial fix, or an edit that adds nothing,
  * returns none. `origin` is the note a move or copy came from: `beforeFm` is judged under its own rules
- * (origin.eff, origin.path), and the keys of the two sets are compared across the two. Pure but for
- * `names`, which already leaves out the notes the call moves away.
+ * (origin.eff, origin.path), and the keys of the two sets are compared across the two. `links` carries
+ * the note's links before and after, for the link rules. Pure but for the lookups; `names` already
+ * leaves out the notes the call moves away.
  */
 export function blockingDelta(
   eff: EffectiveConventions,
@@ -288,14 +295,17 @@ export function blockingDelta(
   afterFm: Frontmatter | null,
   origin?: { eff: EffectiveConventions; path: string },
   names?: NameLookup,
+  links?: { before: NoteLinks; after: NoteLinks },
 ): ConventionWarning[] {
   const o = origin ?? { eff, path };
-  const blocking = (e: EffectiveConventions, p: string, fm: Frontmatter | null) =>
-    checkNote(e, p, fm, names).filter((w) => w.level === "block");
-  const after = blocking(eff, path, afterFm);
+  const blocking = (e: EffectiveConventions, p: string, fm: Frontmatter | null, l?: NoteLinks) =>
+    checkNote(e, p, fm, names, l).filter((w) => w.level === "block");
+  const after = blocking(eff, path, afterFm, links?.after);
   if (beforeFm === undefined) return after;
   const before = new Set(
-    blocking(o.eff, o.path, beforeFm).flatMap((w) => valuesOf(w).map((v) => keyOf(w, v))),
+    blocking(o.eff, o.path, beforeFm, links?.before).flatMap((w) =>
+      valuesOf(w).map((v) => keyOf(w, v)),
+    ),
   );
   const out: ConventionWarning[] = [];
   for (const w of after) {

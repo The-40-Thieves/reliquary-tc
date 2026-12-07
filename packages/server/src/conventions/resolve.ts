@@ -217,9 +217,23 @@ function mergeNaming(eff: EffectiveConventions, layer: ConventionsLayer): void {
   }
 }
 
+/** The link rules, nearest layer winning per rule. */
+function mergeLinks(eff: EffectiveConventions, layer: ConventionsLayer): void {
+  const source = layer.path;
+  if (layer.linkStyle !== undefined) eff.linkStyle = layer.linkStyle ? { source } : undefined;
+  if (layer.danglingLinks !== undefined)
+    eff.linkDangling = layer.danglingLinks ? undefined : { source };
+  if (layer.linkParent !== undefined) eff.linkParent = listOf(layer.linkParent, source);
+  for (const [rule, level] of Object.entries(layer.linkSeverity ?? {})) {
+    eff.linkSeverity ??= Object.create(null) as Record<string, SourcedSeverity>;
+    setSeverity(eff.linkSeverity, rule, level, source);
+  }
+}
+
 function mergeLayer(eff: EffectiveConventions, layer: ConventionsLayer): void {
   const source = layer.path;
   mergeNaming(eff, layer);
+  mergeLinks(eff, layer);
   if (layer.placement) {
     eff.placement ??= Object.create(null) as Record<string, SourcedValues>;
     for (const [type, folders] of Object.entries(layer.placement))

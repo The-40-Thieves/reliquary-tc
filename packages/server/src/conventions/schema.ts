@@ -38,6 +38,14 @@ export interface ConventionsLayer {
   /** Note types allowed in the folder, and file extensions allowed in it; `[]` removes. */
   allowedTypes?: string[];
   fileTypes?: string[];
+  /** `links.style`: the one link syntax notes may use for other notes; `null` removes. */
+  linkStyle?: "wikilink" | null;
+  /** `links.dangling`: `false` forbids a link to no note; `true` turns an inherited rule off. */
+  danglingLinks?: boolean;
+  /** `links.parent`: the properties a parent link may sit in; `[]` removes the inherited rule. */
+  linkParent?: string[];
+  /** Severity of `style`, `dangling` and `parent` (`"*"` = all); `null` removes the inherited leaf. */
+  linkSeverity?: Record<string, Severity | null>;
   searchable?: string[];
   /** Vault-relative path of the SCHEMA.md this layer was read from. */
   path: string;
@@ -96,6 +104,13 @@ export interface EffectiveConventions {
   filenameSeverity?: Record<string, SourcedSeverity>;
   allowedTypes?: SourcedValues;
   fileTypes?: SourcedValues;
+  /** Present when links to notes must be wikilinks. */
+  linkStyle?: { source: string };
+  /** Present when a link must resolve to a note. */
+  linkDangling?: { source: string };
+  /** The properties a parent link may sit in, when every note needs a parent or index link. */
+  linkParent?: SourcedValues;
+  linkSeverity?: Record<string, SourcedSeverity>;
   searchable?: SourcedValues;
   typeKey: string;
   typeKeySource: string;
@@ -127,6 +142,9 @@ export const CONVENTION_CODES = [
   "filename_not_unique",
   "type_not_allowed_here",
   "file_type_not_allowed",
+  "link_not_wikilink",
+  "link_dangling",
+  "link_parent_missing",
 ] as const;
 
 export const ConventionWarningSchema = z.object({
