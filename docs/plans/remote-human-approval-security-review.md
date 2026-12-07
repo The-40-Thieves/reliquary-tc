@@ -4,9 +4,13 @@
 
 **Issue:** [#1641](https://github.com/The-40-Thieves/reliquary-tc/issues/1641)
 
-**Status:** Owner authorized progression to production security design,
-following the AI review with required corrections. No production browser
-approval service has been implemented or enabled.
+**Status (2026-12-07):** Owner authorized progression to production security
+design, following the AI review with required corrections, and then
+authorized the build. A production browser approval service has been
+implemented and ships switched off. It has not been enabled anywhere, and
+the independent human assessment this packet exists to record has not
+happened. The owner's direction did not waive it. The entries below marked
+"implemented" describe what exists in the code, not an accepted control.
 
 ## Decision requested
 
@@ -55,13 +59,13 @@ supporting evidence. No unchecked item may be treated as accepted.
 
 | Area | Required review decision | Current evidence |
 | --- | --- | --- |
-| Authority | Approve explicit operator grants, independent caller and reviewer permissions, verified requester identity and revocation requirements | Narrow administrative grant proposed; actual identity mapping and authority design unresolved |
-| Effect integrity | Confirm complete review of the actual supported operation and preservation of current authorization | Bounded byte inspector, native summary, and synthetic presentation tested; complete production operation representation unresolved |
-| Lifecycle | Confirm expiry, cancellation, terminal refusal, restart behavior, consistency and reliable single-use behavior | Required outcomes documented; production lifecycle not implemented |
-| Privacy | Confirm review visibility, transient content handling, audit minimization and cleanup | Requirements documented; no production content store or route |
-| Browser | Confirm fresh per-decision human verification, origin protections, safe complete display and accessible change navigation | User-verified passkey requirement proposed; synthetic UI only; no production authentication integration |
-| Audit and availability | Confirm fail-closed decisions when audit or required services are unavailable; review retention and resource budgets | Proposed limits and failure outcomes documented; not measured in production |
-| Compatibility | Confirm no changes to existing authorization and that native forms and operator CLI remain supported | Selected local wire tests passed; no new browser or URL approval mechanism |
+| Authority | Approve explicit operator grants, independent caller and reviewer permissions, verified requester identity and revocation requirements | Reviewer designations implemented, administered from the CLI and tied to a vault, a requesting grant and a reviewing grant; requester identity taken from the access token; not reviewed; the vault binding a designation needs has no product command |
+| Effect integrity | Confirm complete review of the actual supported operation and preservation of current authorization | Implemented for single-note replacement and covered by automated tests; not reviewed |
+| Lifecycle | Confirm expiry, cancellation, terminal refusal, restart behavior, consistency and reliable single-use behavior | Implemented and covered by automated tests; no cancellation control exists; not reviewed |
+| Privacy | Confirm review visibility, transient content handling, audit minimization and cleanup | Pending reviews are held in process memory; audit rows carry an identifier, the designation, the event and a time; review routes implemented; not reviewed |
+| Browser | Confirm fresh per-decision human verification, origin protections, safe complete display and accessible change navigation | Passkey assertion per decision implemented and exercised over HTTP with a software authenticator; not verified in a browser or by a human |
+| Audit and availability | Confirm fail-closed decisions when audit or required services are unavailable; review retention and resource budgets | Implemented with the limits in the first-release design; not measured in production |
+| Compatibility | Confirm no changes to existing authorization and that native forms and operator CLI remain supported | Selected local wire tests passed; with any of the three switches off, an end-to-end test finds callers answered identically to an ordinary deployment |
 
 ## Verified evidence and limitations
 
@@ -82,6 +86,17 @@ supporting evidence. No unchecked item may be treated as accepted.
 - Earlier disposable-vault client observations showed a real native-form
   approval in Claude Code and refusal in Codex. They do not establish
   cross-vendor browser compatibility.
+- On 2026-12-07 an automated end-to-end test of the built flow passed on
+  Windows: server started from a config file, tokens from the built-in
+  authorization server, overwrite over a real socket, approval through the
+  browser routes with a software passkey, write on the identical resend,
+  and the audit reading requested, approved, execution started, execution
+  completed. It replaces the write-ownership lease, the fixed data paths
+  and, off Linux, the filesystem case check, and it binds the operator
+  account to the vault with a direct database update. It is not evidence
+  from a real client, a real browser or a human reviewer. The
+  [parent design](remote-human-approval.md#evidence-still-missing) lists
+  what is still missing.
 
 ## Human reviewer response
 
@@ -95,22 +110,24 @@ not a new local run or a completed human review.
 
 | Finding | Required correction | Status |
 | --- | --- | --- |
-| F1 High | Fresh review-specific human verification, not session age alone | Requirement revised; authentication design open |
-| F2 High | Explicit scoped reviewer grants and independent read authority | Durable CLI-administered designation records implemented; runtime identity and independent path-read policy open |
-| F3 High | Complete actual effect integrity under current policy and authorization | Requirement revised; production record and consistency open |
-| F4 Medium | Single-use portal lifecycle, restart invalidation, no decision reuse | Required; production implementation absent |
-| F5 Medium | Short execution window, request rate bounds and decline cooldown | Proposed; limits and usability unvalidated |
-| F6 Medium | Verified requester identity, labeled unverified names and non-authorizing navigation | Requirement revised; portal absent |
-| F7 Medium | Mandatory material-change flags, accessible change navigation and balanced controls | Native replacement flags implemented; full portal presentation incomplete |
-| F8 Medium | Production browser protections and server-authoritative expiry | Required; prototype is not production evidence |
-| F9 Medium | Consistent decision and required audit recording, distinct outcome reporting | Required; storage consistency open |
-| F10 Medium | Current review validity and privacy-preserving status reports | Required; production implementation absent |
+| F1 High | Fresh review-specific human verification, not session age alone | Implemented as a passkey assertion for each decision; not reviewed |
+| F2 High | Explicit scoped reviewer grants and independent read authority | Durable CLI-administered designation records implemented; runtime caller identity taken from the access token; a designation requires a read-only reviewing grant on the vault; not reviewed |
+| F3 High | Complete actual effect integrity under current policy and authorization | Implemented; not reviewed |
+| F4 Medium | Single-use portal lifecycle, restart invalidation, no decision reuse | Implemented; restart invalidation shown by the end-to-end test; not reviewed |
+| F5 Medium | Short execution window, request rate bounds and decline cooldown | Implemented: two-minute execution window, two-minute decline cooldown, 20 preparations per caller per minute; limits and usability unvalidated |
+| F6 Medium | Verified requester identity, labeled unverified names and non-authorizing navigation | Portal implemented; opening the review link decides nothing; identity labelling on the page not rechecked on 2026-12-07 |
+| F7 Medium | Mandatory material-change flags, accessible change navigation and balanced controls | Native replacement flags implemented; review page implemented; its presentation was not rechecked against this finding on 2026-12-07 |
+| F8 Medium | Production browser protections and server-authoritative expiry | Review page responses forbid framing, caching and referrers and restrict scripts to the server's own; expiry is decided by the server; not verified in a browser |
+| F9 Medium | Consistent decision and required audit recording, distinct outcome reporting | Implemented: a decision is recorded with its audit event; not reviewed |
+| F10 Medium | Current review validity and privacy-preserving status reports | Implemented: a caller is told only about its own request, and a second caller sending the same change is told nothing; not reviewed |
 | F11 Low | Distinguishable bounded long-target presentation in native prompts | Head/tail, omission label and digest prefix implemented and tested |
 
 The updated [first-release requirements](remote-human-approval-first-release.md)
 incorporate these corrections and list the remaining decisions. The three
-High findings require explicit review before portal implementation. Neither
-this reconciliation nor the returned AI disposition is human acceptance.
+High findings required explicit review before portal implementation. The
+portal was implemented on the owner's direction without that review, so the
+review is now a condition of turning it on. Neither this reconciliation nor
+the returned AI disposition is human acceptance.
 
 ### Owner direction (2026-12-03)
 
@@ -137,4 +154,4 @@ operation-review and decision-integrity controls. Verify normal and refused
 outcomes with disposable data, resource limits, accessible human review,
 and representative current MCP clients. Record implementation acceptance
 and activation authorization separately. Until then the existing approval
-paths remain in place and the proposed browser service remains unavailable.
+paths remain in place and the browser service remains switched off.

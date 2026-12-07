@@ -1,8 +1,13 @@
 # Vendor-independent human confirmation: first-release design
 
-Status: proposed requirements for independent human review. This document
-defines product behavior and security acceptance conditions, not an enabled
-approval mechanism or an implementation specification.
+Status (2026-12-07): these requirements have been implemented for the
+selected scope, and the result ships switched off. Turning it on is a
+separate step that follows an independent security review. That review has
+not happened. The owner's direction authorized the build and did not waive
+the review, and nothing here is a security sign-off. The requirements below
+are kept as written; where the build decided an open point or differs from
+the proposal, a dated "as built" passage says so. The switches are listed in
+[the parent design](remote-human-approval.md#what-was-built).
 
 See [the parent design](remote-human-approval.md) and the
 [independent review brief](remote-human-approval-review-brief.md).
@@ -264,7 +269,8 @@ format or modify the existing confirmation mechanisms.
 | --- | --- |
 | Eligible request awaiting review | No change; display only to an authorized reviewer |
 | Human selects decline | Refusal is terminal for that review |
-| Human explicitly cancels, client times out, or review expires | Refusal; no later execution based on that review |
+| Review expires | Refusal; no later execution based on that review |
+| Requesting client declines, cancels or times out its own prompt | No decision; the review stays pending until it is decided, invalidated or expires |
 | Operator closes the page without a decision | No approval; an abandoned review expires |
 | Human selects approve | Approval applies only to the reviewed operation within a short execution window and never beyond the original review deadline; report awaiting execution, not completed |
 | Operation begins | Distinguish executing from an outstanding or approved review; confirmation is not a completion acknowledgement |
@@ -302,6 +308,96 @@ No new execution, credential issuance, or authorization path is specified
 here. How these properties are established across the current identity and
 application data lifecycles remains a security engineering review item.
 
+### Lifecycle as built (2026-12-07)
+
+The table above was checked against the code. One row was wrong for what was
+built and has been corrected: there is no control by which a human or a
+client cancels a review. The store has a `cancel` method and the audit has a
+`cancelled` event, and nothing calls either. A review ends by approval and
+execution, by decline, by expiry, or by invalidation.
+
+The owner decided the following during the build, on 2026-12-06:
+
+- The caller resumes by resending the identical call, without a
+  confirmation token. There is no callback and no polling contract. If the
+  review was approved and is still inside its execution window, that call
+  performs the write.
+- A client that declares both form prompts and URL prompts is shown the
+  review link only. A client that declares form prompts only keeps the
+  native form. A client that declares no prompts is given the review page
+  address and the status of its own review in the refusal text.
+- Declining or cancelling the link prompt in the client leaves the review
+  pending. The prompt carries the page address; it is not a decision
+  control.
+- After a restart, the status of earlier reviews is unavailable to the
+  caller and outstanding reviews are invalidated. The end-to-end test shows
+  the audit recording `invalidated` at shutdown and the same call after the
+  restart answered as a new request, with no mention of the earlier review.
+- Two configuration keys, `managedReview.enabled` at the root and
+  `vaults[].managedReview.enabled` on the vault, both default off.
+
+Details of rows that hold as written:
+
+- Approval is usable for two minutes and never past the review's
+  fifteen-minute deadline.
+- A write to the note by the managed service invalidates outstanding
+  reviews of that note.
+- Signing out voids a recorded approval and returns an undecided review to
+  the reviewer's next session.
+- The audit records `requested`, then one of `approved`, `declined`,
+  `expired` or `invalidated`, then for an approved review
+  `execution_started` followed by `execution_completed`,
+  `execution_failed` or `execution_uncertain`.
+
+The rows on concurrent decisions, on an unavailable review or authorization
+service, and on uncertain execution were not rechecked in this pass. They
+have their own suites under `packages/server/test`.
+
+### Known properties of the built mechanism
+
+These are facts about the implementation that a reviewer should weigh. None
+is presented as acceptable or unacceptable.
+
+- The client chooses what it declares. "Link only" for a client that
+  declares both prompt kinds is a delivery choice, not a barrier: the same
+  caller can declare form prompts only and confirm natively. When it does,
+  the pending review is recorded as invalidated.
+- The native confirmation path still records its own request row for a
+  call, including a call that later executes by review.
+- Authority can end in another process, for example a reviewer designation
+  removed from the CLI. A sweep every 15 seconds ends the affected reviews.
+  In the interval nothing can act on them, because every read of a review
+  and the recheck when execution is claimed apply the same test first.
+  Because of that sweep, the store's `invalidateDesignation`,
+  `invalidateAccount` and `invalidateNote` methods have no callers.
+- Preparing a review is budgeted at 20 preparations per caller per 60
+  seconds. The resend after approval is also a preparation, so a caller that
+  has spent its budget can have an approved write held back for up to 60
+  seconds, which is half of the execution window.
+- The budget key is the caller subject alone. Two clients of one account
+  share it.
+- A declined request is not admitted as a new review for two minutes. After
+  that the identical call is admitted as a new review, and the refusal does
+  not mention the earlier decline.
+- The deployment template requires the hardened profile, under which an
+  overwrite must by default name the hash of the note it replaces. That
+  check runs before any review logic. A caller that resends the identical
+  call after its reviewed write has completed is therefore answered with a
+  concurrent-modification error, because the hash it names is no longer the
+  note's. The "already applied after review" notice is reached only by a
+  call that names no hash. The template does not check the hash requirement
+  itself, so that is possible only where an operator has explicitly turned
+  the requirement off.
+- A reviewer designation needs the requesting grant and a read-only
+  reviewing grant to be bound to the vault. Consent binds a grant to a vault
+  only through the account's allowed vaults or a persona, the reviewing
+  grant must have no persona, and no command or page sets the account's
+  allowed vaults. Through product surfaces alone a designation cannot
+  currently be created. The automated tests set the field or insert the
+  grants directly in the database.
+- Review is offered for a path only where the filesystem distinguishes
+  case. On other filesystems the call gets the ordinary refusal.
+
 ## Data and operational bounds
 
 Proposed initial limits for review, subject to usability and resource
@@ -318,6 +414,9 @@ bounded by the original deadline. Revocation invalidates pending
 decisions; logout invalidates a recorded approval and releases an undecided
 review to the operator's next session. Limit repeated requests as well as concurrent requests, and
 require a bounded cooldown for repeated identical declined requests.
+As built, every figure in this paragraph is the implemented value, the
+decline cooldown is two minutes, and preparations are limited to 20 per
+caller per 60 seconds. None has been measured under load or reviewed.
 The exact rate and cooldown limits require review and measurement. Validate
 the proposed limit with assistive-technology users on worst-case supported
 content. Narrow the supported content size or revise the lifetime if necessary
@@ -334,7 +433,12 @@ implicit approval.
 
 Propose a maximum audit retention of thirty days, with a provisional ceiling
 of ten thousand review audit entries, subject to the existing server audit
-policy and a measured storage budget. Do not evict required audit records
+policy and a measured storage budget. As built, retention is thirty days and
+the ceiling is 115,200 events, not ten thousand: it is sized to one vault
+admitting ten reviews every fifteen minutes for the whole retention window at
+four events per review, so that pruning always frees room before the ceiling
+is reached. A new review is not admitted unless four more events fit. The
+storage this implies has not been measured. Do not evict required audit records
 to make decisions available. Refuse new approval decisions when required
 audit records cannot be maintained or capacity is exhausted. If outcome
 recording fails after an effect may have happened, surface uncertainty
@@ -380,6 +484,12 @@ or other private review metadata beyond existing caller read authority.
 | Prompt burden | Measure requests and human prompts during representative read, create, replacement and retry workflows; no new prompts for operations that previously required none, no duplicate native/browser decisions, and no repeated human tasks for one outstanding review |
 | Live release | Human testing with disposable notes using representative modern form, URL-capable and legacy remote clients; demonstrate refusal without a completed human decision, including when the portal is disabled |
 
+As of 2026-12-07 the lifecycle, integrity, compatibility and disabled-portal
+rows have automated evidence only, including an end-to-end test through the
+production composition root. The accessibility, prompt burden, operational
+limits and live release rows have none for the built flow. The parent design
+lists [the evidence still missing](remote-human-approval.md#evidence-still-missing).
+
 Design approval and implementation acceptance are separate. This document
 resolves the product policy and initial scope selected for review, but does
 not establish implementation correctness. A human security reviewer must
@@ -421,6 +531,8 @@ The following decisions remain for the qualified reviewer:
   without granting additional access through the application cache lifecycle.
 - How the requesting client resumes an approved operation and how execution
   and any uncertain outcomes are reported in the stateless transport.
+  Decided by the owner on 2026-12-06 and built: the client resends the
+  identical call. See "Lifecycle as built". The reviewer has not assessed it.
 - Measured accessible review timing and worst-case presentation costs, and
   measured request-rate and cooldown limits.
 - Consistent invalidation on configuration changes and vault removal.
@@ -428,4 +540,5 @@ The following decisions remain for the qualified reviewer:
 The owner authorized progression to the
 [production security design](remote-human-approval-production-security.md)
 following the returned AI review. The corrected requirements are the
-design baseline. Implementation verification and activation remain separate.
+design baseline. Implementation followed. Independent verification of it and
+activation remain separate, and neither has happened.

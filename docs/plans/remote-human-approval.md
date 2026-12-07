@@ -2,9 +2,14 @@
 
 Refs [#1641](https://github.com/The-40-Thieves/reliquary-tc/issues/1641).
 
-Status: operator-first scope selected; production security design authorized
-by the owner following the returned AI review. Not an enabled approval
-mechanism.
+Status (2026-12-07): the first-release flow described here is built and ships
+switched off. Turning it on is a separate step that follows an independent
+security review, and that review has not happened. The owner's direction
+authorized the build; it did not waive the review. Nothing in this document
+is a security sign-off. See [What was built](#what-was-built) for the
+switches, [Delivery stages](#delivery-stages) for what remains, and the
+[first-release design](remote-human-approval-first-release.md) for the
+decisions taken during the build and the known properties of the result.
 
 ## Decision and scope
 
@@ -86,21 +91,63 @@ Until the new review and authorization design can be implemented and tested
 as a whole, retain the current human-controlled approval paths. The portal
 must not be exposed by merely adding a browser wrapper around token issuance.
 
+## What was built
+
+The mechanism is called managed review in the code and configuration. It
+covers one operation: an overwrite of an existing note through `write_note`,
+requested over HTTP by a caller holding a token from the server's own
+authorization server. Every other operation keeps its existing confirmation
+path.
+
+Three switches must all be on, and each is off by default:
+
+- the process environment marker `RELIQUARY_TC_MANAGED_REVIEW_DEPLOYMENT`
+  set to `1`;
+- the deployment key `managedReview.enabled` at the root of the config;
+- the vault key `vaults[].managedReview.enabled` on the participating vault.
+
+With the marker set, startup also checks the deployment against a fixed
+template (hardened security profile, fixed data paths, one vault) and takes
+an exclusive write-ownership lease on the vault that needs the Linux native
+addon. Review is offered for a path only where the filesystem distinguishes
+case. A deployment that does not meet these conditions does not start in
+managed mode.
+
+An automated end-to-end test
+(`packages/server/test/managed-review-e2e.test.ts`) starts the server from a
+config file through the production composition root, obtains real tokens
+from the built-in authorization server, sends the overwrite over a real
+socket, approves through the browser routes with a passkey, and resends the
+identical call. With any one of the three switches off, the three callers in
+that test are answered byte for byte as an ordinary deployment answers them
+and no review is recorded. What that test stands in for, and what it cannot
+show, is listed under [Release acceptance](#release-acceptance).
+
 ## Delivery stages
 
 1. Compatibility diagnostics and current client evidence. Refusals remain
    refusals; report what the server observed, rather than infer what a vendor
-   supports.
+   supports. Done for the clients named in this document; see the client
+   guide.
 2. Review the operator identity model, threat model, storage lifetime, approval
    UI, failure handling and consent semantics before implementing the portal.
+   AI reviews and the owner's direction happened; an independent human
+   security review did not. The portal was implemented on the owner's
+   direction without it, which is why it ships switched off.
 3. Implement the isolated portal behind explicit configuration, with
    independently verified review and existing authorization policy preserved.
+   Implemented behind the three switches above. "Independently verified" is
+   not met: verification so far is the project's own automated tests.
 4. Integrate standard URL elicitation for clients that advertise support;
    navigation consent alone is not approval. Other clients can direct the
-   operator to the independent review interface.
+   operator to the independent review interface. Implemented: a client that
+   declares URL prompts is shown the review page as a link prompt, and a
+   client that declares no prompts is given the review page address in the
+   refusal text. Answering or dismissing the link prompt decides nothing.
 5. Validate representative interactive clients and API connectors with actual
    human review, using disposable vaults. MCP Apps may be an optional UI
-   enhancement, not a required security boundary.
+   enhancement, not a required security boundary. Not done. No real
+   interactive client and no human reviewer has used the built flow.
 
 ## Release acceptance
 
@@ -112,6 +159,29 @@ isolated test. Test the existing form and CLI routes unchanged. Document exact
 client versions, observed protocol/capabilities and results without capturing
 secrets, note contents or approval state.
 
+### Evidence still missing
+
+- A real interactive MCP client and a real human reviewer on a disposable
+  vault (delivery stage 5). The end-to-end test builds its JSON-RPC requests
+  by hand and approves with a software authenticator, not a browser.
+- A run on the deployment's own platform. The end-to-end test replaces the
+  write-ownership lease (Linux native addon and mount layout) with a direct
+  install of what the lease installs, replaces the fixed data paths with
+  temporary directories, and on Windows and macOS replaces the filesystem
+  case check. It has been run on Windows only.
+- TLS and a reverse proxy. The test speaks plain HTTP to the listener with
+  the host header a proxy would forward.
+- Provisioning through product commands alone. Designating a reviewer needs
+  the requesting and reviewing grants to be bound to the vault, and no
+  command or page sets the account field that binds them. The test sets it
+  with one direct database update. See the first-release design.
+- Decline, expiry, concurrent decisions and storage failure through the
+  whole stack. These are covered by narrower suites that build the caller
+  context or the wiring by hand; the end-to-end test covers approval, the
+  three negative controls, a second caller, and shutdown with restart.
+- Accessibility with a human and assistive technology, and measured
+  resource use at the bounds.
+
 ### Review and release checklist
 
 The first browser release is limited to explicitly authorized operators and
@@ -121,14 +191,14 @@ fall back to a less informative browser review for an unsupported operation.
 
 | Requirement | Evidence required before enabling | Current status |
 | --- | --- | --- |
-| Operator identity and authority | Reviewed policy distinguishing authentication, vault read access and authority to approve a particular caller's operation; explicit opt-in | Design review outstanding |
-| Informed human review | Actual effect shown safely as inert content, including relevant changes after content policy processing; no disclosure beyond the reviewer's authority | Native prompt summary only |
-| Review lifecycle | Reviewed bounded storage, retention, revocation, expiry and restart behavior; no write on an incomplete decision | New mechanism not implemented |
-| Decision integrity | Human decision applies only to the actual reviewed effect; current authorization and state are checked before execution; concurrency and failure handling independently reviewed | New mechanism not implemented |
-| Browser safety | Session and origin protections, clear identity and decision controls, private responses, and accessible review UI verified in a browser | New interface not implemented |
-| Native URL elicitation | Advertised capabilities respected; navigation is distinct from a decision; unsupported clients retain an explicit refusal | Not implemented |
-| Existing compatibility | Ordinary approvals and cancellations work on supported paths; unsupported native delivery remains refused with useful diagnostics | Targeted local wire tests passed |
-| Live interoperability | Human-approved and human-refused operations on disposable data using representative current clients; precise client and protocol evidence | Earlier native Claude Code success and Codex refusal only; no portal evidence |
+| Operator identity and authority | Reviewed policy distinguishing authentication, vault read access and authority to approve a particular caller's operation; explicit opt-in | Implemented as reviewer designations administered from the CLI and off by default; not independently reviewed; the vault binding a designation needs has no product command |
+| Informed human review | Actual effect shown safely as inert content, including relevant changes after content policy processing; no disclosure beyond the reviewer's authority | Review page implemented and covered by automated tests; no human has reviewed a real change with it |
+| Review lifecycle | Reviewed bounded storage, retention, revocation, expiry and restart behavior; no write on an incomplete decision | Implemented and covered by automated tests; not independently reviewed |
+| Decision integrity | Human decision applies only to the actual reviewed effect; current authorization and state are checked before execution; concurrency and failure handling independently reviewed | Implemented and covered by automated tests; not independently reviewed |
+| Browser safety | Session and origin protections, clear identity and decision controls, private responses, and accessible review UI verified in a browser | Implemented; exercised over HTTP by automated tests with a software authenticator; not verified in a browser or by a human |
+| Native URL elicitation | Advertised capabilities respected; navigation is distinct from a decision; unsupported clients retain an explicit refusal | Implemented and covered by automated tests; no real client has been shown the link prompt |
+| Existing compatibility | Ordinary approvals and cancellations work on supported paths; unsupported native delivery remains refused with useful diagnostics | Targeted local wire tests passed; with any switch off the end-to-end test finds the answers identical to an ordinary deployment |
+| Live interoperability | Human-approved and human-refused operations on disposable data using representative current clients; precise client and protocol evidence | Earlier native Claude Code success and Codex refusal only; no evidence for the built flow with a real client or a human |
 
 The identity, review-record and decision-integrity requirements are release
 blockers, not optional enhancements. Have the design reviewed independently
@@ -178,14 +248,18 @@ requirements, operating bounds and release evidence.
 
 ### Open design decisions
 
-| Decision | Evidence expected before implementation |
-| --- | --- |
-| Authority | Reviewed implementation of explicit roles, scope, grant and revocation rules; own-agent human review policy selected |
-| Complete review | Definition of the actual effect for supported operations, privacy rules, content limits and an accessible review mockup |
-| Lifecycle | Reviewed states, retention and invalidation rules, including cancellation, timeout, logout, revocation and restart |
-| Execution | Reviewed preservation of current authorization, consistency of the reviewed effect and reliable single-use behavior |
-| Operations | Bounded outstanding requests, data inventory, audit and cleanup policy, disablement behavior |
-| Human validation | Separate implementation verification and actual human usability testing, including recognition of material changes |
+These were written as conditions to meet before implementation. The build
+went ahead on the owner's direction, so the third column records where each
+one stands. "Not reviewed" means no independent human security review.
+
+| Decision | Evidence expected before implementation | State after the build |
+| --- | --- | --- |
+| Authority | Reviewed implementation of explicit roles, scope, grant and revocation rules; own-agent human review policy selected | Decided and built; not reviewed |
+| Complete review | Definition of the actual effect for supported operations, privacy rules, content limits and an accessible review mockup | Decided and built for single-note replacement up to 32 KiB; not reviewed |
+| Lifecycle | Reviewed states, retention and invalidation rules, including cancellation, timeout, logout, revocation and restart | Decided and built; the owner's 2026-12-06 decisions are in the first-release design; not reviewed |
+| Execution | Reviewed preservation of current authorization, consistency of the reviewed effect and reliable single-use behavior | Decided and built: the caller resends the identical call; not reviewed |
+| Operations | Bounded outstanding requests, data inventory, audit and cleanup policy, disablement behavior | Built with the bounds listed in the first-release design; not measured in production; not reviewed |
+| Human validation | Separate implementation verification and actual human usability testing, including recognition of material changes | Open |
 
 Claude additionally recommended explicit limits on request volume and clear
 visibility of policy transformations, and emphasized recent authentication,
@@ -213,7 +287,9 @@ first-release requirements now incorporate these and the associated lifecycle,
 presentation, audit and privacy corrections. See the review packet for the
 finding reconciliation. The owner authorized proceeding to the
 [production security design](remote-human-approval-production-security.md)
-with those corrections. Production implementation and activation remain
-outstanding; owner direction is not a separate independent security assessment.
+with those corrections. The production implementation followed and is
+described under [What was built](#what-was-built). Activation remains
+outstanding, as does the independent security assessment; owner direction is
+not one.
 
 No deployment or cross-vendor success is implied by this proposal.
