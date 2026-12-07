@@ -37,12 +37,15 @@ import { type HttpHandle, startHttp } from "../transports/http";
 import { vaultSyncWebhookFromEnv } from "../transports/vault-sync-webhook";
 import type { VaultRegistry } from "../vault/registry";
 import { DEFAULT_TRACE_FOLDER } from "../workspace/sessions";
+import type { ManagedReviewAdmission } from "./managed-review-admission";
 import { startManagedReviewLifecycle } from "./managed-review-lifecycle";
 import { createManagedReviewPolicyResolver } from "./managed-review-policy";
 
 export interface TransportWiringDeps {
   config: ServerConfig;
   managedReviewDeployment?: boolean;
+  /** Bound to the review service once it is open, and cleared when the transports close. */
+  managedReviewAdmission?: ManagedReviewAdmission | undefined;
   memoryDefenseForM1?: (vaultId: string) => VaultMemoryDefenseConfig;
   version: string;
   registry: ToolRegistry;
@@ -196,6 +199,7 @@ export async function wireTransports(deps: TransportWiringDeps): Promise<Transpo
   let closing: Promise<void> | undefined;
   const close = () =>
     (closing ??= (async () => {
+      deps.managedReviewAdmission?.unbind();
       managedReviews?.close();
       try {
         await httpHandle?.close();
@@ -401,25 +405,32 @@ export async function wireTransports(deps: TransportWiringDeps): Promise<Transpo
           })
         : undefined;
     const reviewDb = oauthDb?.db;
+    const managedReviewPreparation: TransportsWiring["managedReviewPreparation"] =
+      managedReviewPolicy && reviewDb
+        ? (plan, ctx) => {
+            const currentAs = enabledAs(config.auth);
+            if (!managedReviews?.isOpen() || !currentAs) return undefined;
+            return prepareWriteNoteReview(plan, ctx, {
+              db: reviewDb,
+              as: currentAs,
+              currentVaultPolicy: managedReviewPolicy,
+            });
+          }
+        : undefined;
+    if (managedReviews && managedReviewPreparation)
+      deps.managedReviewAdmission?.bind({
+        available: managedReviews.isAvailable,
+        prepare: managedReviewPreparation,
+        store: managedReviews.store,
+      });
     return {
       httpConstructSeconds,
       ...(advisoryBus ? { advisoryBus } : {}),
       ...(authRegistry ? { authRegistry } : {}),
       ...(reapOauthDb ? { reapOauthDb } : {}),
       ...(managedReviews ? { managedReviews: managedReviews.store } : {}),
-      ...(managedReviewPolicy && reviewDb
-        ? {
-            managedReviewPolicy,
-            managedReviewPreparation: (plan, ctx) => {
-              const currentAs = enabledAs(config.auth);
-              if (!managedReviews?.isOpen() || !currentAs) return undefined;
-              return prepareWriteNoteReview(plan, ctx, {
-                db: reviewDb,
-                as: currentAs,
-                currentVaultPolicy: managedReviewPolicy,
-              });
-            },
-          }
+      ...(managedReviewPolicy && managedReviewPreparation
+        ? { managedReviewPolicy, managedReviewPreparation }
         : {}),
       close,
     };

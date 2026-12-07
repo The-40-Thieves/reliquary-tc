@@ -49,7 +49,7 @@ import {
   createIndexStatusTool,
   type HealthMemoryBudget,
 } from "../tools/admin/health";
-import { type ProvenanceRecorder, provenanceDepsOf, registerM1Tools } from "../tools/m1";
+import { type ProvenanceRecorder, provenanceDepsOf } from "../tools/m1";
 import { registerM2Tools } from "../tools/m2";
 import { registerM3Tools } from "../tools/m3";
 import { bridgeTimeouts, type M4Deps, openBridge, registerM4Tools } from "../tools/m4";
@@ -66,6 +66,7 @@ import { rolesFrom } from "./gateway-roles";
 import type { IndexHealthState, IndexResources } from "./indexing-wiring";
 import { wireM5Tools } from "./m5-wiring";
 import { buildM6Deps } from "./m6-wiring";
+import { type ManagedReviewAdmission, registerReviewedM1Tools } from "./managed-review-admission";
 import { memoryVaultAccessors } from "./memory-vault-accessors";
 import { persistNotesReady, reconcileView } from "./reconcile-state";
 
@@ -421,13 +422,14 @@ export interface M1WiringDeps {
   provenanceStamp?: ProvenanceStamper | undefined;
   /** The write-provenance recorder (absent when disabled): get_provenance's keys and budget. */
   provenance?: ProvenanceRecorder;
+  managedReviewMode?: string | undefined;
 }
 
 /** Registry/metadata/frontmatter/tags/links/graph-analytics/graph-health/snapshot tools (THE-XXX
  *  domains 1-8). Registered before bridge-wiring.ts — M1 has no plugin-bridge dependency. */
-export function wireM1Tools(deps: M1WiringDeps): void {
+export function wireM1Tools(deps: M1WiringDeps): ManagedReviewAdmission | undefined {
   const { config } = deps;
-  registerM1Tools(deps.registry, {
+  return registerReviewedM1Tools(deps.registry, config, deps.managedReviewMode, {
     searchableFields: chunkContextFields(config.embeddings.chunkContext),
     vaultRegistry: deps.vaultRegistry,
     version: deps.version,
@@ -444,8 +446,7 @@ export function wireM1Tools(deps: M1WiringDeps): void {
     requireCas: config.writes.requireCas,
     // GH #1027: tools.defaults.responseFormat, for every M1 tool that supports response_format.
     responseFormat: config.tools?.defaults?.responseFormat,
-    // THE-455: M1 shares the coordinator-backed hooks (was an identical inline
-    // indexNote/deindexNote).
+    // M1 shares the coordinator-backed index hooks.
     reindex: deps.reindex,
     deindex: deps.deindex,
     ...(deps.experientialOpen ? { edb: deps.experientialDb } : {}),
@@ -460,8 +461,7 @@ export function wireM1Tools(deps: M1WiringDeps): void {
       secret: config.auth.jwtSecret,
       budgetBytes: () => deps.registry.maxResponseBytes,
     }),
-    // THE-376: runtime add_vault triggers a full index of the newly registered vault (mirrors the
-    // boot reconcile).
+    // A runtime add_vault fully indexes the new vault, as the boot reconcile does.
     indexVault: async (vaultId) => {
       const s = await deps.indexVaultRecorded({
         db: deps.db,

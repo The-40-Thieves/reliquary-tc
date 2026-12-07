@@ -11,8 +11,8 @@ import {
   type WriteNoteConfirmationObserver,
 } from "./write-plan";
 
-/** Optional dependency of write_note; nothing supplies it in production. Holding it grants
- * nothing: a call reaches it only after ordinary planning and the native confirmation refusal.
+/** Optional dependency of write_note; only the managed review deployment supplies it. Holding it
+ * grants nothing: a call reaches it only after ordinary planning and the native refusal.
  * `claim` must not throw once it has claimed. */
 export interface ReviewedWriteExecution {
   readonly prepare: (
