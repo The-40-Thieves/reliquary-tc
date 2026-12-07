@@ -6,6 +6,7 @@ import { MAX_SCAN_WARNINGS } from "../util/scan-caps";
 import { classificationFold } from "../vault/case-sensitivity";
 import { type Frontmatter, fmHas } from "../vault/frontmatter";
 import { frontmatterTags, normalizeTag, tagMatches } from "../vault/tags";
+import { hasEditRules } from "./edits";
 import { hasLinkRules, LINK_TARGET_CODES, linkWarnings, type NoteLinks } from "./links";
 import { hasNamingRules, type NameLookup, namingWarnings } from "./naming";
 import { scalarText } from "./parse";
@@ -109,6 +110,11 @@ export function judges(eff: EffectiveConventions, path: string): boolean {
     );
   return hasRules && !skipped(eff, path);
 }
+
+/** True when the read-before-edit rule applies to this path: it is set and the path is not skipped.
+ *  checkNote never reports it (it is about a call), so `judges` does not count it. */
+export const judgesEdits = (eff: EffectiveConventions, path: string): boolean =>
+  hasEditRules(eff) && !skipped(eff, path);
 
 function placementWarning(
   eff: EffectiveConventions,

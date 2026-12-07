@@ -7,7 +7,8 @@
 import { realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { err } from "@the-40-thieves/reliquary-tc-shared";
-import { blockingDelta, checkNote, judges } from "../../conventions/check";
+import { blockingDelta, checkNote, judges, judgesEdits } from "../../conventions/check";
+import { editWarnings } from "../../conventions/edits";
 import { hasLinkRules, noteLookup } from "../../conventions/links";
 import { type NameLookup, NoteNames, readableNotePaths } from "../../conventions/naming";
 import {
@@ -65,11 +66,15 @@ interface PendingCheck {
 const isConventionBlocked = (e: unknown): boolean =>
   (e as { code?: unknown } | null)?.code === "convention_blocked";
 
-/** True when the tool's advertised output schema has a `conventions` key: only those pay for the check. */
-function declaresConventions(def: ToolDefinition): boolean {
-  const shape = (def.outputSchema as { shape?: Record<string, unknown> } | undefined)?.shape;
-  return shape !== undefined && Object.hasOwn(shape, CONVENTIONS_KEY);
+/** True when an object schema has `key` at its top level. */
+function shapeHas(schema: unknown, key: string): boolean {
+  const shape = (schema as { shape?: Record<string, unknown> } | undefined)?.shape;
+  return shape !== undefined && Object.hasOwn(shape, key);
 }
+
+/** True when the tool's advertised output schema has a `conventions` key: only those pay for the check. */
+const declaresConventions = (def: ToolDefinition): boolean =>
+  shapeHas(def.outputSchema, CONVENTIONS_KEY);
 
 export function conventionsScope(
   sink: ConventionsSink | undefined,
@@ -140,6 +145,9 @@ export function conventionsScope(
         },
         origin(destRel, srcRel) {
           gate.origin?.(destRel, srcRel);
+        },
+        proved(rel) {
+          gate.proved?.(rel);
         },
         wrote() {
           wrote = true;
@@ -301,6 +309,12 @@ interface CheckState {
   index?: VaultIndex | undefined;
   /** The notes the gate has let through: each holds its name against the notes written after it. */
   passed: Set<string>;
+  /** Read-before-edit: whether the tool's input takes prev_hash, the notes whose supplied hash
+   *  matched, and whether each note was there before the call wrote it (named notes from their
+   *  stat at begin, the others from the gate's first sight of them). */
+  takesHash: boolean;
+  proved: Set<string>;
+  existed: Map<string, boolean>;
 }
 
 /** The vault's readable notes plus the notes this call has passed. */
@@ -470,6 +484,34 @@ function addedBlocking(
   return blockingDelta(eff, rel, fm, fm, origin, names, { before: after, after });
 }
 
+/** The read-before-edit violation the write at `rel` makes, if any. A move or copy destination and a
+ *  backlink rewrite are not edits of the call's own. `atGate` is true before the write: the one
+ *  moment a note the call did not name can be seen as it was. After it, a note that is gone was
+ *  moved or deleted, not edited. */
+function unreadEdit(
+  st: CheckState,
+  registry: Pick<VaultRegistry, "resolve">,
+  ctx: CallerContext,
+  root: string,
+  rel: string,
+  atGate: boolean,
+): ReturnType<typeof editWarnings> {
+  if (st.origins.has(rel)) return [];
+  if (CROSS_NOTE_REWRITE_TOOLS.has(st.tool) && !st.stamps.has(rel)) return [];
+  const eff = effOf(st, registry, ctx, root, rel);
+  if (!judgesEdits(eff, rel)) return [];
+  // A caller who may not read the note cannot hold its hash: the rule does not apply to them.
+  if (!callerMayReadNote(ctx, root, rel)) return [];
+  if (atGate && !st.existed.has(rel)) st.existed.set(rel, stampOf(root, rel) !== null);
+  if (!atGate && stampOf(root, rel) === null) return [];
+  return editWarnings(eff, rel, {
+    existed: st.existed.get(rel) === true,
+    proved: st.proved.has(rel),
+    tool: st.tool,
+    takesHash: st.takesHash,
+  });
+}
+
 /** Throws the convention_blocked refusal when the write at `abs` would add a blocking violation. */
 function judgeWrite(
   st: CheckState,
@@ -481,7 +523,13 @@ function judgeWrite(
 ): void {
   const rel = vaultRelOf(root, abs);
   if (rel === undefined) return;
-  const delta = addedBlocking(st, registry, ctx, root, rel, text);
+  // A missing prev_hash is a violation of the call, so the write always adds it. restore_note is
+  // warn-only here as it is for every other rule.
+  const unread = unreadEdit(st, registry, ctx, root, rel, true).filter(
+    (w) => w.level === "block" && st.tool !== "restore_note",
+  );
+  const delta = [...unread, ...addedBlocking(st, registry, ctx, root, rel, text)];
+  const how = unread.map((w) => `. ${w.message}`).join("");
   if (delta.length === 0) {
     // A note let through holds its name against the notes this call writes after it.
     st.passed.add(rel);
@@ -493,7 +541,7 @@ function judgeWrite(
     return;
   }
   throw err.conventionBlocked(
-    `this write would add ${delta.length} folder convention violation(s) marked block; nothing was written`,
+    `this write would add ${delta.length} folder convention violation(s) marked block; nothing was written${how}`,
     {
       path: rel,
       violations: delta.slice(0, MAX_SCAN_WARNINGS),
@@ -507,6 +555,8 @@ export function conventionsChecker(registry: Pick<VaultRegistry, "resolve">): Co
     async begin(def, input, ctx, root) {
       const stamps = new Map<string, string | null>();
       for (const rel of namedWriteNotes(def, input, ctx, root)) stamps.set(rel, stampOf(root, rel));
+      const existed = new Map<string, boolean>();
+      for (const [rel, stamp] of stamps) existed.set(rel, stamp !== null);
       const state: CheckState = {
         stamps,
         tool: def.name,
@@ -514,6 +564,9 @@ export function conventionsChecker(registry: Pick<VaultRegistry, "resolve">): Co
         parsed: new Map(),
         origins: new Map(),
         passed: new Set(),
+        takesHash: shapeHas(def.inputSchema, "prev_hash"),
+        proved: new Set(),
+        existed,
       };
       return state;
     },
@@ -523,6 +576,9 @@ export function conventionsChecker(registry: Pick<VaultRegistry, "resolve">): Co
         check: (abs, text) => judgeWrite(st, registry, ctx, root, abs, text),
         origin: (destRel, srcRel) => {
           st.origins.set(destRel, srcRel);
+        },
+        proved: (rel) => {
+          st.proved.add(rel);
         },
       };
     },
@@ -550,6 +606,7 @@ export function conventionsChecker(registry: Pick<VaultRegistry, "resolve">): Co
         await yieldSlice();
         if (ctx.signal?.aborted) return undefined;
         const eff = effOf(st, registry, ctx, root, rel);
+        warnings.push(...unreadEdit(st, registry, ctx, root, rel, false));
         const note =
           gatedNote(st, ctx, root, rel, result) ??
           noteOf(ctx, root, rel, result, hasLinkRules(eff));
