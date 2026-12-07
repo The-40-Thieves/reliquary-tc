@@ -1,8 +1,15 @@
 import { resolve } from "node:path";
 import { expect, it, vi } from "vitest";
-import { deleteSession } from "../src/auth/as-operator-store";
+import {
+  claimOperator,
+  createSession,
+  deleteSession,
+  lookupSession,
+} from "../src/auth/as-operator-store";
 import { appendReviewAudit, recoverInterruptedReviewAudit } from "../src/auth/review-audit";
+import { type ApprovedReview, ReviewExecutions } from "../src/auth/review-execution";
 import { PendingReviewStore } from "../src/auth/review-pending";
+import { copyPrepared, type PreparedWriteNoteReview } from "../src/auth/review-prepared";
 import { provisionOauthDb } from "../src/db/provision";
 import type { Database } from "../src/db/types";
 import { openMemoryDb } from "./helpers";
@@ -388,6 +395,131 @@ it("tells a new review from a coalesced one on admission", () => {
     const changed = { ...prepared, operationFingerprint: "1".repeat(64) };
     expect(store.admit(changed, NOW + 3)).toBeUndefined();
     expect(events(db)).toEqual(["requested"]);
+  } finally {
+    db.close();
+  }
+});
+
+const AT = NOW + 10;
+const EFFECT = { vaultId: "main", root: ROOT, rel: "agenda.md", before: "Before", after: "After" };
+
+/** The claim logic alone, with a hand-built approval, so that no store sweep or lookup can
+ * refuse first and hide a missing check. */
+function directFixture(db: Database) {
+  provisionOauthDb(db);
+  baseline.matches = true;
+  const user = claimOperator(db, { username: "operator", passwordHash: "fixture", now: NOW });
+  if (!user.ok) throw new Error("fixture account unavailable");
+  const sessionId = createSession(db, user.sub, NOW);
+  const session = lookupSession(db, sessionId, NOW);
+  const request = preparedReviewFixture(EFFECT, user.sub);
+  const state: { reviewer: boolean; caller: typeof request.caller | undefined } = {
+    reviewer: true,
+    caller: request.caller,
+  };
+  const prepared = copyPrepared({
+    ...request,
+    currentCaller: () => state.caller,
+    reviewerIsCurrent: () => state.reviewer,
+  });
+  if (!session || !prepared) throw new Error("fixture review unavailable");
+  const history = { auditId: "audit", designationId: prepared.designationId };
+  appendReviewAudit(db, { ...history, event: "requested", at: NOW });
+  appendReviewAudit(db, { ...history, event: "approved", at: AT });
+  const review = {
+    ...history,
+    reviewId: "review",
+    prepared,
+    createdAt: NOW,
+    expiresAt: NOW + LIFETIME,
+  };
+  const approved = { review, approval: { approvedAt: AT, expiresAt: AT + WINDOW }, session };
+  return { db, executions: new ReviewExecutions(db), approved, request, sessionId, state };
+}
+
+type Direct = ReturnType<typeof directFixture>;
+type Attempt = { approved?: ApprovedReview; request?: PreparedWriteNoteReview; now?: number };
+
+const within = (f: Direct, approvedAt: number, expiresAt: number, reviewExpiresAt?: number) => ({
+  ...f.approved,
+  review: { ...f.approved.review, expiresAt: reviewExpiresAt ?? f.approved.review.expiresAt },
+  approval: { approvedAt, expiresAt },
+});
+
+const REFUSALS: Record<string, (f: Direct) => Attempt> = {
+  "no bound session": (f) => ({ approved: { ...f.approved, session: undefined } }),
+  "an ended session": (f) => {
+    deleteSession(f.db, f.sessionId);
+    return {};
+  },
+  "the approval deadline": (f) => ({ approved: within(f, AT, AT + 40), now: AT + 40 }),
+  "the two minute window": (f) => ({ approved: within(f, AT, NOW + LIFETIME), now: AT + WINDOW }),
+  "the review deadline": (f) => ({ approved: within(f, AT, AT + WINDOW, AT + 60), now: AT + 60 }),
+  "an approval the audit log does not hold": (f) => ({ approved: within(f, AT + 1, AT + WINDOW) }),
+  "a reviewer who is no longer current": (f) => {
+    f.state.reviewer = false;
+    return {};
+  },
+  "a changed baseline": () => {
+    baseline.matches = false;
+    return {};
+  },
+  "a requester who is no longer current": (f) => {
+    f.state.caller = undefined;
+    return {};
+  },
+  "another fingerprint": (f) => ({
+    request: { ...f.request, operationFingerprint: "1".repeat(64) },
+  }),
+  "a changed effect": (f) => ({ request: { ...f.request, effect: { ...EFFECT, after: "Other" } } }),
+  "another live caller": (f) => ({
+    request: { ...f.request, currentCaller: () => ({ ...f.request.caller, grantId: "another" }) },
+  }),
+};
+
+it.each(Object.keys(REFUSALS))("refuses inside the claim transaction for %s", (name) => {
+  const db = openMemoryDb();
+  try {
+    const f = directFixture(db);
+    const { approved = f.approved, request = f.request, now = AT + 2 } = REFUSALS[name](f);
+    expect(f.executions.claim(request, now, () => approved)).toBeUndefined();
+    expect(events(db)).toEqual(["requested", "approved"]);
+    expect(f.executions.status("review", f.request.caller)).toBeUndefined();
+  } finally {
+    baseline.matches = true;
+    db.close();
+  }
+});
+
+it.each([
+  (f: Direct) => ({ approved: within(f, AT, AT + 40), now: AT + 39 }),
+  (f: Direct) => ({ approved: within(f, AT, NOW + LIFETIME), now: AT + WINDOW - 1 }),
+  (f: Direct) => ({ approved: within(f, AT, AT + WINDOW, AT + 60), now: AT + 59 }),
+])("claims just inside each bound of the claim transaction (%#)", (attempt) => {
+  const db = openMemoryDb();
+  try {
+    const f = directFixture(db);
+    const { approved, now } = attempt(f);
+    expect(f.executions.claim(f.request, now, () => approved)).toBeDefined();
+    expect(f.executions.claim(f.request, now, () => approved)).toBeUndefined();
+    expect(events(db)).toEqual(["requested", "approved", "execution_started"]);
+  } finally {
+    db.close();
+  }
+});
+
+it("refuses when the approval changes between the lookup and the commit", () => {
+  const db = openMemoryDb();
+  try {
+    const f = directFixture(db);
+    const replaced = { ...f.approved, review: { ...f.approved.review } };
+    for (const second of [undefined, replaced]) {
+      let lookups = 0;
+      const approved = () => (lookups++ === 0 ? f.approved : second);
+      expect(f.executions.claim(f.request, AT + 2, approved)).toBeUndefined();
+      expect(lookups).toBe(2);
+    }
+    expect(events(db)).toEqual(["requested", "approved"]);
   } finally {
     db.close();
   }

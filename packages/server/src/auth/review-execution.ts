@@ -42,7 +42,6 @@ function requestMatches(review: PendingReview, request: PreparedWriteNoteReview)
   const live = request.currentCaller();
   return (
     live !== undefined &&
-    sameReviewCaller(live, request.caller) &&
     sameReviewCaller(live, review.prepared.caller) &&
     review.prepared.operationFingerprint === request.operationFingerprint &&
     samePendingComparison(review.prepared, request)
