@@ -14,6 +14,8 @@ function compiledPolicyOf(config: ServerConfig): string {
     config.acl,
     config.toolVisibility,
     config.writes.requireCas,
+    config.managedReview.enabled,
+    vault?.managedReview?.enabled === true,
     vault?.id,
     vault?.path,
     vault?.kind,

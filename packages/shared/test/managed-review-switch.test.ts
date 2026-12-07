@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { configJsonSchema, ServerConfigSchema } from "../src/index";
 
+type Group = { description?: string; default?: unknown; properties: Record<string, Group> };
+
 const base = { vaults: [{ id: "main", path: "/v" }] };
 
 describe("managed review enablement keys", () => {
@@ -41,10 +43,15 @@ describe("managed review enablement keys", () => {
   });
 
   it("describes both keys for the generated reference", () => {
-    const text = JSON.stringify(configJsonSchema());
-    const described = text.match(
-      /"managedReview":\{"description":"[^"]+"[^}]*"enabled":\{[^}]*"description":"[^"]+"/g,
-    );
-    expect(described).toHaveLength(2);
+    const root = configJsonSchema() as { properties: Record<string, Group & { items: Group }> };
+    const groups = [
+      root.properties.managedReview,
+      root.properties.vaults?.items.properties.managedReview,
+    ];
+    for (const group of groups) {
+      expect(group?.description).toBeTruthy();
+      expect(group?.properties.enabled?.description).toMatch(/managed review/i);
+      expect(group?.properties.enabled?.default).toBe(false);
+    }
   });
 });

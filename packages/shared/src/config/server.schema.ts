@@ -35,6 +35,7 @@ import {
 } from "./retrieval.schema";
 import {
   GovernorConfigSchema,
+  ManagedReviewConfigSchema,
   SessionsConfigSchema,
   ThrottleConfigSchema,
   TransportsConfigSchema,
@@ -151,6 +152,9 @@ export const ServerConfigObject = z.object({
   transports: TransportsConfigSchema.prefault({}).describe("Which MCP transports are served."),
   governor: GovernorConfigSchema.prefault({}).describe("Response-size and regex execution limits."),
   writes: WritesConfigSchema.describe("Write-safety policy."),
+  managedReview: ManagedReviewConfigSchema.describe(
+    "Managed review deployment switch. Off by default; each participating vault also needs its own key.",
+  ),
   toolVisibility: ToolVisibilityConfigSchema.optional().describe(
     "Static tool-surface scoping. Absent means allow all.",
   ),
