@@ -79,7 +79,15 @@ function reviewConfig(sw: Switch): Parsed {
     writeFileSync(join(path, NOTE), BEFORE);
     return { id, path, caseSensitive: true, managedReview: { enabled } };
   };
+  const client = (id: string) => ({
+    clientId: id,
+    name: id,
+    redirectUris: [`https://${id}.example/cb`],
+  });
   return ServerConfigSchema.parse({
+    // The metrics listener is what opens the auth registry while HTTP stays off.
+    observability: { prometheus: { enabled: true, bind: "127.0.0.1", port: 0 } },
+    transports: { stdio: false, http: { enabled: false } },
     cacheDir,
     managedReview: { enabled: sw.rootKey },
     vaults: [
@@ -90,17 +98,8 @@ function reviewConfig(sw: Switch): Parsed {
       mode: "jwt",
       requireJti: true,
       resource: RESOURCE,
-      as: {
-        enabled: true,
-        issuer: ISSUER,
-        clients: [
-          { clientId: "writer", name: "Writer", redirectUris: ["https://writer.example/cb"] },
-          { clientId: "reader", name: "Reader", redirectUris: ["https://reader.example/cb"] },
-        ],
-      },
+      as: { enabled: true, issuer: ISSUER, clients: ["writer", "reader"].map(client) },
     },
-    transports: { stdio: false, http: { enabled: false } },
-    observability: { prometheus: { enabled: true, bind: "127.0.0.1", port: 0 } },
   });
 }
 
@@ -522,7 +521,9 @@ it.each([
   const cfg = reviewConfig(ON);
   const reviewer = await seedReviewer(cfg);
   if (marker) vi.stubEnv("RELIQUARY_TC_MANAGED_REVIEW_DEPLOYMENT", marker);
-  cleanups.push(() => vi.unstubAllEnvs());
+  cleanups.push(() => {
+    vi.unstubAllEnvs();
+  });
   const runtime = await buildServerRuntime(cfg, undefined);
   cleanups.push(() => runtime.close("test cleanup"));
   const base = baseParts(cfg);
