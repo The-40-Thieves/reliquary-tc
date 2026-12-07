@@ -386,6 +386,21 @@ Usage:
                                           Does not grant note access or enable browser approval.
   reliquary-tc auth as reviewers revoke <designation id> [--config <path>] [--json]
                                           Revoke the designation while retaining its administrative history.
+  reliquary-tc auth as vaults show --user <name> [--config <path>] [--json]
+                                          Show the vaults an account's grants may be bound to:
+                                          unbounded, or a list.
+  reliquary-tc auth as vaults set --user <name> --vaults <id>[,<id>...] [--yes] [--config <path>] [--json]
+                                          Limit an account to the named vaults of this config. With
+                                          exactly one, a grant approved without a persona is bound to
+                                          it (what a reviewer designation needs). Prints what the bound
+                                          does to each live grant of the account; none is revoked or
+                                          edited. A grant whose vault is outside the bound stops
+                                          issuing (invalid_grant at its next code exchange and every
+                                          refresh; consent is asked again): that needs --yes, and
+                                          without it nothing is changed and the exit code is non-zero.
+                                          Access tokens already issued work until they expire.
+  reliquary-tc auth as vaults clear --user <name> [--yes] [--config <path>] [--json]
+                                          Remove the bound: the account may be granted any vault again.
   reliquary-tc elicit [path] --hash <args_hash> [--hash <args_hash> ...] --tool <name>
                         [--vault <id>] [--caller <id>] [--state-fp <fp>] [--json]
                                           Mint a single-use HITL confirmation token bound to the

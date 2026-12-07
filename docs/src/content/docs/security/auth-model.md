@@ -664,6 +664,13 @@ The bundled server is off until you enable it. Set these in the config (every ke
   every family (the next use of any token is `invalid_grant` and revokes it). Revoking a family or a grant is
   recorded durably before the registry is told, so a busy token registry database cannot leave a revoked family's access tokens
   live. The account's `scopes_allowed` / `vaults_allowed` are applied again at each refresh.
+  On the host, `reliquary-tc auth as vaults show|set|clear --user <name>` reads and writes `vaults_allowed`
+  (`set --vaults <id>[,<id>...]` takes vault ids of the config; `clear` removes the bound). An account limited to
+  exactly one vault has every grant approved without a persona bound to that vault. The command revokes and edits no
+  grant: it prints what the new bound does to each live grant and needs `--yes` when one would stop issuing. Such a
+  grant gets `invalid_grant` at its next code exchange and every refresh and is asked for consent again; a grant that
+  names no vault issues for the one allowed vault, or is refused while several are allowed. Access tokens already
+  issued are not revoked and work until they expire (revoke the grant to end them at once).
   `POST /oauth/revoke` (RFC 7009) revokes a refresh token's family or an access token's `jti`, and answers an empty
   200 for anything else. On the host, `reliquary-tc auth as grants list [--all]` shows what has been granted and
   `auth as grants revoke <id>` kills a grant's refresh tokens and live access tokens at once.

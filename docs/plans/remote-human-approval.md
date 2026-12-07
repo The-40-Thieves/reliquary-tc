@@ -171,10 +171,14 @@ secrets, note contents or approval state.
   case check. It was written and first run on Windows.
 - TLS and a reverse proxy. The test speaks plain HTTP to the listener with
   the host header a proxy would forward.
-- Provisioning through product commands alone. Designating a reviewer needs
-  the requesting and reviewing grants to be bound to the vault, and no
-  command or page sets the account field that binds them. The test sets it
-  with one direct database update. See the first-release design.
+- Provisioning by a human on a real host. Designating a reviewer needs the
+  requesting and reviewing grants to be bound to the vault. The sequence is
+  now product commands only: set the password, set the account's allowed
+  vault (`reliquary-tc auth as vaults set`), approve the two grants in the
+  browser, add the designation. The end-to-end test runs those commands in
+  that order, but in its own process and with a software authenticator; no
+  operator has yet done it from a shell and a browser. See the first-release
+  design.
 - Decline, expiry, concurrent decisions and storage failure through the
   whole stack. These are covered by narrower suites that build the caller
   context or the wiring by hand; the end-to-end test covers approval, the
@@ -191,7 +195,7 @@ fall back to a less informative browser review for an unsupported operation.
 
 | Requirement | Evidence required before enabling | Current status |
 | --- | --- | --- |
-| Operator identity and authority | Reviewed policy distinguishing authentication, vault read access and authority to approve a particular caller's operation; explicit opt-in | Implemented as reviewer designations administered from the CLI and off by default; not independently reviewed; the vault binding a designation needs has no product command |
+| Operator identity and authority | Reviewed policy distinguishing authentication, vault read access and authority to approve a particular caller's operation; explicit opt-in | Implemented as reviewer designations administered from the CLI and off by default; not independently reviewed; the vault binding a designation needs is set with `reliquary-tc auth as vaults set`, also not independently reviewed |
 | Informed human review | Actual effect shown safely as inert content, including relevant changes after content policy processing; no disclosure beyond the reviewer's authority | Review page implemented and covered by automated tests; no human has reviewed a real change with it |
 | Review lifecycle | Reviewed bounded storage, retention, revocation, expiry and restart behavior; no write on an incomplete decision | Implemented and covered by automated tests; not independently reviewed |
 | Decision integrity | Human decision applies only to the actual reviewed effect; current authorization and state are checked before execution; concurrency and failure handling independently reviewed | Implemented and covered by automated tests; not independently reviewed |

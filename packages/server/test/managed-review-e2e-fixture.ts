@@ -10,6 +10,7 @@ import { expect, vi } from "vitest";
 import { openOauthDb } from "../src/auth/oauth-db";
 import { runAuthAsSetPassword } from "../src/cli/commands/auth-as";
 import { runAuthAsReviewers } from "../src/cli/commands/auth-as-reviewers";
+import { runAuthAsVaults } from "../src/cli/commands/auth-as-vaults";
 import { resolveServeConfig } from "../src/cli/resolve-config";
 import { buildServerRuntime } from "../src/runtime/server-runtime";
 import * as serving from "../src/transports/serve";
@@ -212,17 +213,23 @@ export async function claimOperator(site: Site): Promise<void> {
 }
 
 /**
- * The one step with no command or page behind it. A grant is bound to a vault only through a
- * persona or through the account's own vault bound, and a reviewer's read grant may not carry a
- * persona, so the designation below exists only for an account whose `vaults_allowed` is set.
- * Nothing in the server writes that column: here, as on a real host, it is set in oauth.db by hand.
+ * `reliquary-tc auth as vaults set --user operator --vaults v1`, run in this process. A grant is bound
+ * to a vault only through a persona or through the account's own vault bound, and a reviewer's read
+ * grant may not carry a persona, so the designation below exists only for an account limited to one
+ * vault. The account has no grants yet, so the command needs no confirmation.
  */
 export async function boundOperatorToVault(site: Site): Promise<void> {
-  const opened = await openOauthDb(resolveServeConfig(site.configPath));
+  const out = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
   try {
-    opened.db.prepare("UPDATE users SET vaults_allowed = 'v1'").run();
+    await runAuthAsVaults({
+      kind: "auth",
+      sub: "as-vaults-set",
+      configPath: site.configPath,
+      user: "operator",
+      vaults: ["v1"],
+    });
   } finally {
-    opened.close();
+    out.mockRestore();
   }
 }
 

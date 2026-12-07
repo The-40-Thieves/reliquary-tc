@@ -59,7 +59,7 @@ supporting evidence. No unchecked item may be treated as accepted.
 
 | Area | Required review decision | Current evidence |
 | --- | --- | --- |
-| Authority | Approve explicit operator grants, independent caller and reviewer permissions, verified requester identity and revocation requirements | Reviewer designations implemented, administered from the CLI and tied to a vault, a requesting grant and a reviewing grant; requester identity taken from the access token; not reviewed; the vault binding a designation needs has no product command |
+| Authority | Approve explicit operator grants, independent caller and reviewer permissions, verified requester identity and revocation requirements | Reviewer designations implemented, administered from the CLI and tied to a vault, a requesting grant and a reviewing grant; requester identity taken from the access token; not reviewed; the vault binding a designation needs is set with `reliquary-tc auth as vaults set` before the grants are approved, also not reviewed |
 | Effect integrity | Confirm complete review of the actual supported operation and preservation of current authorization | Implemented for single-note replacement and covered by automated tests; not reviewed |
 | Lifecycle | Confirm expiry, cancellation, terminal refusal, restart behavior, consistency and reliable single-use behavior | Implemented and covered by automated tests; no cancellation control exists; not reviewed |
 | Privacy | Confirm review visibility, transient content handling, audit minimization and cleanup | Pending reviews are held in process memory; audit rows carry an identifier, the designation, the event and a time; review routes implemented; not reviewed |
