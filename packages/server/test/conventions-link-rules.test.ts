@@ -123,6 +123,13 @@ describe("which links each rule judges", () => {
       ],
     ],
     ["a link to itself is not dangling", "[[n]] [[F/n]] [[F]]", []],
+  ])("%s", async (_name, text, expected) => {
+    expect(await judged("F/n.md", text)).toEqual(expected);
+  });
+});
+
+describe("parent links, properties and embeds", () => {
+  it.each([
     ["no link to the folder's index note", "see [[target]] and [[Other]]", [PARENT]],
     ["a link in a parent property", '---\nup: "[[far]]"\n---\nbody', []],
     ["a link in another property", '---\nrelated: "[[far]]"\n---\nbody', [PARENT]],
