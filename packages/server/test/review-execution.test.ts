@@ -477,19 +477,22 @@ const REFUSALS: Record<string, (f: Direct) => Attempt> = {
   }),
 };
 
-it.each(Object.keys(REFUSALS))("refuses inside the claim transaction for %s", (name) => {
-  const db = openMemoryDb();
-  try {
-    const f = directFixture(db);
-    const { approved = f.approved, request = f.request, now = AT + 2 } = REFUSALS[name](f);
-    expect(f.executions.claim(request, now, () => approved)).toBeUndefined();
-    expect(events(db)).toEqual(["requested", "approved"]);
-    expect(f.executions.status("review", f.request.caller)).toBeUndefined();
-  } finally {
-    baseline.matches = true;
-    db.close();
-  }
-});
+it.each(Object.entries(REFUSALS))(
+  "refuses inside the claim transaction for %s",
+  (_name, attempt) => {
+    const db = openMemoryDb();
+    try {
+      const f = directFixture(db);
+      const { approved = f.approved, request = f.request, now = AT + 2 } = attempt(f);
+      expect(f.executions.claim(request, now, () => approved)).toBeUndefined();
+      expect(events(db)).toEqual(["requested", "approved"]);
+      expect(f.executions.status("review", f.request.caller)).toBeUndefined();
+    } finally {
+      baseline.matches = true;
+      db.close();
+    }
+  },
+);
 
 it.each([
   (f: Direct) => ({ approved: within(f, AT, AT + 40), now: AT + 39 }),

@@ -115,10 +115,8 @@ export class PendingReviewStore {
     if (!Number.isSafeInteger(now) || now < 0 || !Number.isSafeInteger(now + REVIEW_LIFETIME_MS))
       return undefined;
     try {
-      now = this.#at(
-        now,
-        (review) => review.prepared.caller.callerSub === prepared.caller.callerSub,
-      );
+      const { callerSub } = prepared.caller;
+      now = this.#at(now, (review) => review.prepared.caller.callerSub === callerSub);
       const copy = copyPrepared(prepared);
       if (!copy || !reviewIsCurrent(copy, now)) return undefined;
       if (this.#declines.size && this.#declines.has(this.#comparisonKey(copy))) return undefined;
@@ -140,20 +138,15 @@ export class PendingReviewStore {
         event: "requested",
         at: now,
       });
+      const expiresAt = now + REVIEW_LIFETIME_MS;
       this.#pending.set(
         reviewId,
-        Object.freeze({
-          reviewId,
-          auditId,
-          prepared: copy,
-          createdAt: now,
-          expiresAt: now + REVIEW_LIFETIME_MS,
-        }),
+        Object.freeze({ reviewId, auditId, prepared: copy, createdAt: now, expiresAt }),
       );
       this.#admissions.push({
         callerSub: copy.caller.callerSub,
         vault: copy.effect.vaultId,
-        expiresAt: now + REVIEW_LIFETIME_MS,
+        expiresAt,
       });
       return { reviewId, created: true };
     } catch {
