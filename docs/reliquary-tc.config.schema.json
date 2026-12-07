@@ -364,6 +364,17 @@
               }
             }
           },
+          "managedReview": {
+            "description": "Per-vault managed review switch. Absent means managed review is off for this vault.",
+            "type": "object",
+            "properties": {
+              "enabled": {
+                "default": false,
+                "description": "Per-vault switch for managed review, the browser review of a write_note by a designated reviewer. It only counts together with the dedicated managed review deployment and the root `managedReview.enabled` key. Off by default. Reserved: nothing admits or runs a review on it yet, so managed review stays unavailable whatever its value.",
+                "type": "boolean"
+              }
+            }
+          },
           "index": {
             "description": "Per-vault index controls. Absent means only the Excluded files list in the vault's own `.obsidian/app.json` applies.",
             "type": "object",
@@ -2163,6 +2174,18 @@
           "type": "integer",
           "exclusiveMinimum": 0,
           "maximum": 50000000
+        }
+      }
+    },
+    "managedReview": {
+      "description": "Managed review deployment switch. Off by default; each participating vault also needs its own key.",
+      "default": {},
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "default": false,
+          "description": "Deployment-wide switch for managed review, the browser review of a write_note by a designated reviewer. It is one of three requirements: the dedicated managed review deployment, this key, and `managedReview.enabled` on the vault. Off by default. Reserved: nothing admits or runs a review on it yet, so managed review stays unavailable whatever its value.",
+          "type": "boolean"
         }
       }
     },

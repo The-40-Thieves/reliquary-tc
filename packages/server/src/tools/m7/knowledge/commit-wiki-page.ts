@@ -48,7 +48,7 @@ import {
 import { captureSnapshot, discardSnapshots, pruneSnapshots } from "../../../vault/snapshots";
 import { readableStoredRow } from "../../../vault/stored-acl-path";
 import { applyWriteBatch, type BatchWrite, isIncompleteRollback } from "../../../vault/write-batch";
-import { preflightNoteWrite } from "../../../vault/write-gate";
+import { noteReadProof, preflightNoteWrite } from "../../../vault/write-gate";
 import {
   createModeConflictError,
   overwriteModeMissingError,
@@ -372,6 +372,7 @@ export function createCommitWikiPageTool(
         expected: string | undefined,
         actual: string,
       ): void => {
+        if (expected === actual) noteReadProof(path);
         if (expected === undefined || expected === actual) return;
         // The current hash is echoed only to a caller that may read the page (vault/cas.ts).
         const mayRead = callerMayReadNote(ctx, v.root, path);

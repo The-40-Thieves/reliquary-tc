@@ -234,6 +234,16 @@ export const VaultConventionsConfigSchema = z.object({
     ),
 });
 
+/** Per-vault switch for managed review. Off by default; the deployment key must also be on. */
+export const VaultManagedReviewConfigSchema = z.object({
+  enabled: z
+    .boolean()
+    .default(false)
+    .describe(
+      "Per-vault switch for managed review, the browser review of a write_note by a designated reviewer. It only counts together with the dedicated managed review deployment and the root `managedReview.enabled` key. Off by default. Reserved: nothing admits or runs a review on it yet, so managed review stays unavailable whatever its value.",
+    ),
+});
+
 /** `publicUrl` is an https base url we append encoded path segments to. Rejects a scheme other than
  *  https, userinfo (`https://host@evil`), and a query or fragment (a path appended after `?x` would
  *  land inside the query, and after `#x` inside the fragment). */
@@ -355,6 +365,9 @@ export const VaultConfigSchema = z.object({
   ),
   conventions: VaultConventionsConfigSchema.optional().describe(
     "Per-vault folder convention settings (the SCHEMA.md layers). Absent means SCHEMA.md files are writable by any caller the path ACL allows.",
+  ),
+  managedReview: VaultManagedReviewConfigSchema.optional().describe(
+    "Per-vault managed review switch. Absent means managed review is off for this vault.",
   ),
   index: VaultIndexConfigSchema.optional().describe(
     "Per-vault index controls. Absent means only the Excluded files list in the vault's own `.obsidian/app.json` applies.",

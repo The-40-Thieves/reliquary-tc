@@ -151,6 +151,21 @@ describe("managed deployment configuration", () => {
     expect(() => assertManagedReviewConfig(config(), "1")).not.toThrow();
   });
 
+  it.each([
+    [false, false],
+    [false, true],
+    [true, false],
+    [true, true],
+  ])(
+    "accepts the marked deployment with the deployment key %s and the vault key %s",
+    (global, vault) => {
+      const cfg = config();
+      cfg.managedReview.enabled = global;
+      onlyVault(cfg).managedReview = { enabled: vault };
+      expect(() => assertManagedReviewConfig(cfg, "1")).not.toThrow();
+    },
+  );
+
   it("leaves ordinary deployments unchanged", () => {
     const ordinary = ServerConfigSchema.parse({ vaults: [{ id: "ordinary", path: "." }] });
     expect(() => assertManagedReviewConfig(ordinary, undefined)).not.toThrow();
