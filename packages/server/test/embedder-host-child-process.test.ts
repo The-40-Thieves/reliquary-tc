@@ -229,12 +229,22 @@ describe("child-process EmbedderHost", () => {
   });
 
   it("without a stats deadline of its own, a stats request uses the request deadline", async () => {
-    const host = hostWith({ FAKE_HANG: "stats" }, { timeoutMs: 300 });
+    // The deadline is read off the timer the host arms, not waited for: a request deadline short
+    // enough to wait for would also bound child startup and the embed on a slow runner.
+    const requestDeadlineMs = 61_234;
+    const host = hostWith({ FAKE_HANG: "stats" }, { timeoutMs: requestDeadlineMs });
     expect(await host.embed(["a"])).toEqual([[1, 1, 0]]);
-    const started = Date.now();
-    expect((await host.stats()).restarts).toBe(0);
-    expect(Date.now() - started).toBeGreaterThanOrEqual(250);
-    await host.close();
+    const timers = vi.spyOn(globalThis, "setTimeout");
+    try {
+      const pending = host.stats();
+      const armed = timers.mock.calls.map((call) => call[1]);
+      expect(armed).toContain(requestDeadlineMs);
+      // Closing ends the child, which settles the stats request that would otherwise wait it out.
+      await host.close();
+      expect((await pending).restarts).toBe(0);
+    } finally {
+      timers.mockRestore();
+    }
   });
 
   it("a child that dies on its first embed is replaced and the request succeeds on a retry", async () => {
