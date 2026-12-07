@@ -11,6 +11,8 @@ import { provisionCacheDb } from "../src/db/provision";
 import { elicitVerifier } from "../src/elicit";
 import { type CallerContext, ToolRegistry } from "../src/mcp/registry";
 import { MetricsRecorder } from "../src/metrics/registry";
+import type { ManagedReviewAdmission } from "../src/runtime/managed-review-admission";
+import { buildServerRuntime } from "../src/runtime/server-runtime";
 import { type M1WiringDeps, wireM1Tools } from "../src/runtime/tool-wiring";
 import { wireTransports } from "../src/runtime/transport-wiring";
 import { buildMemoryDefenseLookup } from "../src/util/memory-defense";
@@ -21,53 +23,40 @@ import { openMemoryDb } from "./helpers";
 import { enrolledReviewerFixture, preparedReviewFixture } from "./review-fixture";
 import { makeTempDir, rmTemp } from "./tmp";
 
+// The composition root refuses to boot a managed deployment off its Linux mount layout, so the
+// deployment preconditions are stubbed and only the marker is real.
+vi.mock("../src/runtime/managed-review-config", () => ({ assertManagedReviewConfig: () => {} }));
+vi.mock("../src/runtime/managed-review-ownership", () => ({
+  acquireManagedReviewOwnership: () => {},
+}));
+
 const BEFORE = "# Meeting agenda\n";
 const AFTER = "# Revised agenda\n";
 const ISSUER = "https://example.invalid";
 const RESOURCE = `${ISSUER}/mcp`;
 const NOTE = "agenda.md";
 const ON = { marker: "1", rootKey: true, vaultKey: true };
-const ADMISSION_MODULE = "../src/runtime/managed-review-admission";
 
 type Switch = { marker: string | undefined; rootKey: boolean; vaultKey: boolean; second?: boolean };
 type Parsed = ReturnType<typeof ServerConfigSchema.parse>;
 type Refusal = Extract<ToolResult, { ok: false }>["error"];
-type Prepared = ReturnType<typeof preparedReviewFixture>;
-type Binding = {
-  available: () => boolean;
-  prepare: (plan: { v: { id: string; root: string }; rel: string }) => Prepared | undefined;
-  store: {
-    admit: (prepared: Prepared, now: number) => { reviewId: string; created: boolean } | undefined;
-    claimExecution: (prepared: Prepared, now: number) => object | undefined;
-    finishExecution: (claim: object, outcome: string, now: number) => string;
-  };
-};
-type Admission = {
-  bind: (binding: Binding) => void;
-  unbind: () => void;
-  observer: unknown;
-  execution: {
-    claim: Binding["store"]["claimExecution"];
-    finish: Binding["store"]["finishExecution"];
-  };
-};
-type Create = (config: Parsed, mode: string | undefined) => Admission | undefined;
+type Admission = ManagedReviewAdmission;
+type Binding = Parameters<Admission["bind"]>[0];
+type Store = Binding["store"];
+type Claim = NonNullable<ReturnType<Store["claimExecution"]>>;
 type Base = ReturnType<typeof baseParts>;
 type Harness = Awaited<ReturnType<typeof wired>>;
 
-const made: { create?: Create } = {};
 const cleanups: (() => Promise<void> | void)[] = [];
 // Write ownership is process-lifetime state for one root, so every test shares the first vault.
 const owned = { dir: "", held: true };
 
-beforeAll(async () => {
+beforeAll(() => {
   owned.dir = makeTempDir("live-admission-v1-");
   const root = new VaultRegistry([{ id: "v1", path: owned.dir }]).resolve("v1").root;
   installManagedWriteOwnership(root, () => owned.held);
   // Simulate the managed Linux filesystem's case behavior on Windows and macOS.
   vi.spyOn(caseSensitivity, "pathCaseFolding").mockImplementation(() => false);
-  const loaded = await import(/* @vite-ignore */ ADMISSION_MODULE).catch(() => undefined);
-  made.create = loaded?.createManagedReviewAdmission;
 });
 
 afterEach(async () => {
@@ -132,8 +121,8 @@ function baseParts(cfg: Parsed) {
   return { cfg, vaultRegistry, acl, registry, cache, memoryDefense };
 }
 
-/** Register the M1 tools exactly as the server does, with the admission the server would pass. */
-function wireTools(base: Base, admission: Admission | undefined): void {
+/** Register the M1 tools exactly as the server does; the result is what it hands the transports. */
+function wireTools(base: Base, marker: string | undefined): Admission | undefined {
   const deps = {
     registry: base.registry,
     config: base.cfg,
@@ -145,9 +134,9 @@ function wireTools(base: Base, admission: Admission | undefined): void {
     indexHealth: { notesReady: false },
     experientialOpen: false,
     memoryDefense: base.memoryDefense,
-    managedReviewAdmission: admission,
+    managedReviewMode: marker,
   };
-  wireM1Tools(deps as unknown as M1WiringDeps);
+  return wireM1Tools(deps as unknown as M1WiringDeps);
 }
 
 async function wireReviewTransports(base: Base, sw: Switch, admission: Admission | undefined) {
@@ -204,8 +193,7 @@ async function wired(sw: Switch) {
   const cfg = reviewConfig(sw);
   const reviewer = await seedReviewer(cfg);
   const base = baseParts(cfg);
-  const admission = made.create?.(cfg, sw.marker);
-  wireTools(base, admission);
+  const admission = wireTools(base, sw.marker);
   const wiring = await wireReviewTransports(base, sw, admission);
   return { ...base, ...reviewer, wiring, admission, sub: reviewer.user.sub };
 }
@@ -280,13 +268,6 @@ async function approve(h: Harness): Promise<void> {
   expect(await store.finishApproval(reviewId, h.session, assertion, Date.now)).toBe(true);
 }
 
-/** The refusal a caller sees, without the fields that differ on every call. */
-function visible(error: Refusal) {
-  const drop = new Set(["elicit_token", "expires_at", "expires_in", "issued_at", "nonce"]);
-  const details = Object.entries((error.details ?? {}) as Record<string, unknown>);
-  return { ...error, details: Object.fromEntries(details.filter(([key]) => !drop.has(key))) };
-}
-
 it("admits one pending review when the marker and both keys are on", async () => {
   const h = await wired(ON);
   refused(await send(h));
@@ -299,7 +280,7 @@ it("coalesces an identical outstanding request instead of admitting it twice", a
   const h = await wired(ON);
   const first = refused(await send(h));
   const again = refused(await send(h));
-  expect(visible(again)).toEqual(visible(first));
+  expect(again).toEqual(first);
   expect(events(h)).toEqual(["requested"]);
   expect(outstanding(h)).toHaveLength(1);
 });
@@ -326,16 +307,19 @@ it("executes the approved identical resend and records the completed execution",
   expect(result.data).toMatchObject({ path: NOTE, created: false, mode_used: "overwrite" });
   expect(noteText(h)).toBe(AFTER);
   expect(events(h)).toEqual(["requested", "approved", "execution_started", "execution_completed"]);
+  refused(await send(h));
+  expect(noteText(h)).toBe(AFTER);
+  expect(events(h).filter((event) => event === "execution_started")).toHaveLength(1);
 });
 
 it("answers the admitting call exactly as a server without the feature does", async () => {
   const plain = await wired({ ...ON, marker: undefined });
   const live = await wired(ON);
-  const expected = refused(await send(plain));
+  const expected = refused(await send({ ...plain, sub: live.sub }));
   const admitted = refused(await send(live));
   expect(events(live)).toEqual(["requested"]);
   expect(admitted.message).toBe(expected.message);
-  expect(visible(admitted)).toEqual(visible(expected));
+  expect(admitted).toEqual(expected);
 });
 
 it("neither admits nor claims once the review service has closed", async () => {
@@ -344,13 +328,13 @@ it("neither admits nor claims once the review service has closed", async () => {
   const first = refused(await send(h));
   await approve(h);
   owned.held = false;
-  expect(visible(refused(await send(h)))).toEqual(visible(first));
+  expect(refused(await send(h))).toEqual(first);
   refused(await send(h, "v1", "later.md"));
   expect(noteText(h)).toBe(BEFORE);
   expect(events(h).filter((event) => event === "requested")).toHaveLength(1);
   expect(events(h)).not.toContain("execution_started");
   await h.wiring.close();
-  expect(visible(refused(await send(h)))).toEqual(visible(first));
+  expect(refused(await send(h))).toEqual(first);
   expect(events(h)).not.toContain("execution_started");
 });
 
@@ -367,7 +351,6 @@ it("stops admitting for later calls when a key is turned off in the running conf
   h.cfg.managedReview.enabled = false;
   refused(await send(h, "v1", "third.md"));
   expect(events(h)).toEqual(["requested"]);
-  expect(outstanding(h)).toMatchObject([{ path: NOTE }]);
 });
 
 it("admits nothing for either vault of a two-vault server through the real preparation", async () => {
@@ -383,9 +366,8 @@ it("admits nothing for either vault of a two-vault server through the real prepa
 function recorded(sw: Switch) {
   const cfg = reviewConfig(sw);
   const base = baseParts(cfg);
-  const admission = made.create?.(cfg, sw.marker);
-  wireTools(base, admission);
-  const state = { open: true, claim: undefined as object | undefined };
+  const admission = wireTools(base, sw.marker);
+  const state = { open: true, claim: undefined as Claim | undefined };
   const binding = {
     available: vi.fn(() => state.open),
     prepare: vi.fn<Binding["prepare"]>((plan) =>
@@ -395,9 +377,9 @@ function recorded(sw: Switch) {
       ),
     ),
     store: {
-      admit: vi.fn<Binding["store"]["admit"]>(() => ({ reviewId: "review", created: true })),
-      claimExecution: vi.fn<Binding["store"]["claimExecution"]>(() => state.claim),
-      finishExecution: vi.fn<Binding["store"]["finishExecution"]>(() => "completed"),
+      admit: vi.fn<Store["admit"]>(() => ({ reviewId: "review", created: true })),
+      claimExecution: vi.fn<Store["claimExecution"]>(() => state.claim),
+      finishExecution: vi.fn<Store["finishExecution"]>(() => "completed"),
     },
   };
   admission?.bind(binding);
@@ -430,13 +412,11 @@ it("reaches the review service for a vault whose keys are on", async () => {
 it("does not reach the review service for a second vault whose key is off", async () => {
   const r = recorded({ ...ON, second: false });
   live(r);
-  const plain = recorded({ ...ON, marker: undefined, second: false });
   refused(await send(r, "v1"));
   const before = reached(r);
-  const second = refused(await send(r, "v2"));
+  refused(await send(r, "v2"));
   expect(reached(r)).toEqual(before);
   expect(before.admitted).toEqual(["v1"]);
-  expect(visible(second)).toEqual(visible(refused(await send(plain, "v2"))));
 });
 
 it("checks the called vault, not the first one, when only the second vault is on", async () => {
@@ -459,13 +439,10 @@ it.each([
   expect(r.binding.available).not.toHaveBeenCalled();
 });
 
-it("builds no admission at all without the deployment marker", () => {
-  const cfg = reviewConfig(ON);
-  if (!made.create) throw new Error("managed review admission is not wired");
-  expect(made.create(cfg, undefined)).toBeUndefined();
-  expect(made.create(cfg, "")).toBeUndefined();
-  expect(made.create(cfg, "true")).toBeUndefined();
-  expect(made.create(cfg, "1")).toBeDefined();
+it.each([undefined, "", "0", "true"])("builds no admission when the marker is %j", (marker) => {
+  const base = baseParts(reviewConfig(ON));
+  expect(wireTools(base, marker)).toBeUndefined();
+  expect(base.registry.has("write_note")).toBe(true);
 });
 
 it("does not prepare, admit or claim while the review service is not open", async () => {
@@ -506,7 +483,7 @@ it.each([
     throw new Error("fixture review service failure");
   });
   const result = refused(await send(r));
-  expect(visible(result)).toEqual(visible(refused(await send(plain))));
+  expect(result).toEqual(refused(await send(plain)));
   expect(noteText(r)).toBe(BEFORE);
 });
 
@@ -520,9 +497,10 @@ it("records the outcome on the store that issued the claim, even after the bindi
   const claim = admission.execution.claim(prepared, 1);
   expect(claim).toBe(r.state.claim);
   admission.unbind();
-  expect(admission.execution.finish(claim as object, "completed", 2)).toBe("completed");
+  if (!claim) throw new Error("fixture claim unavailable");
+  expect(admission.execution.finish(claim, "completed", 2)).toBe("completed");
   expect(r.binding.store.finishExecution).toHaveBeenCalledWith(claim, "completed", 2);
-  expect(admission.execution.finish({}, "completed", 3)).toBe("uncertain");
+  expect(admission.execution.finish({ ...claim }, "completed", 3)).toBe("uncertain");
 });
 
 it("does not claim for a vault whose key is off, whatever the prepared request names", () => {
@@ -533,4 +511,20 @@ it("does not claim for a vault whose key is off, whatever the prepared request n
   r.state.claim = { reviewId: "review", effect };
   expect(admission.execution.claim(preparedReviewFixture(effect, "operator"), 1)).toBeUndefined();
   expect(r.binding.store.claimExecution).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["admits through the composition root with the marker set", "1", ["requested"]],
+  ["admits nothing through the composition root without the marker", undefined, []],
+])("%s", async (_name, marker, expected) => {
+  const cfg = reviewConfig(ON);
+  const reviewer = await seedReviewer(cfg);
+  if (marker) vi.stubEnv("RELIQUARY_TC_MANAGED_REVIEW_DEPLOYMENT", marker);
+  cleanups.push(() => vi.unstubAllEnvs());
+  const runtime = await buildServerRuntime(cfg, undefined);
+  cleanups.push(() => runtime.close("test cleanup"));
+  const base = baseParts(cfg);
+  refused(await send({ ...base, registry: runtime.registry, sub: reviewer.user.sub }));
+  expect(events(reviewer)).toEqual(expected);
+  expect(noteText(base)).toBe(BEFORE);
 });

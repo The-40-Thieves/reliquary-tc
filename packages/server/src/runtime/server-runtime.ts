@@ -373,7 +373,7 @@ export async function buildServerRuntime(
     const memoryDefenseForM1 = buildMemoryDefenseLookup(config.vaults);
 
     const metadataReady = metadataNotesReady(db, leaderElection, indexHealth);
-    wireM1Tools({
+    const managedReviewAdmission = wireM1Tools({
       metadataReady,
       registry,
       config,
@@ -402,6 +402,7 @@ export async function buildServerRuntime(
       metrics,
       provenanceStamp: governance.provenanceStamp,
       ...(governance.provenance ? { provenance: governance.provenance } : {}),
+      managedReviewMode,
     });
 
     // M4 plugin bridges (THE-180): per-vault client + probed capability snapshot, built before M2 so search_dql can share the same Dataview bridge.
@@ -489,6 +490,7 @@ export async function buildServerRuntime(
     const transports = await wireTransports({
       config,
       managedReviewDeployment: managedReviewMode === "1",
+      managedReviewAdmission,
       memoryDefenseForM1,
       version: VERSION,
       registry,
