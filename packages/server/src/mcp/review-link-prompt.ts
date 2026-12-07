@@ -82,7 +82,7 @@ export function reviewLinkResult(
   ctx: CallerContext,
   confirmation: LinkConfirmation | undefined,
   unavailable: ApprovalUnavailable | undefined,
-): CallToolResult | undefined {
+) {
   if (error.code !== "elicit_required" || ctx.reviewLinkPrompt !== true) return undefined;
   const link = reviewLinkOf(error.details);
   if (link === undefined) return undefined;
