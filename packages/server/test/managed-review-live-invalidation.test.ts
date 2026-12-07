@@ -3,11 +3,15 @@
 // finds it sooner.
 import { afterEach, expect, it, vi } from "vitest";
 import { deleteSession } from "../src/auth/as-operator-store";
+import * as serving from "../src/transports/serve";
+import { signOutSession } from "./as-operator-harness";
 import {
   approve,
   BEFORE,
+  cleanups,
   events,
   type Harness,
+  ISSUER,
   noteText,
   ON,
   outstanding,
@@ -92,4 +96,20 @@ it("only releases an undecided review when the session that opened it is gone", 
   expect(events(live)).toEqual(["requested"]);
   expect((await send()).text).toContain(REVIEW_PAGE);
   expect(events(live)).toEqual(["requested"]);
+});
+
+it("voids a recorded approval the moment its reviewer signs out of the wired server", async () => {
+  const listener = { port: 1, close: async () => {} };
+  const serve = vi.spyOn(serving, "serveHono").mockResolvedValue(listener);
+  cleanups.push(() => serve.mockRestore());
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const live = await wired({ ...ON, http: true });
+  const app = serve.mock.calls[0]?.[0];
+  if (!app) throw new Error("the HTTP transport was not served");
+  await (await caller(live))();
+  await approve(live);
+  expect(events(live)).toEqual(DECIDED);
+  expect(await signOutSession(app, ISSUER, live.sessionId)).toBe(303);
+  expect(events(live)).toEqual([...DECIDED, "invalidated"]);
+  expect(noteText(live)).toBe(BEFORE);
 });

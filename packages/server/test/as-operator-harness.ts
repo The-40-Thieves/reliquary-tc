@@ -227,3 +227,19 @@ export const sessionRows = (op: OperatorFixture) =>
     last_seen_at: number;
     expires_at: number;
   }>;
+
+/** Sign out the browser holding `sessionId`, through the routes mounted on `app`. */
+export async function signOutSession(
+  app: Pick<Hono, "request">,
+  issuer: string,
+  sessionId: string,
+): Promise<number> {
+  const headers = { host: new URL(issuer).host, cookie: `__Host-otc_as=${sessionId}` };
+  const page = await app.request(`${issuer}/oauth/login`, { headers });
+  const res = await app.request(`${issuer}/oauth/logout`, {
+    method: "POST",
+    headers: { ...headers, origin: issuer, "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ csrf: csrfOf(await page.text()) }).toString(),
+  });
+  return res.status;
+}

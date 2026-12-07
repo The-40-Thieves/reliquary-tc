@@ -15,7 +15,6 @@ import { installManagedWriteOwnership } from "../src/vault/managed-write-ownersh
 import { VaultRegistry } from "../src/vault/registry";
 import {
   claimViaSetup,
-  csrfOf,
   get,
   Jar,
   login,
@@ -24,6 +23,7 @@ import {
   PASSWORD,
   post,
   sessionRows,
+  signOutSession,
   submit,
 } from "./as-operator-harness";
 import { openMemoryDb } from "./helpers";
@@ -160,21 +160,7 @@ async function approve(s: Served): Promise<void> {
   expect(await store.finishApproval(s.reviewId, s.session, assertion, () => NOW)).toBe(true);
 }
 
-/** Sign the reviewer's browser out through the mounted routes. */
-async function signOutOver(s: Served): Promise<number> {
-  const headers = { host: "example.invalid", cookie: `__Host-otc_as=${s.sessionId}` };
-  const page = await s.app.request(`${ISSUER}/oauth/login`, { headers });
-  const res = await s.app.request(`${ISSUER}/oauth/logout`, {
-    method: "POST",
-    headers: {
-      ...headers,
-      origin: ISSUER,
-      "content-type": "application/x-www-form-urlencoded",
-    },
-    body: new URLSearchParams({ csrf: csrfOf(await page.text()) }).toString(),
-  });
-  return res.status;
-}
+const signOutOver = (s: Served) => signOutSession(s.app, ISSUER, s.sessionId);
 
 it("voids a recorded approval when its reviewer signs out, without waiting for the cleanup", async () => {
   const s = await served();

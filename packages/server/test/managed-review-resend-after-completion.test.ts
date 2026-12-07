@@ -62,6 +62,13 @@ it("tells a caller that resends an applied change so, and requests no new review
   expect(noteText(live)).toBe(AFTER);
 });
 
+it("still says the change was applied when the call can no longer be prepared", async () => {
+  const { live, send, ordinary } = await completed();
+  live.history.prepare("UPDATE reviewer_designations SET revoked_at = ?").run(Date.now());
+  expect((await send()).text).toBe(withNotice(await ordinary(), APPLIED));
+  expect(events(live)).toEqual(RAN);
+});
+
 it("requests a review again once the applied outcome is no longer held", async () => {
   const { live, send, ordinary, clock } = await completed();
   clock.skew += RETAINED - 10_000;
@@ -114,6 +121,7 @@ it.each<[string, Ended, string | undefined, string, number]>([
   ["a write whose result was not recorded", "uncertain", undefined, UNCERTAIN, 1],
   ["a write the note may already hold", "uncertain", AFTER, UNCERTAIN, 1],
   ["a write that failed before any effect", "failed", undefined, FAILED_AGAIN, 2],
+  ["a failed write of what the note already holds", "failed", AFTER, FAILED_AGAIN, 2],
 ])("answers a resend after %s", async (_name, state, before, notice, admissions) => {
   const { live, send, ordinary } = await ended(state, before);
   const again = await send();

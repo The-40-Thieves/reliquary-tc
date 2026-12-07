@@ -34,6 +34,8 @@ export type Switch = {
   rootKey: boolean;
   vaultKey: boolean;
   second?: boolean;
+  /** Mount the HTTP transport too. The test stubs the listener: nothing here should bind. */
+  http?: boolean;
 };
 export type Parsed = ReturnType<typeof ServerConfigSchema.parse>;
 export type Refusal = Extract<ToolResult, { ok: false }>["error"];
@@ -84,7 +86,10 @@ export function reviewConfig(sw: Switch): Parsed {
   return ServerConfigSchema.parse({
     // The metrics listener is what opens the auth registry while HTTP stays off.
     observability: { prometheus: { enabled: true, bind: "127.0.0.1", port: 0 } },
-    transports: { stdio: false, http: { enabled: false } },
+    transports: {
+      stdio: false,
+      http: sw.http ? { enabled: true, host: "127.0.0.1", port: 1 } : { enabled: false },
+    },
     cacheDir,
     managedReview: { enabled: sw.rootKey },
     vaults: [

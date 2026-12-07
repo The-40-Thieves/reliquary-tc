@@ -51,9 +51,11 @@ it("refuses a call with no caller or no usable time", () => {
 
 it("does not refill when the clock steps back", () => {
   const spend = createReviewAttemptBudget();
-  spendAll(spend, "a", T);
+  for (let i = 0; i < BUDGET / 2; i++) expect(spend(at("a", T))).toBe(true);
+  for (let i = 0; i < BUDGET / 2; i++) expect(spend(at("a", T - 10 * WINDOW))).toBe(true);
   expect(spend(at("a", T - 10 * WINDOW))).toBe(false);
-  expect(spend(at("a", T + WINDOW - 1))).toBe(false);
+  expect(spend(at("a", T + 1))).toBe(false);
+  expect(spend(at("a", T + WINDOW))).toBe(true);
 });
 
 it("remembers a bounded number of callers and refuses a new one while all are current", () => {
