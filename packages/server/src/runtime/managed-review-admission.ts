@@ -4,6 +4,7 @@ import type { ToolRegistry } from "../mcp/registry";
 import { type M1Deps, registerM1Tools } from "../tools/m1";
 import type { WriteNoteConfirmationObserver } from "../tools/m1/notes/write-plan";
 import type { ReviewedWriteExecution } from "../tools/m1/notes/write-reviewed";
+import { createReviewAttemptBudget } from "./managed-review-attempts";
 import { createReviewCallerStatus } from "./managed-review-caller-status";
 import { isManagedReviewEnabled } from "./managed-review-enabled";
 
@@ -31,6 +32,7 @@ function createManagedReviewAdmission(config: ServerConfig, mode: string | undef
   let bound: ManagedReviewBinding | undefined;
   const claimedFrom = new WeakMap<object, ReviewStore>();
   const callerStatus = createReviewCallerStatus(config);
+  const withinBudget = createReviewAttemptBudget();
   const live = (vaultId: string): ManagedReviewBinding | undefined => {
     try {
       const binding = bound;
@@ -39,6 +41,13 @@ function createManagedReviewAdmission(config: ServerConfig, mode: string | undef
     } catch {
       return undefined;
     }
+  };
+  /** The one way to a preparation: the service is live for this vault and the caller has budget. */
+  const preparing = (
+    ...[plan, ctx]: Parameters<WriteNoteConfirmationObserver>
+  ): ManagedReviewBinding | undefined => {
+    const binding = live(plan.v.id);
+    return binding && withinBudget(ctx) ? binding : undefined;
   };
   return {
     bind: (binding: ManagedReviewBinding): void => {
@@ -52,7 +61,7 @@ function createManagedReviewAdmission(config: ServerConfig, mode: string | undef
      * only what the refusal text may tell the caller about its own review. */
     observer: ((plan, ctx) => {
       try {
-        const binding = live(plan.v.id);
+        const binding = preparing(plan, ctx);
         if (!binding) return undefined;
         return callerStatus.admit(binding.store, [plan, ctx], binding.prepare(plan, ctx));
       } catch {
@@ -61,7 +70,7 @@ function createManagedReviewAdmission(config: ServerConfig, mode: string | undef
       }
     }) satisfies WriteNoteConfirmationObserver,
     execution: {
-      prepare: (plan, ctx) => live(plan.v.id)?.prepare(plan, ctx),
+      prepare: (plan, ctx) => preparing(plan, ctx)?.prepare(plan, ctx),
       claim: (prepared, now) => {
         const store = live(prepared.effect.vaultId)?.store;
         const claim = store?.claimExecution(prepared, now);

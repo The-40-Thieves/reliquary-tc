@@ -319,6 +319,7 @@ export async function wireTransports(deps: TransportWiringDeps): Promise<Transpo
               operator: {
                 registry: authRegistry,
                 audit: (eventType: string) => auditAuthEvent(config, eventType),
+                ...(managedReviews ? { sessionsEnded: managedReviews.sweep } : {}),
               },
               ...(managedReviews && deps.memoryDefenseForM1
                 ? {

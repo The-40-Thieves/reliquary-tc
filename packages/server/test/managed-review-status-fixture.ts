@@ -12,16 +12,32 @@ import { createMcpServer } from "../src/mcp/server";
 import {
   AFTER,
   type Base,
+  BEFORE,
+  type Binding,
+  baseParts,
   callerCtx,
   cleanups,
   type Harness,
   NOTE,
+  ON,
   outstanding,
   RESOURCE,
+  reviewConfig,
+  type Switch,
+  wired,
+  wireTools,
 } from "./managed-review-live-fixture";
+import { preparedReviewFixture } from "./review-fixture";
 
 export const REVIEW_PAGE = "https://example.invalid/oauth/review";
 export const SCOPES = ["read:notes", "write:notes"];
+export const HOW =
+  `Nothing was changed.\nReview page: ${REVIEW_PAGE}\n` +
+  "After the reviewer approves it there, send the identical call again, without an elicit_token. " +
+  "A reply in chat is not approval. The token steps below still work as before.";
+export const SENT = `This change was sent for review. ${HOW}`;
+export const GONE =
+  "The earlier review of this change is no longer valid. No new review was requested. Nothing was changed.";
 
 export type Wired = Pick<Harness, "cache" | "acl" | "sub"> & Pick<Base, "registry">;
 export type Who = {
@@ -85,6 +101,26 @@ function received(result: unknown) {
   };
 }
 
+export const OFF = { ...ON, marker: undefined };
+export type Reply = ReturnType<typeof received>;
+
+/** The ordinary refusal with one paragraph added under its first line, and nothing else moved. */
+export function withNotice(plain: Reply, notice: string): string {
+  const [head, ...rest] = plain.text.split("\n");
+  return [head, notice, ...rest].join("\n");
+}
+
+export const structured = (reply: Reply): string =>
+  JSON.stringify(JSON.parse(reply.wire).structuredContent);
+
+/** A live server and an ordinary one, answering the same caller. */
+export async function pair(sw: Switch = ON, who: Who = {}) {
+  const live = await wired(sw);
+  const plain = await wired(OFF);
+  const ordinary = await caller({ ...plain, sub: live.sub }, who);
+  return { live, send: await caller(live, who), ordinary };
+}
+
 /** The outstanding review is declined by a real passkey ceremony on the wired store. */
 export async function decline(h: Harness): Promise<string> {
   const store = h.wiring.managedReviews;
@@ -119,4 +155,31 @@ export function designate(h: Harness, grantId: string): void {
 /** Every address in the text that points at the review page. */
 export function reviewAddresses(text: string): string[] {
   return text.match(/https:\/\/example\.invalid\/oauth\/review[^\s]*/g) ?? [];
+}
+
+/** The production tool wiring around a stand-in review service that admits every request and
+ * never has an approval to claim. `calls` counts what reached the stand-in's own members. */
+export function standIn(over: Partial<Binding["store"]> = {}, before = BEFORE) {
+  const base = baseParts(reviewConfig(ON));
+  const root = base.vaultRegistry.resolve("v1").root;
+  const effect = { vaultId: "v1", root, rel: NOTE, before, after: AFTER };
+  const calls = { prepare: 0, admit: 0, claim: 0 };
+  wireTools(base, "1")?.bind({
+    available: () => true,
+    prepare: () => {
+      calls.prepare++;
+      return preparedReviewFixture(effect, "operator");
+    },
+    store: {
+      admit: () => ({ reviewId: `review-${++calls.admit}`, created: true }),
+      status: () => ({ state: "pending", expiresAt: Date.now() + 60_000 }),
+      claimExecution: () => {
+        calls.claim++;
+        return undefined;
+      },
+      finishExecution: () => "uncertain",
+      ...over,
+    },
+  });
+  return { ...base, sub: "writer-sub", calls };
 }

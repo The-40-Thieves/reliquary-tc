@@ -58,5 +58,6 @@ export function startManagedReviewLifecycle(db: Database, root: string, now = Da
     if (!closed && !hasManagedReviewOwnership(root)) close();
     return !closed;
   };
-  return { store, close, reap, isAvailable, isOpen: () => !closed };
+  // `sweep` is the timer's own pass, for an event that ends authority between two ticks.
+  return { store, close, reap, sweep: cleanup, isAvailable, isOpen: () => !closed };
 }

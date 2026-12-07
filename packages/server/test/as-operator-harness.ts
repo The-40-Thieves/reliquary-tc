@@ -79,6 +79,8 @@ export async function makeOperator(
     registry?: AsOperatorDeps["registry"];
     /** The audit sink the reset page writes to (`AsOperatorDeps.audit`). */
     audit?: AsOperatorDeps["audit"];
+    /** Told when a browser session ended (`AsOperatorDeps.sessionsEnded`). */
+    sessionsEnded?: AsOperatorDeps["sessionsEnded"];
   } = {},
 ): Promise<OperatorFixture> {
   const { mountAsOperator } = await import("../src/auth/as-operator");
@@ -115,6 +117,7 @@ export async function makeOperator(
       : {}),
     ...(opts.registry !== undefined ? { registry: opts.registry } : {}),
     ...(opts.audit !== undefined ? { audit: opts.audit } : {}),
+    ...(opts.sessionsEnded !== undefined ? { sessionsEnded: opts.sessionsEnded } : {}),
   });
   return { app, db, clock, logs, env, calls, issuer, url: (path) => `${issuer}${path}` };
 }
@@ -224,3 +227,19 @@ export const sessionRows = (op: OperatorFixture) =>
     last_seen_at: number;
     expires_at: number;
   }>;
+
+/** Sign out the browser holding `sessionId`, through the routes mounted on `app`. */
+export async function signOutSession(
+  app: Pick<Hono, "request">,
+  issuer: string,
+  sessionId: string,
+): Promise<number> {
+  const headers = { host: new URL(issuer).host, cookie: `__Host-otc_as=${sessionId}` };
+  const page = await app.request(`${issuer}/oauth/login`, { headers });
+  const res = await app.request(`${issuer}/oauth/logout`, {
+    method: "POST",
+    headers: { ...headers, origin: issuer, "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ csrf: csrfOf(await page.text()) }).toString(),
+  });
+  return res.status;
+}
