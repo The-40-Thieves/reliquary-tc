@@ -333,7 +333,9 @@ it("neither admits nor claims once the review service has closed", async () => {
   expect(noteText(h)).toBe(BEFORE);
   expect(events(h).filter((event) => event === "requested")).toHaveLength(1);
   expect(events(h)).not.toContain("execution_started");
+  const unbind = h.admission && vi.spyOn(h.admission, "unbind");
   await h.wiring.close();
+  expect(unbind).toHaveBeenCalledTimes(1);
   expect(refused(await send(h))).toEqual(first);
   expect(events(h)).not.toContain("execution_started");
 });
