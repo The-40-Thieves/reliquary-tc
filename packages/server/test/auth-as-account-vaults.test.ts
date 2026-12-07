@@ -150,13 +150,15 @@ describe("a grant whose vault leaves the bound", () => {
 });
 
 describe("a grant that names no vault", () => {
-  it("is rebound to the one allowed vault, without confirmation, as the next refresh shows", async () => {
+  it("is rebound to the one allowed vault, only when confirmed, as the next refresh shows", async () => {
     const flow = await makeFlow(TWO);
     const first = await issue(flow);
     expect(grantRows(flow)).toMatchObject([{ vault: null }]);
     expect(decodeJwt(first.access).vault).toBeUndefined();
 
-    const done = change(flow, ["v2"]);
+    expect(change(flow, ["v2"])).toMatchObject({ ok: true, applied: false });
+    expect(stored(flow)).toBeNull();
+    const done = change(flow, ["v2"], true);
     expect(done).toMatchObject({ ok: true, applied: true });
     expect(effects(done)).toEqual([
       {
@@ -172,6 +174,8 @@ describe("a grant that names no vault", () => {
 
     // Clearing sends it back to a token with no vault claim.
     const cleared = change(flow, null);
+    expect(cleared).toMatchObject({ ok: true, applied: false });
+    expect(stored(flow)).toBe("v2");
     expect(effects(cleared)).toEqual([
       {
         effect: "rebound",

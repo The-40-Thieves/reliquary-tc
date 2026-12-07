@@ -200,10 +200,14 @@ describe("the command", () => {
     ]);
   });
 
-  it("asks for --yes on a clear only when a grant would stop, which a clear never causes", async () => {
+  it("asks for --yes on a clear that lets a grant issue again", async () => {
     await seedGrant("loses", "beta");
     await json("set", "--user", "operator", "--vaults", "alpha", "--yes");
-    const cleared = await json("clear", "--user", "operator");
+    await expect(vaultsCommand("clear", "--user", "operator")).rejects.toThrow(/--yes/);
+    expect(printed).toMatch(/grant loses[^\n]*resumes issuing/);
+    expect(printed).toContain("NOT applied");
+    expect(await bound()).toBe("alpha");
+    const cleared = await json("clear", "--user", "operator", "--yes");
     expect(cleared).toMatchObject({ applied: true, needsYes: false });
     expect(cleared.grants).toMatchObject([{ id: "loses", effect: "resumes" }]);
     expect(await bound()).toBeNull();
