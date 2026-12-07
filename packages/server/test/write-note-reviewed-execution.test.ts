@@ -507,7 +507,7 @@ it("reports uncertainty, not success, when the audit log cannot record the compl
 
 it("does not replay a keyed call whose reviewed write ended uncertain", () =>
   withReview(async (f) => {
-    const keyed = { idempotencyKeyHeader: "fixture-key" };
+    const keyed = { idempotencyKeyHeader: "resend-key-1" };
     f.ctx.idempotencyKeyHeader = keyed.idempotencyKeyHeader;
     await approved(f);
     hooks.reindex = () => {
