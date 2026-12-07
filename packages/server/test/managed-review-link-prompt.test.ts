@@ -38,6 +38,7 @@ const SENT =
   "A reply in chat is not approval. The token steps below still work as before.";
 const OFF = { ...ON, marker: undefined };
 const ACCEPT = { [LINK_KEY]: { action: "accept" } };
+const without = (key: "vaultKey" | "rootKey"): Switch => ({ ...ON, [key]: false });
 
 /** A live server and an ordinary one, answering the same caller with the same sealing key. */
 async function pair(capabilities: object, sw: Switch = ON, who: Who = {}) {
@@ -107,11 +108,11 @@ it("keeps the native form for a client that declares form prompts only", async (
 });
 
 it.each<[string, Switch, Who]>([
-  ["the vault key is off", { ...ON, vaultKey: false }, {}],
-  ["the deployment key is off", { ...ON, rootKey: false }, {}],
   ["the deployment marker is absent", OFF, {}],
-  ["the caller has no reviewer designation", ON, { grantId: "undesignated" }],
+  ["the vault key is off", without("vaultKey"), {}],
   ["the call arrives over stdio", ON, { transport: "stdio" }],
+  ["the deployment key is off", without("rootKey"), {}],
+  ["the caller has no reviewer designation", ON, { grantId: "undesignated" }],
 ])("runs the native form round trip unchanged when %s", async (_name, sw, who) => {
   const { live, codec, send, ordinary } = await pair(BOTH, sw, who);
   const offered = await send();
