@@ -102,7 +102,10 @@ function refusal(
   const unknown = vaults.filter((id) => !known.includes(id));
   if (unknown.length > 0) return { ok: false, reason: "unknown_vault", vaults: unknown };
   // The column is one comma-separated string: an id with a comma or white space would read back as others.
-  const split = vaults.filter((id) => allowedList(id)?.join("\n") !== id);
+  const split = vaults.filter((id) => {
+    const read = allowedList(id);
+    return read?.length !== 1 || read[0] !== id;
+  });
   return split.length > 0 ? { ok: false, reason: "unrepresentable", vaults: split } : undefined;
 }
 
