@@ -31,7 +31,6 @@ import {
   hitlFormSource,
   offerInputRequired,
   resolveElicitConfirmation,
-  reviewDeliveryContext,
   roundTripDeliverable,
   withRoundOutcome,
 } from "./elicit-form";
@@ -68,6 +67,7 @@ import {
   readCatalogResource,
   readResourceFor,
 } from "./resources";
+import { reviewLinkResult, reviewRequestContext, withReviewLink } from "./review-link-prompt";
 import { advertiseSchemes } from "./security-schemes";
 import { offloadToTask } from "./task-budget";
 import { clientSupportsTasks, MODERN_PROTOCOL_VERSION } from "./tasks";
@@ -476,7 +476,7 @@ export function createMcpServer(opts: McpServerOptions): Server {
     /** This request's log sink (`extra.mcpReq.log`); absent for stdio/direct construction. */
     log?: RequestLog,
     /** The current request's confirmation round, including its retry counter. */
-    confirmation?: ReturnType<typeof resolveElicitConfirmation>,
+    confirmation?: ReturnType<typeof withReviewLink>,
   ): Promise<CallToolResult> => {
     const { roundOutcome, approvedRound } = confirmation ?? {};
     recordHitlAnswer(ctx); // telemetry only: the human's verified answer, code-only
@@ -516,14 +516,12 @@ export function createMcpServer(opts: McpServerOptions): Server {
       : canElicit
         ? undefined
         : "form_not_declared";
-    ctx = reviewDeliveryContext(
-      ctx,
-      name,
-      unavailable,
-      !!opts.elicitCodec && confirmation?.freshForReview === true,
-    );
+    ctx = reviewRequestContext(ctx, name, unavailable, !!opts.elicitCodec && confirmation);
     const result = await opts.registry.dispatch(name, args, ctx);
     if (!result.ok) {
+      // A caller whose own request is pending review gets the review link, never the form too.
+      const link = reviewLinkResult(result.error, ctx, confirmation, unavailable);
+      if (link !== undefined) return link;
       // THE-583 + THE-1106: offered only when the SDK will ACTUALLY deliver it — offerInputRequired.
       if (
         result.error.code === "elicit_required" &&
@@ -603,7 +601,8 @@ export function createMcpServer(opts: McpServerOptions): Server {
     // them: a 2026-07-28 connection gets neither, because the SDK refuses both requests there.
     ctx = { ...ctx, ...clientFeatureContext(server, declared, isModern) };
     // THE-583 + THE-1106 (CRITICAL fix — see resolveElicitConfirmation's doc comment, elicit-form.ts).
-    const confirmation = resolveElicitConfirmation(extra.mcpReq);
+    const base = resolveElicitConfirmation(extra.mcpReq);
+    const confirmation = withReviewLink(base, extra.mcpReq, isModern);
     // THE-1106 fix round 2: elicitStateContextPatch's doc comment (./elicit-form.ts) covers why.
     ctx = elicitConfirmationContext(ctx, opts.registry, confirmation, server, isModern);
     ({ args, ctx } = splitElicitToken(rawArgs, ctx));
