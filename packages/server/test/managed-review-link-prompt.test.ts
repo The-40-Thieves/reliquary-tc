@@ -271,6 +271,19 @@ it("still confirms natively when the same caller asks for the form instead", asy
   expect(events(live)).toEqual(["requested", "invalidated"]);
 });
 
+it("treats a link answer beside a native state or a native answer as a native round", async () => {
+  const live = await wired(ON);
+  const codec = newCodec();
+  const send = modernCaller(live, BOTH, {}, codec);
+  expectLinkPrompt(await send());
+  const form = await modernCaller(live, FORM_ONLY, {}, codec)();
+  // Neither request is fresh for review, so each gets the native form and not the review refusal.
+  expectNativeForm(await send({ requestState: form.state, inputResponses: ACCEPT }));
+  expectNativeForm(await send({ inputResponses: { ...APPROVED, ...ACCEPT } }));
+  expect(noteText(live)).toBe(BEFORE);
+  expect(events(live)).toEqual(["requested"]);
+});
+
 it("sends the same prompt, and takes the same retry, through call_capability", async () => {
   const { live, send } = await pair(BOTH);
   expectLinkPrompt(await send({ triad: true }));
