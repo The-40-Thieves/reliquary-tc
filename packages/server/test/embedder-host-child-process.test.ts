@@ -33,7 +33,10 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-function hostWith(env: Record<string, string>, extra: { timeoutMs?: number } = {}) {
+function hostWith(
+  env: Record<string, string>,
+  extra: { timeoutMs?: number; statsTimeoutMs?: number } = {},
+) {
   return createChildProcessHost({
     argv: [process.execPath, FIXTURE],
     init: INIT,
@@ -198,7 +201,9 @@ describe("child-process EmbedderHost", () => {
   });
 
   it("a stats request that never gets a reply does not kill the child and does not count as a death", async () => {
-    const host = hostWith({ FAKE_HANG: "stats" }, { timeoutMs: 300 });
+    // Only the stats deadline is short. Startup and embeds keep the default request deadline, so a
+    // slow runner cannot turn this into a killed child.
+    const host = hostWith({ FAKE_HANG: "stats" }, { statsTimeoutMs: 300 });
     expect(await host.embed(["a"])).toEqual([[1, 1, 0]]);
     const pid = (await host.stats()).pid;
     expect(pid).toBeDefined();
@@ -206,6 +211,29 @@ describe("child-process EmbedderHost", () => {
     expect((await host.stats()).restarts).toBe(0);
     expect(host.snapshot().state).not.toBe("failed");
     expect(await host.embed(["bb"])).toEqual([[2, 1, 0]]);
+    await host.close();
+  });
+
+  it("a hung stats request gives up at the stats deadline, and an embed slower than that deadline still succeeds", async () => {
+    const host = hostWith(
+      { FAKE_HANG: "stats", FAKE_EMBED_DELAY_MS: "600" },
+      { statsTimeoutMs: 300 },
+    );
+    expect(await host.embed(["a"])).toEqual([[1, 1, 0]]);
+    const stats = await host.stats();
+    expect(stats.restarts).toBe(0);
+    expect(stats.state).not.toBe("failed");
+    expect(await host.embed(["bb"])).toEqual([[2, 1, 0]]);
+    expect((await host.stats()).restarts).toBe(0);
+    await host.close();
+  });
+
+  it("without a stats deadline of its own, a stats request uses the request deadline", async () => {
+    const host = hostWith({ FAKE_HANG: "stats" }, { timeoutMs: 300 });
+    expect(await host.embed(["a"])).toEqual([[1, 1, 0]]);
+    const started = Date.now();
+    expect((await host.stats()).restarts).toBe(0);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(250);
     await host.close();
   });
 
