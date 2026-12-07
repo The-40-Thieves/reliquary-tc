@@ -10,7 +10,8 @@
 // call proved a read. The gate exempts a caller who may not read the note: they cannot hold its hash.
 import type { ConventionWarning, EffectiveConventions } from "./schema";
 
-/** Edit tools that take `prev_hash`, named to a caller whose tool cannot carry one. */
+/** The general-purpose edit tools that take `prev_hash`, offered to a caller whose tool cannot carry
+ *  one. Not every hash-taking tool: the table tools are no substitute for a task or property edit. */
 export const PREV_HASH_TOOLS = [
   "write_note",
   "append_note",
