@@ -127,6 +127,16 @@ describe("which links each rule judges", () => {
     ["a link in a parent property", '---\nup: "[[far]]"\n---\nbody', []],
     ["a link in another property", '---\nrelated: "[[far]]"\n---\nbody', [PARENT]],
     [
+      "an attachment in a parent property is no parent",
+      '---\nup: "![[photo.png]]"\n---\n',
+      [PARENT],
+    ],
+    [
+      "a Markdown embed of a note is not a wikilink; a wikilink embed is",
+      "[[F]] ![a](target.md) ![[target]] ![i](pic.png)",
+      [["link_not_wikilink", "target.md"]],
+    ],
+    [
       "a dangling link in a property",
       '---\nparent: "[[ghost]]"\n---\n',
       [["link_dangling", "ghost"]],
