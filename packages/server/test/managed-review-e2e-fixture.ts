@@ -255,11 +255,22 @@ async function postJson(browser: Flow, jar: Jar, path: string, extra: object, bo
   return JSON.parse(text) as unknown;
 }
 
+/** One attribute of the element with this id, found by plain search of the page. */
+function attributeOf(html: string, id: string, attribute: string): string {
+  const start = html.indexOf(`id="${id}"`);
+  const tag = start < 0 ? "" : html.slice(start, html.indexOf(">", start));
+  const marker = `${attribute}="`;
+  const at = tag.indexOf(marker);
+  if (at < 0) return "";
+  const from = at + marker.length;
+  return tag.slice(from, tag.indexOf('"', from));
+}
+
 /** The signed-in operator enrols a passkey on the account page, as a browser would. */
 export async function enrolPasskey(browser: Flow, jar: Jar) {
   const authenticator = new VirtualAuthenticator(ISSUER, new URL(ISSUER).hostname);
   const page = await get(browser, "/oauth/account", jar);
-  const csrf = /id="passkey"[^>]*data-csrf="([^"]+)"/.exec(page.text)?.[1] ?? "";
+  const csrf = attributeOf(page.text, "passkey", "data-csrf");
   const token = { "x-csrf-token": csrf };
   const options = await postJson(browser, jar, "/oauth/passkey/register/options", token, {});
   const response = authenticator.register(options as Parameters<typeof authenticator.register>[0]);
