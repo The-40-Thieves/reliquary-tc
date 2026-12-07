@@ -18,20 +18,11 @@ interface ManagedReviewBinding {
 
 /** The tools are registered before the transports open the review service, so the service is
  * bound late: set once it is open, read on every call, cleared when the transports close. */
-export interface ManagedReviewAdmission {
-  bind(binding: ManagedReviewBinding): void;
-  unbind(): void;
-  /** Admits a refused write_note for review. It never changes the refusal. */
-  readonly observer: WriteNoteConfirmationObserver;
-  readonly execution: ReviewedWriteExecution;
-}
+export type ManagedReviewAdmission = NonNullable<ReturnType<typeof createManagedReviewAdmission>>;
 
 /** Undefined outside the dedicated deployment, so an ordinary server registers write_note as
  * before. Each call rechecks the current config for the vault it names; any error means off. */
-function createManagedReviewAdmission(
-  config: ServerConfig,
-  mode: string | undefined,
-): ManagedReviewAdmission | undefined {
+function createManagedReviewAdmission(config: ServerConfig, mode: string | undefined) {
   if (mode !== "1") return undefined;
   let bound: ManagedReviewBinding | undefined;
   const claimedFrom = new WeakMap<object, ReviewStore>();
@@ -45,13 +36,14 @@ function createManagedReviewAdmission(
     }
   };
   return {
-    bind: (binding) => {
+    bind: (binding: ManagedReviewBinding): void => {
       bound = binding;
     },
-    unbind: () => {
+    unbind: (): void => {
       bound = undefined;
     },
-    observer: (plan, ctx) => {
+    /** Admits a refused write_note for review. It never changes the refusal. */
+    observer: ((plan, ctx) => {
       try {
         const binding = live(plan.v.id);
         const prepared = binding?.prepare(plan, ctx);
@@ -59,7 +51,7 @@ function createManagedReviewAdmission(
       } catch {
         // Not admitted. The caller's refusal is unchanged either way.
       }
-    },
+    }) satisfies WriteNoteConfirmationObserver,
     execution: {
       prepare: (plan, ctx) => live(plan.v.id)?.prepare(plan, ctx),
       claim: (prepared, now) => {
@@ -71,7 +63,7 @@ function createManagedReviewAdmission(
       // Not gated: a claimed execution records its outcome on the store that issued the claim.
       finish: (claim, outcome, now) =>
         claimedFrom.get(claim)?.finishExecution(claim, outcome, now) ?? "uncertain",
-    },
+    } satisfies ReviewedWriteExecution,
   };
 }
 
