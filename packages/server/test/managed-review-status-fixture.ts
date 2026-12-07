@@ -21,9 +21,9 @@ import {
 } from "./managed-review-live-fixture";
 
 export const REVIEW_PAGE = "https://example.invalid/oauth/review";
-const SCOPES = ["read:notes", "write:notes"];
+export const SCOPES = ["read:notes", "write:notes"];
 
-type Wired = Pick<Harness, "cache" | "acl" | "sub"> & Pick<Base, "registry">;
+export type Wired = Pick<Harness, "cache" | "acl" | "sub"> & Pick<Base, "registry">;
 export type Who = {
   grantId?: string;
   transport?: CallerContext["transport"];
@@ -31,7 +31,7 @@ export type Who = {
 };
 type Surface = "flat" | "triad";
 
-function contextOf(h: Wired, who: Who): CallerContext {
+export function contextOf(h: Wired, who: Who): CallerContext {
   const base = callerCtx(h, "v1");
   const identity = {
     callerSub: h.sub,
