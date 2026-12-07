@@ -1,7 +1,7 @@
 import { createHmac, randomBytes } from "node:crypto";
 import type { Database } from "../db/types";
 import type { ReviewCallerIdentity } from "./as-review-identity";
-import { type ReviewRefusalState, reviewAuditIsRefused } from "./review-audit";
+import { type ReviewTerminalState, reviewAuditIsTerminal } from "./review-audit";
 
 const RETAIN_MS = 120_000;
 const MAX_TERMINAL = 100;
@@ -10,11 +10,12 @@ interface TerminalStatus {
   readonly auditId: string;
   readonly designationId: string;
   readonly callerKey: string;
-  readonly state: ReviewRefusalState;
+  readonly state: ReviewTerminalState;
   readonly recordedAt: number;
 }
 
-/** Short lived refusal metadata only, never a comparison, token or admission capability. */
+/** Short lived refusal and execution outcome metadata only, never a comparison, token or
+ * admission capability. */
 export class TerminalReviewStatuses {
   readonly #key = randomBytes(32);
   readonly #records = new Map<string, TerminalStatus>();
@@ -46,7 +47,7 @@ export class TerminalReviewStatuses {
     auditId: string,
     designationId: string,
     caller: ReviewCallerIdentity,
-    state: ReviewRefusalState,
+    state: ReviewTerminalState,
     recordedAt: number,
   ): void {
     if (!Number.isSafeInteger(recordedAt + RETAIN_MS)) return;
@@ -68,7 +69,7 @@ export class TerminalReviewStatuses {
       now < record.recordedAt ||
       now >= record.recordedAt + RETAIN_MS ||
       record.callerKey !== this.#callerKey(caller) ||
-      !reviewAuditIsRefused(
+      !reviewAuditIsTerminal(
         this.db,
         record.auditId,
         record.designationId,

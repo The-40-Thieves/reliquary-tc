@@ -100,15 +100,30 @@ export function reviewAuditIsApproved(
 }
 
 export type ReviewRefusalState = "declined" | "cancelled" | "expired" | "invalidated";
+export type ReviewExecutionOutcome = "completed" | "failed" | "uncertain";
+export type ReviewTerminalState = ReviewRefusalState | ReviewExecutionOutcome;
 
-export function reviewAuditIsRefused(
+export function reviewAuditIsExecuting(
   db: Database,
   auditId: string,
   designationId: string,
-  state: ReviewRefusalState,
+  startedAt: number,
+): boolean {
+  return reviewAuditMatches(db, auditId, designationId, "execution_started", startedAt);
+}
+
+export function reviewAuditIsTerminal(
+  db: Database,
+  auditId: string,
+  designationId: string,
+  state: ReviewTerminalState,
   recordedAt: number,
 ): boolean {
-  return reviewAuditMatches(db, auditId, designationId, state, recordedAt);
+  const event: ReviewAuditEvent =
+    state === "completed" || state === "failed" || state === "uncertain"
+      ? `execution_${state}`
+      : state;
+  return reviewAuditMatches(db, auditId, designationId, event, recordedAt);
 }
 
 function reviewAuditMatches(
