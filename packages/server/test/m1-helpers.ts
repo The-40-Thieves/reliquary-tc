@@ -22,6 +22,7 @@ import type { KeyResolver } from "../src/provenance/signer";
 import { buildAcls } from "../src/runtime/acl-build";
 import { registerM1Tools } from "../src/tools/m1";
 import type { WriteNoteConfirmationObserver } from "../src/tools/m1/notes/write-plan";
+import type { ReviewedWriteExecution } from "../src/tools/m1/notes/write-reviewed";
 import { VaultRegistry } from "../src/vault/registry";
 import { openMemoryDb } from "./helpers";
 import { stripPathAcl } from "./registry-fixtures";
@@ -29,6 +30,8 @@ import { makeTempDir, rmTemp } from "./tmp";
 
 export interface TestVaultOptions {
   onWriteNoteConfirmationRequired?: WriteNoteConfirmationObserver;
+  /** The optional reviewed-execution dependency of write_note. Unset: the tool is built without it. */
+  reviewedWriteExecution?: ReviewedWriteExecution;
   searchableFields?: string[];
   files?: Record<string, string>;
   /** Registers further tool families on the vault's registry, after the M1 tools (the M3/M4 writers). */
@@ -197,6 +200,7 @@ export function makeTestVault(opts: TestVaultOptions = {}): TestVault {
       }),
     },
     opts.onWriteNoteConfirmationRequired,
+    opts.reviewedWriteExecution,
   );
   opts.registerTools?.(registry, vaultRegistry);
   if (opts.handlerAclOnly) stripPathAcl(registry);

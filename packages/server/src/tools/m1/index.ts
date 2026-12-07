@@ -8,6 +8,7 @@ import { buildGraphAnalyticsTools } from "./graph-analytics-tools";
 import { buildGraphHealthTools } from "./graph-health-tools";
 import { buildLinksTools } from "./links-tools";
 import type { WriteNoteConfirmationObserver } from "./notes/write-plan";
+import type { ReviewedWriteExecution } from "./notes/write-reviewed";
 import { buildNotesTools } from "./notes-tools";
 import { buildOrphansTools } from "./orphans-tools";
 import { buildProvenanceTools } from "./provenance-tools";
@@ -24,6 +25,7 @@ export function registerM1Tools(
   registry: ToolRegistry,
   deps: M1Deps,
   onWriteNoteConfirmationRequired?: WriteNoteConfirmationObserver,
+  reviewedWriteExecution?: ReviewedWriteExecution,
 ): void {
   for (const tool of buildRegistryTools(deps, (id) => registry.aclFor(id))) registry.register(tool);
   // read_resources names its vault inside each URI, so it resolves that vault's ACL through the
@@ -32,6 +34,7 @@ export function registerM1Tools(
     deps,
     (id) => registry.aclFor(id),
     onWriteNoteConfirmationRequired,
+    reviewedWriteExecution,
   ))
     registry.register(tool);
   for (const tool of buildFrontmatterTools(deps)) registry.register(tool);

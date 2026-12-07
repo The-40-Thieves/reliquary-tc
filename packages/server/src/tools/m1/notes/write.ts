@@ -23,7 +23,7 @@ import { parseNote, serializeNote } from "../../../vault/frontmatter";
 import { requireConfirmation } from "../../../vault/hitl";
 import { noteExists, readNote, writeNoteAtomic } from "../../../vault/notes-io";
 import { contentHash, normalizeVaultPath, resolveVaultPath } from "../../../vault/paths";
-import { persistGovernedNote } from "../../../vault/persist-note";
+import { type ExactNoteReplacement, persistGovernedNote } from "../../../vault/persist-note";
 import { inspectNoteReviewText, MAX_REVIEW_TEXT_BYTES } from "../../../vault/review-text";
 import { captureSnapshot } from "../../../vault/snapshots";
 import { preflightNoteWrite } from "../../../vault/write-gate";
@@ -57,6 +57,7 @@ import {
   planWriteNote,
   type WriteNoteConfirmationObserver,
 } from "./write-plan";
+import { executeReviewedWrite, type ReviewedWriteExecution } from "./write-reviewed";
 
 /** Anchor helpers stay context-free and detailed for read_note. This is patch_note's single
  *  boundary: a caller who cannot read the target gets the same refusal for every resolution
@@ -79,6 +80,7 @@ const CAS_REQUIRED_APPEND =
 export function createWriteNoteTool(
   deps: M1Deps,
   onConfirmationRequired?: WriteNoteConfirmationObserver,
+  reviewedExecution?: ReviewedWriteExecution,
 ): ToolDefinition {
   return defineTool({
     name: "write_note",
@@ -103,6 +105,47 @@ export function createWriteNoteTool(
         needsConfirm && proposedContentBytes <= MAX_REVIEW_TEXT_BYTES
           ? inspectNoteReviewText(Buffer.from(scan.content, "utf8"))
           : undefined;
+      // One governed write for both paths; only a claimed review adds the exact replacement.
+      const write = (markEffectCommitted?: () => void, reviewed?: ExactNoteReplacement) => {
+        persistGovernedNote(
+          ctx.db,
+          { snapshots: deps.snapshots, reindex: deps.reindex, now: ctx.now, markEffectCommitted },
+          {
+            vaultId: v.id,
+            root: v.root,
+            rel,
+            content: scan.content,
+            op: "write_note",
+            createDirs: input.options.create_dirs,
+            ...(mayRead ? { expectedBefore: prevHash } : {}),
+            ...(reviewed ? { expectedExactReplacement: reviewed } : {}),
+          },
+        );
+        return shapeWriteAck(
+          readGatedAck(
+            {
+              vault: v.id,
+              path: rel,
+              created: !ex.exists,
+              mode_used: ex.exists ? ("overwrite" as const) : ("create" as const),
+              content_hash: contentHash(scan.content),
+              prev_hash: prevHash,
+              bytes_written: proposedContentBytes,
+              // THE-643 item 1: never recomputed here — a point read of whatever the offline/scheduled
+              // note-quality pass last wrote. null (not deps.edb) means "rollup never ran for this note".
+              quality_warning: deps.edb ? noteQualityWarningFor(deps.edb, v.id, rel) : null,
+              // THE-639: null when provenance !== "agent_synthesis" (assessPoison never ran) — not a
+              // false all-clear, same convention as quality_warning above.
+              poison_assessment: poisonAssessment,
+              // GH #994 follow-up: present only when memoryDefense.mode is "redact" and something in
+              // this write matched — same convention as commit_capture's own `redactions` field.
+              ...(scan.redactions > 0 ? { redactions: scan.redactions } : {}),
+            },
+            mayRead,
+          ),
+          resolveResponseFormat(input, deps.responseFormat),
+        );
+      };
       try {
         requireConfirmation(ctx, "write_note", input, needsConfirm, {
           path: rel,
@@ -121,62 +164,21 @@ export function createWriteNoteTool(
           ...(mayRead ? { prev_hash: prevHash } : {}),
         });
       } catch (error) {
-        if (
-          onConfirmationRequired &&
-          error instanceof ReliquaryTcError &&
-          error.code === "elicit_required"
-        ) {
+        if (error instanceof ReliquaryTcError && error.code === "elicit_required") {
+          const reviewed =
+            reviewedExecution &&
+            executeReviewedWrite(reviewedExecution, { plan, input, ctx }, error, write);
+          if (reviewed) return reviewed.result;
           try {
-            observeWriteNoteConfirmation(onConfirmationRequired, plan, input, ctx);
+            if (onConfirmationRequired)
+              observeWriteNoteConfirmation(onConfirmationRequired, plan, input, ctx);
           } catch {
             // Private preparation failure must not alter the native refusal.
           }
         }
         throw error;
       }
-
-      persistGovernedNote(
-        ctx.db,
-        {
-          snapshots: deps.snapshots,
-          reindex: deps.reindex,
-          now: ctx.now,
-          markEffectCommitted: ctx.markEffectCommitted,
-        },
-        {
-          vaultId: v.id,
-          root: v.root,
-          rel,
-          content: scan.content,
-          op: "write_note",
-          createDirs: input.options.create_dirs,
-          ...(mayRead ? { expectedBefore: prevHash } : {}),
-        },
-      );
-      return shapeWriteAck(
-        readGatedAck(
-          {
-            vault: v.id,
-            path: rel,
-            created: !ex.exists,
-            mode_used: ex.exists ? ("overwrite" as const) : ("create" as const),
-            content_hash: contentHash(scan.content),
-            prev_hash: prevHash,
-            bytes_written: proposedContentBytes,
-            // THE-643 item 1: never recomputed here — a point read of whatever the offline/scheduled
-            // note-quality pass last wrote. null (not deps.edb) means "rollup never ran for this note".
-            quality_warning: deps.edb ? noteQualityWarningFor(deps.edb, v.id, rel) : null,
-            // THE-639: null when provenance !== "agent_synthesis" (assessPoison never ran) — not a
-            // false all-clear, same convention as quality_warning above.
-            poison_assessment: poisonAssessment,
-            // GH #994 follow-up: present only when memoryDefense.mode is "redact" and something in
-            // this write matched — same convention as commit_capture's own `redactions` field.
-            ...(scan.redactions > 0 ? { redactions: scan.redactions } : {}),
-          },
-          mayRead,
-        ),
-        resolveResponseFormat(input, deps.responseFormat),
-      );
+      return write(ctx.markEffectCommitted);
     },
   });
 }
