@@ -211,14 +211,14 @@ function expectEnablementGates(setup: Setup, w: Wired): void {
   const currentPolicy = w.wiring.managedReviewPolicy;
   const configured = cfg.vaults[0];
   if (!configured) throw new Error("fixture vault unavailable");
-  const initialGlobal = cfg.managedReview.enabled;
-  cfg.managedReview.enabled = !initialGlobal;
+  expect(cfg.managedReview.enabled).toBe(true);
+  cfg.managedReview.enabled = false;
   expect(currentPolicy?.("v1", "agenda.md")).toBeUndefined();
-  cfg.managedReview.enabled = initialGlobal;
+  cfg.managedReview.enabled = true;
   expect(currentPolicy?.("v1", "agenda.md")?.registry).toBe(w.registry);
-  configured.managedReview = { enabled: true };
+  configured.managedReview = { enabled: false };
   expect(currentPolicy?.("v1", "agenda.md")).toBeUndefined();
-  delete configured.managedReview;
+  configured.managedReview = { enabled: true };
   expect(currentPolicy?.("v1", "agenda.md")?.registry).toBe(w.registry);
 }
 
