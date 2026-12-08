@@ -1,6 +1,7 @@
 // GH #1657: a wikilink whose target or alias holds a single `]` was dropped by the link scanner
 // (neither resolved nor reported unresolved), so its target read as an orphan. The scanner now
-// ends such a link at the first `]]`. These cases pin the new rule, the shapes it deliberately
+// ends such a link at the first `]]` when the brackets inside it pair up, as in every example of
+// the report (`a [b] c`). These cases pin the new rule, the shapes it deliberately
 // still refuses, and that links without a lone `]`, links in code and embeds are unchanged.
 import { afterEach, describe, expect, it } from "vitest";
 import { scanLinks, scanWikilinks } from "../src/vault/link-scan";
@@ -21,26 +22,32 @@ describe("scanWikilinks: a lone ] inside [[...]] (GH #1657)", () => {
   });
 
   it("reports the whole span, up to the first ]]", () => {
-    const line = "x [[Note|a ] b]]] y";
+    const line = "x [[Note|a [b] c]]] y";
     const [m] = scanWikilinks(line);
     expect(m).toEqual({
       start: 2,
-      end: 16,
-      raw: "[[Note|a ] b]]",
+      end: 18,
+      raw: "[[Note|a [b] c]]",
       bang: false,
-      inner: "Note|a ] b",
+      inner: "Note|a [b] c",
     });
     expect(scanWikilinks(line)).toHaveLength(1);
   });
 
-  it("a lone ] in the target, and in an embed", () => {
-    expect(inners("[[Note ] two|alias]]")).toEqual(["Note ] two|alias"]);
-    const [embed] = scanWikilinks("![[img ] x.png|200]]");
-    expect(embed).toMatchObject({ bang: true, inner: "img ] x.png|200", start: 0, end: 20 });
+  it("a bracket pair in the target, nested pairs, and in an embed", () => {
+    expect(inners("[[Note [1] two|alias]]")).toEqual(["Note [1] two|alias"]);
+    expect(inners("[[N|a [b [c] d] e [f] g]]")).toEqual(["N|a [b [c] d] e [f] g"]);
+    const [embed] = scanWikilinks("![[img [1].png|200]]");
+    expect(embed).toMatchObject({ bang: true, inner: "img [1].png|200", start: 0, end: 20 });
   });
 
   it("several links on one line, with and without a lone ]", () => {
-    expect(inners("[[A]] [[B|x ] y]] [[C|[z]]] [[D]]")).toEqual(["A", "B|x ] y", "C|[z", "D"]);
+    expect(inners("[[A]] [[B|x [y] z]] [[C|[z]]] [[D]]")).toEqual(["A", "B|x [y] z", "C|[z", "D"]);
+  });
+
+  it("[[A|x [y]] z]] ends at its first ]], as it always did", () => {
+    // The first `]` is already followed by `]`, so this is the old match, not the lone-`]` rule.
+    expect(scanWikilinks("[[A|x [y]] z]]")).toMatchObject([{ raw: "[[A|x [y]]", inner: "A|x [y" }]);
   });
 
   it("scanLinks agrees with scanWikilinks", () => {
@@ -57,15 +64,27 @@ describe("scanWikilinks: shapes a lone ] does not turn into a link", () => {
     ["no closing ]]", "[[a] b and more"],
     ["inner would start with ]", "[[]x]]"],
     ["empty", "[[]]"],
-    ["spans a newline", "[[a ] b\nc]]"],
+    ["spans a newline", "[[a [b] c\nd]]"],
+    ["code-like prose: the ] closes nothing", "arr[[0] + x[1]] more"],
+    ["a ] that closes nothing", "[[a ] b]]"],
+    ["a second ] that closes nothing", "[[a [b] c] d]]"],
+    ["a [ left open", "[[a [b] [ c]]"],
+    ["an embed whose ] closes nothing", "![[img ] x.png|200]]"],
   ])("%s: no link", (_name, line) => {
     expect(scanWikilinks(line)).toEqual([]);
     expect(scanLinks(line).filter((m) => m.kind === "wikilink")).toEqual([]);
   });
 
+  it("prune leaves code-like prose alone", () => {
+    const text = "- see arr[[0] + x[1]] here";
+    const policy = { removeUnresolved: true, removeDuplicates: true };
+    expect(pruneHubLinks(text, buildVaultIndex(["a.md"]), policy)).toEqual({ text, removed: [] });
+    expect(extractLinks(text)).toEqual([]);
+  });
+
   it("does not swallow a later link: another [[ before the ]] ends the attempt", () => {
-    expect(inners("[[unclosed ] and [[Note]]")).toEqual(["Note"]);
-    expect(inners("[[a] b](x.md) and [[c]]")).toEqual(["c"]);
+    expect(inners("[[un [c] and [[Note]]")).toEqual(["Note"]);
+    expect(inners("[[a [b] c](x.md) and [[d]]")).toEqual(["d"]);
   });
 
   it("does not claim a markdown link: a ]( before the ]] ends the attempt", () => {
@@ -131,7 +150,7 @@ describe("extractLinks with a lone ] (GH #1657)", () => {
   });
 
   it("a link never spans two lines", () => {
-    expect(extractLinks("[[a ] b\nc]]")).toEqual([]);
+    expect(extractLinks("[[a [b] c\nd]]")).toEqual([]);
   });
 });
 
