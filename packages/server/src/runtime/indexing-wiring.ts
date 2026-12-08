@@ -269,6 +269,7 @@ export interface IndexCoordinatorDeps {
     queueMax: number;
     writePreparation?: IndexingConfig["writePreparation"];
     memoryBudgetMb?: number;
+    cloudPlaceholders?: IndexingConfig["cloudPlaceholders"];
   };
   /** The CANONICAL vault roots (vaultRegistry.list(), not raw config.vaults), narrowed to what
    *  registerVaultWatch needs. */
@@ -455,7 +456,8 @@ export function wireIndexCoordinator(deps: IndexCoordinatorDeps): IndexCoordinat
   // the promotion-triggered reconcile pass (server-runtime.ts) is what catches up anything a
   // follower's watcher window missed while it wasn't leader, via a fresh content-hash walk.
   const isLeader = deps.isLeader ?? (() => true);
-  const stopVaultWatch = registerVaultWatch(deps.vaults, deps.watch, {
+  const watchCfg = { ...deps.watch, cloudPlaceholders: deps.indexing.cloudPlaceholders };
+  const stopVaultWatch = registerVaultWatch(deps.vaults, watchCfg, {
     onUpsert: (vaultId, path, content) => {
       publishChange(vaultId, path, content);
       if (isLeader()) watcherReindexHook(vaultId, path, content);
