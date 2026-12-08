@@ -37,6 +37,9 @@ export function hasManagedReviewOwnership(root: string): boolean {
   }
 }
 
+/** Refuses once a marked runtime has lost ownership; a no-op where none was installed. Called
+ * before each vault write, and first in the handler of a mutating tool that never reaches one (it
+ * writes only the cache, or acts on the host): such a runtime runs no mutating tool at all. */
 export function requireManagedWriteOwnership(): void {
   if (current && !hasManagedReviewOwnership(current.root))
     throw err.internalError("managed write ownership unavailable");

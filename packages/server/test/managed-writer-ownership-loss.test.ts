@@ -171,6 +171,25 @@ describe("marked runtime: every registered mutating tool is accounted for", () =
     expect(count("writes-vault")).toBeGreaterThanOrEqual(40);
     expect(count("no-vault-write")).toBeGreaterThanOrEqual(5);
   });
+
+  it("still serves reads, and still refuses a caller without the scope first, once ownership is lost", async () => {
+    plantVault();
+    owned.held = false;
+    try {
+      const read = await call("read_note", { vault: VAULT_ID, path: "a.md" });
+      expect(errorOf(read)).toBeUndefined();
+      const unscoped = { ...ctx, grantedScopes: new Set(["read:notes"]) };
+      const denied = await runtime.registry.dispatch(
+        "set_goal",
+        { vault: VAULT_ID, text: "a goal" },
+        unscoped,
+      );
+      expect(errorOf(denied)?.code).toBe("forbidden");
+      expect(JSON.stringify(denied)).not.toContain(LOST);
+    } finally {
+      owned.held = true;
+    }
+  });
 });
 
 describe.each(Object.keys(SCENARIOS))("marked runtime: %s", (name) => {
@@ -200,5 +219,8 @@ describe.each(Object.keys(SCENARIOS))("marked runtime: %s", (name) => {
     if (typeof expectation() === "object") return;
     expect(checks).toBeGreaterThan(0);
     expect(JSON.stringify(result)).toContain(LOST);
+    // A bulk tool reports the refusal once per item. Every other tool answers with it directly.
+    if (result.ok) return;
+    expect(result.error).toMatchObject({ code: "internal_error", message: LOST });
   });
 });

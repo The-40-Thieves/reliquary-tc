@@ -32,6 +32,7 @@ import { UNSTAMPED_DEBT_CLAUSES } from "../../experiential/verdict";
 import type { ToolDefinition } from "../../mcp/registry";
 import { ResponseFormatInput, resolveResponseFormat } from "../../util/response-format";
 import { readableRel, readEnumerationUnrestricted } from "../../vault/acl-read-filter";
+import { requireManagedWriteOwnership } from "../../vault/managed-write-ownership";
 import { readableStoredRow } from "../../vault/stored-acl-path";
 import { defineTool } from "../m1/define";
 import { activationConflict, maxActivationByPath } from "./activation-conflict";
@@ -321,6 +322,7 @@ export function buildExperientialTools(deps: M8Deps): ToolDefinition[] {
       requiredScopes: ["write:workspace"],
       tags: ["experiential"],
       handler: (input, ctx) => {
+        requireManagedWriteOwnership();
         if (!deps.edb) return UNAVAILABLE;
         if (input.vault !== undefined) deps.vaultRegistry?.resolve(input.vault);
         // THE-600: the tombstone and the THE-239 hash-chained forget_log append must be atomic —

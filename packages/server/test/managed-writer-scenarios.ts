@@ -9,6 +9,7 @@
 //   "no-vault-write"  the call succeeds and the vault is byte-identical (state lives in the cache);
 //   { refused }       the call is refused with this error code, because the template leaves the
 //                     feature off. The vault is byte-identical.
+// With ownership lost, every one of them must refuse, the "no-vault-write" ones included.
 import type { ToolResult } from "@the-40-thieves/reliquary-tc-shared";
 import { PNG_BASE64 } from "./managed-writer-vault";
 

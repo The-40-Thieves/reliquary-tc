@@ -26,6 +26,7 @@ import { redactSecrets } from "../../util/redact";
 import { ResponseFormatInput, resolveResponseFormat } from "../../util/response-format";
 import { enforcePathAcl } from "../../vault/acl-path";
 import { type Frontmatter, serializeNote } from "../../vault/frontmatter";
+import { requireManagedWriteOwnership } from "../../vault/managed-write-ownership";
 import { noteExists, writeNoteAtomic } from "../../vault/notes-io";
 import { contentHash, normalizeVaultPath, resolveVaultPath } from "../../vault/paths";
 import { markBeforeNoteWrite } from "../../vault/write-gate";
@@ -182,6 +183,7 @@ export function buildCaptureTools(deps: M5Deps): ToolDefinition[] {
       outputSchema: EnqueueCaptureOutput,
       requiredScopes: ["write:capture"],
       handler: (input, ctx) => {
+        requireManagedWriteOwnership();
         const v = deps.vaultRegistry.resolve(input.vault);
         const now = (ctx.now ?? Date.now)();
         // The hint is normalized for path-safety but never written here.

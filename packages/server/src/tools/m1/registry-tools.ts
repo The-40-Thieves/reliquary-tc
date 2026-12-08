@@ -12,6 +12,7 @@ import { argsHash } from "../../hash";
 import type { CallerContext, ToolDefinition } from "../../mcp/registry";
 import type { VaultAclResolver } from "../../mcp/resources";
 import { readableRel, readEnumerationUnrestricted } from "../../vault/acl-read-filter";
+import { requireManagedWriteOwnership } from "../../vault/managed-write-ownership";
 import { readableStoredRow } from "../../vault/stored-acl-path";
 import { makeVisibleVaultIds } from "../../vault/visible-vaults";
 import { defineTool } from "./define";
@@ -345,6 +346,7 @@ export function buildRegistryTools(deps: M1Deps, aclFor: VaultAclResolver): Tool
       confirmationTargets: (input, { ctx, vaultId }) =>
         cacheResetState(ctx.db, vaultId, input.include),
       handler: (input, ctx) => {
+        requireManagedWriteOwnership();
         const v = deps.vaultRegistry.resolve(input.vault);
         const inc = input.include;
         const rows_dropped = {

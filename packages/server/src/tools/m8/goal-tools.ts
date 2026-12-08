@@ -10,6 +10,7 @@ import { closeGoal, listGoals, setGoal } from "../../experiential/goals";
 import type { ToolDefinition } from "../../mcp/registry";
 import { enforceMemoryDefense } from "../../util/memory-defense";
 import { ResponseFormatInput, resolveResponseFormat } from "../../util/response-format";
+import { requireManagedWriteOwnership } from "../../vault/managed-write-ownership";
 import { defineTool } from "../m1/define";
 import { availableWith, type M8Deps, memoryDefenseFor, UNAVAILABLE } from "./shared";
 
@@ -50,6 +51,7 @@ export function buildGoalTools(deps: M8Deps): ToolDefinition[] {
       requiredScopes: ["write:workspace"],
       tags: ["experiential"],
       handler: (input) => {
+        requireManagedWriteOwnership();
         if (!deps.edb) return UNAVAILABLE;
         const now = Date.now();
         // GH #994 review finding 7: every M5 writer resolves `input.vault` through
@@ -183,6 +185,7 @@ export function buildGoalTools(deps: M8Deps): ToolDefinition[] {
       requiredScopes: ["write:workspace"],
       tags: ["experiential"],
       handler: (input) => {
+        requireManagedWriteOwnership();
         if (!deps.edb) return UNAVAILABLE;
         const row = closeGoal(deps.edb, {
           id: input.id,
