@@ -53,7 +53,6 @@ describe("digestUnder: the note is not held open across an await", () => {
       execFileSync("mkfifo", [join(root, "pipe.md")]);
       expect(await digestUnder(root, "pipe.md")).toBe("unhashable");
     },
-    10_000,
   );
 
   it("hashes a file at the in-memory bound the same as a larger, streamed one", async () => {
