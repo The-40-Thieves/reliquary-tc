@@ -91,7 +91,9 @@ export function managedReviewStartupWarnings(
 export function warnManagedReviewConfig(
   config: ServerConfig,
   mode: string | undefined,
-  write: (line: string) => void = (line) => void process.stderr.write(line),
+  write = (line: string): void => {
+    process.stderr.write(line);
+  },
 ): void {
   for (const line of managedReviewStartupWarnings(config, mode)) write(`reliquary-tc: ${line}\n`);
 }
