@@ -248,6 +248,7 @@
           "deployment/fly",
           "deployment/home-server",
           "deployment/hosted-clients",
+          "deployment/managed-review",
           "deployment/openapi-bridge",
           "deployment/railway",
           "deployment/render",

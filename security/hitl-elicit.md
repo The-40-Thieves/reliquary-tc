@@ -281,6 +281,38 @@ already run `reliquary-tc serve` against it and dispatch the exact call being ga
 confirmation at all. There is deliberately no MCP tool for this — a tool would let the model
 under the gate clear its own gate; the CLI keeps it a human-operator action.
 
+## Managed review: a browser decision for one overwrite {#managed-review-a-browser-decision-for-one-overwrite}
+
+The token above needs a shell on the host. A remote client's human often has none. For that case
+the server has a second route, **managed review**: a designated reviewer opens a page on the
+server's own origin, reads the complete current and proposed note, and approves or declines with a
+passkey.
+
+It is off by default and has not been independently reviewed. It runs only in the dedicated managed
+deployment with `managedReview.enabled` set at the root and on the vault, and it covers one
+operation: a `write_note` call that replaces an existing note. See
+[Managed review](/deployment/managed-review/) for setup and operation.
+
+What it changes for a refused call, when it is on:
+
+- A client that declares form prompts keeps the native form. Nothing changes for it.
+- A client that declares URL prompts on the 2026-07-28 protocol over HTTP receives one link prompt
+  that opens the review page, in place of the native form for that call.
+- A client that can show no prompt gets the same `elicit_required` refusal, with text that names
+  the review page and says to send the identical call again after approval.
+
+What it does not change:
+
+- The gate. The call that writes still passes the folder ACL, the write mode and compare-and-swap,
+  the poison scan, memory defense and the write gate.
+- Who decides. The decision is the reviewer's passkey ceremony on the review page. The refusal
+  text, the link prompt and any answer to either are not approval, and no tool or setting approves
+  a review.
+- The binding. An approval covers the exact bytes shown, for the caller that asked, once, within
+  two minutes. A changed note, a signed-out reviewer, a revoked designation or a changed review
+  policy voids it.
+- Every other tool, and every deployment without all three switches.
+
 ## The response governor {#the-response-governor}
 
 A shared **governor** caps the byte size of any single tool response
