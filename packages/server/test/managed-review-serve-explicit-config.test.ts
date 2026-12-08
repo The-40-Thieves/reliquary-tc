@@ -13,6 +13,8 @@ import { stallTimeout } from "./stall-timeouts";
 
 const PACKAGE_ROOT = resolve(import.meta.dirname, "..");
 const REFUSAL = "managed review deployment: needs an explicit config";
+// biome-ignore lint/suspicious/noTemplateCurlyInString: literal MCPB placeholder text under test.
+const MCPB_PLACEHOLDER = "${user_config.config_path}";
 
 interface FirstRunHome {
   stateDir: string;
@@ -42,7 +44,7 @@ function firstRunHome(prefix: string): FirstRunHome {
 }
 
 describe("assertManagedReviewExplicitConfig", () => {
-  it.each([undefined, "", "${user_config.config_path}"])(
+  it.each([undefined, "", MCPB_PLACEHOLDER])(
     "refuses a marked serve whose config input is %j and whose environment names none",
     (input) => {
       expect(() => assertManagedReviewExplicitConfig(input, {}, "1")).toThrow(REFUSAL);
