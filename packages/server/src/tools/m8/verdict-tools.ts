@@ -17,6 +17,7 @@ import { z } from "zod";
 import { inTransaction } from "../../db/txn";
 import { stampOpenWindow } from "../../experiential/verdict";
 import type { ToolDefinition } from "../../mcp/registry";
+import { requireManagedWriteOwnership } from "../../vault/managed-write-ownership";
 import { activeSessionFor } from "../../workspace/sessions";
 import { defineTool } from "../m1/define";
 import { stampRetrievalFeedback } from "./feedback-scope";
@@ -148,6 +149,7 @@ export function buildVerdictTools(deps: M8Deps): ToolDefinition[] {
       requiredScopes: ["write:workspace"],
       tags: ["experiential"],
       handler: (input, ctx) => {
+        requireManagedWriteOwnership();
         if (!deps.edb) return UNAVAILABLE;
         if (input.vault !== undefined) deps.vaultRegistry?.resolve(input.vault);
         const edb = deps.edb;
@@ -220,6 +222,7 @@ export function buildVerdictTools(deps: M8Deps): ToolDefinition[] {
       // leaving the debt queue permanently non-empty.
       tags: ["experiential", "verdict"],
       handler: (input, ctx) => {
+        requireManagedWriteOwnership();
         if (!deps.edb) return UNAVAILABLE;
 
         // No session_id input, deliberately. `activeSessionFor` resolves the caller's OWN open

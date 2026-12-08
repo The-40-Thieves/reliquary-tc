@@ -4,8 +4,10 @@
 // the real composition root built from the deployment template with the marker set:
 //
 //   * a CONTROL run with write ownership held, which shows what the call does to the vault;
-//   * a run with write ownership LOST, where a call that wrote in the control run must refuse,
+//   * a run with write ownership LOST, where a call that succeeded in the control run must refuse,
 //     must have consulted the ownership check, and must leave every byte of the vault as it was.
+//     That holds for a call that only writes the cache too: a marked runtime that has lost
+//     ownership runs no mutating tool at all.
 //
 // The control run is what keeps the second run honest: a call that fails validation, or never
 // reaches storage, would "refuse" for a reason that has nothing to do with ownership. Scenarios
@@ -169,6 +171,25 @@ describe("marked runtime: every registered mutating tool is accounted for", () =
     expect(count("writes-vault")).toBeGreaterThanOrEqual(40);
     expect(count("no-vault-write")).toBeGreaterThanOrEqual(5);
   });
+
+  it("still serves reads, and still refuses a caller without the scope first, once ownership is lost", async () => {
+    plantVault();
+    owned.held = false;
+    try {
+      const read = await call("read_note", { vault: VAULT_ID, path: "a.md" });
+      expect(errorOf(read)).toBeUndefined();
+      const unscoped = { ...ctx, grantedScopes: new Set(["read:notes"]) };
+      const denied = await runtime.registry.dispatch(
+        "set_goal",
+        { vault: VAULT_ID, text: "a goal" },
+        unscoped,
+      );
+      expect(errorOf(denied)?.code).toBe("forbidden");
+      expect(JSON.stringify(denied)).not.toContain(LOST);
+    } finally {
+      owned.held = true;
+    }
+  });
 });
 
 describe.each(Object.keys(SCENARIOS))("marked runtime: %s", (name) => {
@@ -190,12 +211,16 @@ describe.each(Object.keys(SCENARIOS))("marked runtime: %s", (name) => {
     }
   });
 
-  it("changes nothing in the vault once write ownership is lost", async () => {
+  it("refuses, and changes nothing in the vault, once write ownership is lost", async () => {
     const { result, changed, checks } = await observe(name, false);
     expect(changed).toBe(false);
-    if (expectation() !== "writes-vault") return;
     expect(refusedEverything(result)).toBe(true);
+    // A tool the template turns off refused in the control run too, and may still say why.
+    if (typeof expectation() === "object") return;
     expect(checks).toBeGreaterThan(0);
     expect(JSON.stringify(result)).toContain(LOST);
+    // A bulk tool reports the refusal once per item. Every other tool answers with it directly.
+    if (result.ok) return;
+    expect(result.error).toMatchObject({ code: "internal_error", message: LOST });
   });
 });

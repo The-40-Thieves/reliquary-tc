@@ -14,6 +14,7 @@ import { err, VaultId, VaultPath } from "@the-40-thieves/reliquary-tc-shared";
 import { z } from "zod";
 import type { ToolDefinition } from "../../mcp/registry";
 import { enforcePathAcl } from "../../vault/acl-path";
+import { requireManagedWriteOwnership } from "../../vault/managed-write-ownership";
 import { noteExists } from "../../vault/notes-io";
 import { normalizeVaultPath, resolveVaultPath } from "../../vault/paths";
 import { defineTool } from "../m1/define";
@@ -84,6 +85,8 @@ export function buildOpenTools(deps: M4Deps): ToolDefinition[] {
       // The confirmation binds on the note named here (its existence/content state) plus args_hash.
       pathAcl: (input) => [{ op: "read", path: input.path }],
       handler: async (input, ctx) => {
+        // Writes nothing, but acts on the host: a mutating tool like any other once ownership is lost.
+        requireManagedWriteOwnership();
         const v = deps.vaultRegistry.resolve(input.vault);
         const rel = normalizeVaultPath(input.path);
         const abs = resolveVaultPath(v.root, rel);
