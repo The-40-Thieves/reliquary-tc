@@ -138,7 +138,8 @@ function loadNative() {
 }
 
 const native = loadNative();
-const impl = native !== null ? native : require("./fallback.js");
+const fallback = require("./fallback.js");
+const impl = native !== null ? native : fallback;
 
 /** True when the compiled native binary is active; false when on the pure-JS fallback. */
 module.exports.nativeLoaded = native !== null;
@@ -182,7 +183,7 @@ module.exports.SAFE_IO_PINNED_MKDIR = impl.SAFE_IO_PINNED_MKDIR;
 module.exports.cloudPlaceholders =
   typeof impl.cloudPlaceholders === "function"
     ? impl.cloudPlaceholders
-    : require("./fallback.js").cloudPlaceholders;
+    : fallback.cloudPlaceholders;
 // True only on a compiled binary that reads the placeholder bits; undefined otherwise.
 module.exports.CLOUD_PLACEHOLDER_DETECTION = impl.CLOUD_PLACEHOLDER_DETECTION;
 // Exported for the loader unit test (packages/server/test/native-triple.test.ts).

@@ -162,7 +162,9 @@ mod tests {
 
     #[test]
     fn local_files_and_missing_paths_are_not_placeholders_and_order_is_kept() {
-        let dir = std::env::temp_dir().join(format!("rtc-placeholder-{}", std::process::id()));
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join(format!("rtc-placeholder-{}", std::process::id()));
         let sub = dir.join("sub");
         std::fs::create_dir_all(&sub).unwrap();
         let a = dir.join("a.md");

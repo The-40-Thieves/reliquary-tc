@@ -566,6 +566,7 @@ export async function indexVault(args: IndexVaultArgs): Promise<IndexStats> {
   // runs once per indexVault pass, not per-note-write. Skipped gracefully when vault_edges is
   // absent (pre-integration, before W-SCHEMA lands).
   if (tableExists(args.db, "vault_edges")) {
+    const excludedSet = new Set(excludedWalked);
     const edgeStats = reconcileVaultEdges(
       args.db,
       args.vaultId,
@@ -575,8 +576,9 @@ export async function indexVault(args: IndexVaultArgs): Promise<IndexStats> {
         desiredEdges(
           noteLinks,
           [...notes.filter(isReadableNote), ...excludedWalked.filter(isReadableNote)],
-          new Set(excludedWalked),
+          excludedSet,
         ),
+        excludedSet,
       ),
       now,
     );

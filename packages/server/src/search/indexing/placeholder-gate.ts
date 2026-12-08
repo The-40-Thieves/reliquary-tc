@@ -23,8 +23,9 @@ export interface PlaceholderGate {
   stream<T extends { relPath: string }>(walk: AsyncIterable<T>): AsyncIterable<T>;
   /** True, and counted in the pass's stats, when `rel` is a placeholder the pass must not read. */
   skip(rel: string): boolean;
-  /** `desired` plus the stored edges the skipped notes wrote. */
-  keepEdges(desired: DesiredEdge[]): DesiredEdge[];
+  /** `desired` plus the stored edges the skipped notes wrote, less any that touch an `excluded`
+   *  note: the graph omits index-excluded notes, and a stored row may predate the exclusion. */
+  keepEdges(desired: DesiredEdge[], excluded: ReadonlySet<string>): DesiredEdge[];
   /** The notes skipped so far. */
   readonly skipped: ReadonlySet<string>;
 }
@@ -104,8 +105,13 @@ export function createPlaceholderGate(
       stats.notes_placeholder_skipped = skipped.size;
       return true;
     },
-    keepEdges: (desired) =>
-      skipped.size === 0 ? desired : [...desired, ...storedEdgesOf(args, skipped)],
+    keepEdges(desired, excluded) {
+      if (skipped.size === 0) return desired;
+      const kept = storedEdgesOf(args, skipped).filter(
+        (e) => !excluded.has(e.source_path) && !excluded.has(e.target_path),
+      );
+      return [...desired, ...kept];
+    },
     skipped,
   };
 }
