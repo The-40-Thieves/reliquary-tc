@@ -9,6 +9,9 @@ const IMAGE = "reliquary-tc:ci";
 const IMAGE_ID = `sha256:${"a".repeat(64)}`;
 const CONTAINER = "c".repeat(64);
 const LEASE_REFUSAL = "fatal: managed review deployment: ownership lease unavailable\n";
+const MARKER = "RELIQUARY_TC_MANAGED_REVIEW_DEPLOYMENT=1";
+// What a service answers on a path it never registered: the review routes are not there.
+const PLAIN_404 = "404 Not Found";
 
 const ok = (stdout = "") => ({ status: 0, stdout, stderr: "" });
 const fail = (status, stderr = "") => ({ status, stdout: "", stderr });
@@ -29,6 +32,7 @@ const HAPPY = {
   "service-id": ok(`${CONTAINER}\n`),
   "service-state": ok("running\n"),
   preflight: ok('{"ok":true,"problems":[]}\n'),
+  "preflight-marker": ok("marked\n"),
   "probe-health": probe(200, '{"status":"ok"}'),
   "probe-mcp": probe(401, "unauthorized"),
   "probe-review": probe(404, "Review unavailable"),
@@ -121,6 +125,8 @@ test("the service is provisioned before it starts and shut down before cleanup",
   assert.ok(at("set-password") < at("vaults-set"));
   assert.ok(at("vaults-show") < at("service-up"));
   assert.ok(at("service-up") < at("preflight"));
+  assert.ok(at("service-up") < at("preflight-marker"));
+  assert.ok(at("preflight-marker") < at("probe-health"));
   assert.ok(at("preflight") < at("second-instance"));
   assert.ok(at("second-instance") < at("service-stop"));
   assert.ok(at("service-stop") < at("cleanup-down"));
@@ -208,10 +214,16 @@ const FAILURES = [
     },
   ],
   ["preflight", "preflight", fail(2, "Managed deployment inspection unavailable")],
+  ["preflight", "preflight-marker", ok("\n")],
+  ["preflight", "preflight-marker", fail(1, "No such container")],
   ["health-200", "probe-health", probe(503, "starting")],
   ["health-200", "service-state", ok("exited\n")],
   ["mcp-unauthenticated-401", "probe-mcp", probe(200, "{}")],
   ["review-inbox-no-session-404", "probe-review", probe(200, "a page")],
+  ["review-inbox-no-session-404", "probe-review", probe(200, "Review unavailable")],
+  ["review-inbox-no-session-404", "probe-review", probe(404, PLAIN_404)],
+  ["review-inbox-no-session-404", "probe-review", probe(404, "")],
+  ["review-inbox-no-session-404", "probe-review", probe(429, "Review temporarily unavailable")],
   ["second-instance-refused", "second-instance", ok("ready\n")],
   ["second-instance-refused", "second-instance", fail(1, "fatal: some other startup error\n")],
   ["second-instance-refused", "second-instance", timedOut],
@@ -242,6 +254,86 @@ test("a failed preflight names its problems in the detail", () => {
   };
   const { record } = smoke({ preflight: reply });
   assert.match(checkOf(record, "preflight").detail, /root filesystem is not read-only/);
+});
+
+test("the preflight reads the marker from the running container without printing its environment", () => {
+  const { record, calls } = smoke();
+  const marker = calls.find((call) => call.options.step === "preflight-marker");
+  assert.ok(marker, "the preflight did not look for the deployment marker");
+  assert.equal(marker.file, "docker");
+  assert.deepEqual(marker.args.slice(0, 3), ["container", "inspect", "--format"]);
+  assert.equal(marker.args.at(-1), CONTAINER);
+  const format = marker.args[3];
+  assert.ok(format.includes(`"${MARKER}"`), format);
+  assert.ok(format.includes(".Config.Env"), format);
+  // The template compares each entry and prints a fixed word, never an entry itself.
+  assert.equal(format.includes("{{.}}"), false, format);
+  assert.equal(format.includes("json"), false, format);
+  assert.match(checkOf(record, "preflight").detail, /deployment marker/);
+});
+
+test("a service started without the deployment marker fails the preflight, which names the marker", () => {
+  for (const reply of [ok(""), ok("\n"), ok("unmarked\n")]) {
+    const { record } = smoke({ "preflight-marker": reply });
+    const preflight = checkOf(record, "preflight");
+    assert.equal(preflight.status, "fail", preflight.detail);
+    assert.ok(preflight.detail.includes(MARKER), preflight.detail);
+    assert.equal(/verified the deployment shape/.test(preflight.detail), false, preflight.detail);
+  }
+});
+
+test("a marker that could not be read fails the preflight and says so", () => {
+  const { record } = smoke({ "preflight-marker": fail(1, "No such container") });
+  const preflight = checkOf(record, "preflight");
+  assert.equal(preflight.status, "fail", preflight.detail);
+  assert.ok(preflight.detail.includes(MARKER), preflight.detail);
+  assert.match(preflight.detail, /No such container/);
+});
+
+test("a wrong shape and a missing marker are both named by the preflight", () => {
+  const shape = {
+    status: 1,
+    stdout: '{"ok":false,"problems":["root filesystem is not read-only"]}\n',
+    stderr: "",
+  };
+  const { record } = smoke({ preflight: shape, "preflight-marker": ok("") });
+  const { detail } = checkOf(record, "preflight");
+  assert.ok(detail.includes(MARKER), detail);
+  assert.match(detail, /root filesystem is not read-only/);
+});
+
+test("the review inbox passes only on the review routes' own 404", () => {
+  const inbox = (reply) =>
+    checkOf(smoke({ "probe-review": reply }).record, "review-inbox-no-session-404");
+  for (const body of ["Review unavailable", "Review unavailable\n"]) {
+    const passed = inbox(probe(404, body));
+    assert.equal(passed.status, "pass", passed.detail);
+    assert.match(passed.detail, /Review unavailable/);
+  }
+});
+
+test("a plain 404 from a service without the review routes fails the inbox check and names the marker", () => {
+  const inbox = (reply) =>
+    checkOf(smoke({ "probe-review": reply }).record, "review-inbox-no-session-404");
+  for (const body of [PLAIN_404, "", "Not Found", "Review temporarily unavailable"]) {
+    const failed = inbox(probe(404, body));
+    assert.equal(failed.status, "fail", `${JSON.stringify(body)}: ${failed.detail}`);
+    assert.ok(failed.detail.includes(MARKER), failed.detail);
+    assert.match(failed.detail, /Review unavailable/);
+  }
+  assert.ok(inbox(probe(404, PLAIN_404)).detail.includes(PLAIN_404));
+});
+
+test("an unmarked stack fails the preflight, the review inbox and the second instance", () => {
+  const { record, calls } = smoke({
+    "preflight-marker": ok(""),
+    "probe-review": probe(404, PLAIN_404),
+    "second-instance": ok("ready\n"),
+  });
+  assert.equal(record.ok, false);
+  const failed = record.checks.filter((check) => check.status === "fail").map((c) => c.name);
+  assert.deepEqual(failed, ["preflight", "review-inbox-no-session-404", "second-instance-refused"]);
+  assertCleanedUp(calls);
 });
 
 test("a second instance that is refused must leave the first one healthy", () => {
