@@ -49,6 +49,11 @@ When all three are set, startup prints one `managed review: ON` line naming the 
 Changing either key changes the compiled review policy, so it invalidates pending reviews. Turning
 a key off stops admission on the next call.
 
+A service started with the marker needs its configuration named, by argument or in
+`RELIQUARY_TC_CONFIG`, which the Compose template sets. Without either it exits at once with
+`managed review deployment: needs an explicit config`. It never writes a first-run configuration and
+never loads the one at the default location.
+
 ## Set it up {#set-it-up}
 
 Do steps 1 to 3 before the service starts. The order matters, because a reviewer designation needs
