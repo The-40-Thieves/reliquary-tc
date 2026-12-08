@@ -4,7 +4,7 @@ import { ServerConfigSchema } from "@the-40-thieves/reliquary-tc-shared";
 import { describe, expect, it } from "vitest";
 import {
   formatManagedReviewBootNotice,
-  managedReviewSwitches,
+  reviewSwitchReport,
 } from "../src/runtime/managed-review-status";
 
 const config = (root: boolean, ...vaultKeys: boolean[]) =>
@@ -25,19 +25,13 @@ describe("managed review switches", () => {
   it.each(COMBINATIONS)("marker=$marker root=$root vault=$vault", ({ marker, root, vault }) => {
     const mode = marker ? "1" : undefined;
     const on = marker && root && vault;
-    expect(managedReviewSwitches(config(root, vault), mode)).toEqual({
+    expect(reviewSwitchReport(config(root, vault), mode)).toEqual({
       deploymentMarker: marker,
       rootKey: root,
       vaults: [{ id: "v0", vaultKey: vault, managedReview: on }],
     });
     const notice = formatManagedReviewBootNotice(config(root, vault), mode);
-    if (!marker && !root && !vault) return expect(notice).toBeUndefined();
-    expect(notice).toMatch(/^managed review: .*\n$/);
-    expect(notice?.includes("managed review: ON for v0")).toBe(on);
-    expect(notice?.includes("managed review: off for every vault")).toBe(!on);
-    expect(notice?.includes("deployment marker not set")).toBe(!marker);
-    expect(notice?.includes("managedReview.enabled is false")).toBe(!root);
-    expect(notice?.includes("no vault sets managedReview.enabled")).toBe(!vault);
+    expect(notice).toBe(on ? "managed review: ON for v0\n" : undefined);
   });
 
   it("names the vaults that are on and the ones that are not", () => {
@@ -46,8 +40,8 @@ describe("managed review switches", () => {
   });
 
   it("treats any marker value other than 1 as not set", () => {
-    expect(managedReviewSwitches(config(true, true), "yes").deploymentMarker).toBe(false);
-    expect(managedReviewSwitches(config(true, true), "").vaults[0]?.managedReview).toBe(false);
+    expect(reviewSwitchReport(config(true, true), "yes").deploymentMarker).toBe(false);
+    expect(reviewSwitchReport(config(true, true), "").vaults[0]?.managedReview).toBe(false);
   });
 
   it("is printed with the other boot notices", () => {

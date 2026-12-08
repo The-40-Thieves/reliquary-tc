@@ -9,7 +9,7 @@ import { oauthDbPath, openOauthDb } from "../../auth/oauth-db";
 import { listReviewHistories, type ReviewHistoryPage } from "../../auth/review-audit-read";
 import type { Database } from "../../db/types";
 import { reviewPageOf } from "../../mcp/review-notice";
-import { managedReviewSwitches } from "../../runtime/managed-review-status";
+import { reviewSwitchReport } from "../../runtime/managed-review-status";
 import { CliError } from "../cli-error";
 import { type Cmd, resolveOrUsageExit } from "../shared";
 
@@ -65,7 +65,7 @@ async function audit(cmd: Cmd<"auth">, cfg: Config): Promise<void> {
 }
 
 async function status(cmd: Cmd<"auth">, cfg: Config): Promise<void> {
-  const switches = managedReviewSwitches(cfg, process.env.RELIQUARY_TC_MANAGED_REVIEW_DEPLOYMENT);
+  const switches = reviewSwitchReport(cfg, process.env.RELIQUARY_TC_MANAGED_REVIEW_DEPLOYMENT);
   const as = enabledAs(cfg.auth);
   const active = as
     ? await readStore(cfg, (db) => listReviewerDesignations(db, false).map((d) => d.vault))
