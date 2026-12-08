@@ -193,6 +193,19 @@ test("open counts when any part of its flags is not a known read-only constant",
   ]);
 });
 
+test("open counts when a flag has an O_ name the scan does not know", () => {
+  const source = `
+    import { constants, openSync } from "node:fs";
+    const O_WRITE = constants.O_WRONLY | constants.O_CREAT;
+    export function f(p) {
+      openSync(p, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+      openSync(p, O_WRITE);
+      openSync(p, constants.O_RDONLY | O_WRITE);
+      openSync(p, constants.O_TMPFILE);
+    }`;
+  assert.deepEqual(calls(source), ["f:fs.openSync", "f:fs.openSync", "f:fs.openSync"]);
+});
+
 test("a local name that shadows an import, and a same-named method elsewhere, do not count", () => {
   const source = `
     import { rename, link } from "node:fs/promises";
