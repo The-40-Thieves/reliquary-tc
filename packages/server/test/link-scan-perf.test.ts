@@ -41,9 +41,10 @@ const FLOORS = {
   codeRangesAlone: { minWorkPerByte: 0.6, maxWorkPerByte: 3 }, // 1.25
   codeAndLink: { minWorkPerByte: 4, maxWorkPerByte: 16 }, // 8.1 to 8.3
   codeAndTag: { minWorkPerByte: 1.7, maxWorkPerByte: 7 }, // 3.5
-  loneBracket: { minWorkPerByte: 1.2, maxWorkPerByte: 6 }, // 2.5 to 3.0
-  loneBracketLinks: { minWorkPerByte: 1.7, maxWorkPerByte: 7 }, // 3.5
-  loneBracketExtract: { minWorkPerByte: 2.7, maxWorkPerByte: 14 }, // 5.5 before string ops
+  loneBracket: { minWorkPerByte: 1.4, maxWorkPerByte: 6 }, // 2.8 to 3.0
+  loneBracketWalk: { minWorkPerByte: 2.4, maxWorkPerByte: 10 }, // 4.8 (three walks of the inner)
+  loneBracketLinks: { minWorkPerByte: 1.9, maxWorkPerByte: 8 }, // 3.8
+  loneBracketExtract: { minWorkPerByte: 2.9, maxWorkPerByte: 14 }, // 5.8 before string ops
 };
 const CONTROL_BYTES = 2 * 1024;
 
@@ -101,12 +102,15 @@ describe("link scanning stays linear under crafted adversarial input", () => {
   });
 
   it("WIKILINK with a lone ']' (GH #1657): refused and matched shapes stay linear", () => {
-    // "[[a] " never closes; "[[a] b]] [[c] " alternates a match with a start that the next "[["
-    // refuses. Both resolve each start from the per-line tables, never by rescanning.
+    // "[[a] " never closes, and resolves each start from the per-line tables. "[[a [b] c]] [[d] "
+    // alternates a match with a start that the next "[[" refuses. "![[[a [b] [ c]] " is the worst
+    // case for the pairing walk: it fails only at the end of the inner text, and the starts at
+    // "!", "[[" and "[[[" each walk it.
     expectLinearScan("[[a] ", (s) => scanWikilinks(s), FLOORS.loneBracket);
-    expectLinearScan("[[a] b]] [[c] ", (s) => scanWikilinks(s), FLOORS.loneBracket);
-    expectLinearScan("[[a] b]] [[c] ", (s) => scanLinks(s), FLOORS.loneBracketLinks);
-    expectLinearScan("[[a] b]] [[c] ", (s) => extractLinks(s), FLOORS.loneBracketExtract);
+    expectLinearScan("[[a [b] c]] [[d] ", (s) => scanWikilinks(s), FLOORS.loneBracket);
+    expectLinearScan("![[[a [b] [ c]] ", (s) => scanWikilinks(s), FLOORS.loneBracketWalk);
+    expectLinearScan("[[a [b] c]] [[d] ", (s) => scanLinks(s), FLOORS.loneBracketLinks);
+    expectLinearScan("[[a [b] c]] [[d] ", (s) => extractLinks(s), FLOORS.loneBracketExtract);
   });
 
   it("unclosed backtick runs stay linear (already true; guard against a future regression)", () => {

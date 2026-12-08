@@ -18,7 +18,7 @@
 // semantics, so output is byte-identical to the regex it replaces (see
 // test/link-scan-equivalence.test.ts) at O(n) total cost (see test/link-scan-perf.test.ts).
 //
-// One deliberate difference from those regexes (GH #1657): a wikilink may hold a lone `]`, as in
+// One deliberate difference from those regexes (GH #1657): a wikilink may hold paired brackets,
 // `[[Note|a [b] c]]`, which `[^\]\n]` could never match, so the link was dropped and its target
 // read as an orphan. See `wikiCloser`. Every match the regex made is still made, unchanged.
 
@@ -94,11 +94,17 @@ function loneBracketTables(line: string): { close: Int32Array; stop: Int32Array 
  *  not a link. Content is at least one character and does not start with `]`.
  *
  *  When the first `]` is itself followed by `]`, this is the old regex's match, unchanged. When it
- *  is a lone `]` (GH #1657), the link ends at the first `]]` after it, unless a `[[`, a `](` or a
- *  newline comes first: a second opener means this one was never closed, and `](` is a markdown
- *  link, which keeps its own match. Obsidian's help documents only that `[[` and `]]` "may not work"
- *  inside a link and is silent on a lone bracket, so this is the narrowest reading that keeps the
- *  link. The tables are built on the first lone `]` only, and each lookup is O(1). */
+ *  is a lone `]` (GH #1657), the link ends at the first `]]` after it, on two conditions:
+ *  - no `[[`, `](` or newline comes first: a second opener means this one was never closed, and
+ *    `](` is a markdown link, which keeps its own match;
+ *  - the brackets in between pair up (`a [b] c`): each `]` closes an earlier `[` and none stays
+ *    open. Prose such as `arr[[0] + x[1]]` fails this, so prune never rewrites it as a link.
+ *  Obsidian's help documents only that `[[` and `]]` "may not work" inside a link and is silent on
+ *  a lone bracket, so this is the narrowest reading that keeps the reported links.
+ *
+ *  Cost: the tables are built on the first lone `]` only. The pairing check walks the inner text,
+ *  which holds no `[[`, so only the starts at `!`, `[[` and `[[[` of one opener can walk the same
+ *  text: at most three walks per character of the line. */
 function wikiCloser(line: string, nextBracket: Int32Array): (contentStart: number) => number {
   let tables: ReturnType<typeof loneBracketTables> | null = null;
   return (contentStart) => {
@@ -108,12 +114,27 @@ function wikiCloser(line: string, nextBracket: Int32Array): (contentStart: numbe
     tables ??= loneBracketTables(line);
     const close = tables.close[first + 1] ?? -1;
     const stop = tables.stop[contentStart] ?? -1;
-    return close === -1 || (stop !== -1 && stop < close) ? -1 : close;
+    if (close === -1 || (stop !== -1 && stop < close)) return -1;
+    return bracketsPair(line, contentStart, close) ? close : -1;
   };
 }
 
+/** Whether the square brackets in `line[from, to)` pair up: every `]` closes an earlier `[` of the
+ *  range and no `[` is left open. Stops at the first `]` that closes nothing. */
+function bracketsPair(line: string, from: number, to: number): boolean {
+  let depth = 0;
+  let i = from;
+  for (; i < to && depth >= 0; i++) {
+    const ch = line[i];
+    if (ch === "[") depth++;
+    else if (ch === "]") depth--;
+  }
+  workProbe?.(i - from);
+  return depth === 0;
+}
+
 /** `[[wikilinks]]` and `![[embeds]]` on one line, in O(line.length): the matches of
- *  `/(!?)\[\[([^\]\n]+?)\]\]/g`, plus links holding a lone `]` (see `wikiCloser`). */
+ *  `/(!?)\[\[([^\]\n]+?)\]\]/g`, plus links holding paired brackets (see `wikiCloser`). */
 export function scanWikilinks(line: string): WikiScanMatch[] {
   const out: WikiScanMatch[] = [];
   const n = line.length;
@@ -219,8 +240,8 @@ export type LinkScanMatch =
   | ({ kind: "mdlink" } & MdScanMatch);
 
 /** The matches of `/(!?)\[\[([^\]\n]+?)\]\]|(!?)\[([^\]\n]*)\]\(([^)\n]+)\)/g` (prune.ts's single
- *  alternation `LINK` regex, another duplicate of the same O(n^2) shape), plus wikilinks holding a
- *  lone `]` (see `wikiCloser`), in O(line.length). At any start position the wikilink and mdlink
+ *  alternation `LINK` regex, another duplicate of the same O(n^2) shape), plus wikilinks holding
+ *  paired brackets (see `wikiCloser`), in O(line.length). At any start position the wikilink and mdlink
  *  local checks are mutually exclusive: the mdlink needs the first `]` of the bracketed content to
  *  be followed by `(`, and a wikilink whose first `]` is followed by `(` is refused by
  *  `wikiCloser`. So trying wikilink first reproduces the alternation's left-to-right,

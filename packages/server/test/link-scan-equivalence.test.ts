@@ -6,9 +6,10 @@
 // over a hand-written edge-case corpus, the repo's generated random markdown corpus and,
 // read-only, the owner's real vault when present (an explicit, reported skip otherwise).
 //
-// The scanner now also matches a wikilink that holds a lone `]` (GH #1657), which the oracle's
-// regex cannot: that is the one intended difference, pinned in link-scan-lone-bracket.test.ts and
-// absent from the corpora here, apart from the two cases below where the lone `]` must NOT match.
+// The scanner now also matches a wikilink that holds paired brackets, `[[N|a [b] c]]` (GH #1657),
+// which the oracle's regex cannot: that is the one intended difference, pinned in
+// link-scan-lone-bracket.test.ts and absent from the corpora here, apart from the three cases
+// below where a lone `]` must NOT match.
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -58,6 +59,7 @@ const EDGE_CASES: Record<string, string> = {
   "spaced url": "[a](  spaced.md  )",
   "unterminated wikilink": "[[unclosed and [[Note]]",
   "lone ] then a later wikilink": "[[unclosed ] and [[Note]] [[a] b](c.md) [[Note]]",
+  "lone ] that pairs with nothing": "arr[[0] + x[1]] and [[a ] b]] and [[a [b] [ c]]",
   "lone ] before a markdown link": "[[a](b.md) c]] [[A|see [x](c.md) ok]]",
   "unterminated md": "[a](no close [b](c.md)",
   "many unterminated": "[a]([a]([a](",
