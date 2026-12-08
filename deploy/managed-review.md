@@ -195,6 +195,16 @@ stopped service with `auth as set-password` and `auth as vaults set`, starts
 this template, runs the administrative preflight (`--json`), and checks health
 200, unauthenticated MCP 401, the review inbox 404 without a session, refusal
 of a second marked instance on the same volumes, and exit status 0 on stop.
+
+Two of those checks fail, naming the marker, when the service runs without
+`RELIQUARY_TC_MANAGED_REVIEW_DEPLOYMENT=1`. The `preflight` check also reads
+the running container's environment for exactly that entry; it prints no
+environment value. The administrative preflight script itself does not look
+at the marker. The inbox check accepts only the 404 the review routes write,
+with the body `Review unavailable`. A service started without the marker
+does not register those routes and answers a plain `404 Not Found`, which
+fails the check.
+
 It prints one JSON result record on standard output and exits nonzero when a
 check fails. The `managed-review-smoke` job of `ci-docker.yml` runs it against
 the image built from the commit.
