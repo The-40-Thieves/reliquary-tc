@@ -343,19 +343,20 @@ function serviceState(ctx) {
 function waitForHealth(ctx) {
   const name = "health-200";
   const deadline = ctx.now() + ctx.timeoutMs;
-  let last = { status: 0, body: "no probe completed" };
   for (;;) {
     const state = serviceState(ctx);
     if (state !== "running") {
       return ctx.record(name, false, `the container is ${state} before /healthz answered 200`);
     }
-    last = httpProbe(ctx, "probe-health", HEALTH);
+    const last = httpProbe(ctx, "probe-health", HEALTH);
     if (last.status === 200) return ctx.record(name, true, "GET /healthz returned 200");
-    if (ctx.now() >= deadline) break;
+    if (ctx.now() >= deadline) {
+      const got = `${last.status || "no response"} (${last.body})`;
+      const detail = `GET /healthz did not return 200 in ${ctx.timeoutMs} ms: ${got}`;
+      return ctx.record(name, false, detail);
+    }
     ctx.sleep(1000);
   }
-  const got = `${last.status || "no response"} (${last.body})`;
-  return ctx.record(name, false, `GET /healthz did not return 200 in ${ctx.timeoutMs} ms: ${got}`);
 }
 
 function expectStatus(ctx, name, step, request, expected) {
