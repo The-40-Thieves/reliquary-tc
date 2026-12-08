@@ -44,6 +44,7 @@ const PARTITIONED = [
   "workspace_sessions",
   "preference_profile",
   "preference_deltas",
+  "orphan_first_seen",
 ] as const;
 
 /** Owner-column tables that are NOT a partition a tool serves, each with the reason. Every table
@@ -81,6 +82,16 @@ const DEGRADES_WITHOUT_IDENTITY: Record<string, { state: string; proofs: Proof[]
       {
         file: "search-mode-preference.test.ts",
         title: "no identity: two sub-less callers cannot influence each other's search mode",
+      },
+    ],
+  },
+  find_orphans: {
+    state:
+      "orphan_first_seen: the caller's first-seen ledger, only with include_first_seen (tools/m1/orphans-first-seen.ts)",
+    proofs: [
+      {
+        file: "orphans-first-seen.test.ts",
+        title: "no identity: the ledger is neither read nor written, and the answer says why",
       },
     ],
   },
