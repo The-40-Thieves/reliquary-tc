@@ -3,6 +3,7 @@
 // without the flag" is an assertion and not a reading of the code. No test here calls a model.
 import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ARM_TOOLS } from "../eval/agent/arms";
@@ -11,12 +12,14 @@ import { makeFakeClient } from "../eval/agent/fake-client";
 import {
   makeLiveClient,
   outcomeFromClient,
+  resolveServerConfig,
   tapEnvFor,
   trialServerConfig,
 } from "../eval/agent/live-client";
 import { main } from "../eval/agent/run";
 import { loadRecords } from "../eval/agent/store";
 import { filterToolsList, gate, parseAllow, refusal } from "../eval/write-ergonomics/tap-proxy";
+import { finalizeConfig, readConfigFile } from "../src/config/load";
 import { makeTempDir, rmTemp } from "./tmp";
 
 vi.mock("node:child_process", () => ({
@@ -162,6 +165,34 @@ describe("agent eval: the live gate", () => {
     expect(loadRecords(join(s.dir, "run")).every((r) => r.client === "live")).toBe(true);
   });
 
+  it("--report-only refuses a config or task file the run was not started with", async () => {
+    const s = scratch();
+    const deps = { env: {}, log: () => {}, makeLive: vi.fn() };
+    await expect(main([...s.args, "--report-only"], deps)).rejects.toThrow(/no run/);
+    await main(s.args, deps);
+    const summary = join(s.dir, "run", "summary.md");
+    const before = readFileSync(summary, "utf8");
+    expect(before).toMatch(/graph vs grep \(primary\)/);
+    const edited = {
+      ...RUN_CONFIG,
+      primaryContrast: { metric: "success", arm: "grep", baseline: "control" },
+    };
+    writeFileSync(join(s.dir, "run-config.json"), JSON.stringify(edited));
+    await expect(main([...s.args, "--report-only"], deps)).rejects.toThrow(
+      /different run \(its config differs\)/,
+    );
+    expect(readFileSync(summary, "utf8")).toBe(before);
+    writeFileSync(join(s.dir, "run-config.json"), JSON.stringify(RUN_CONFIG));
+    writeFileSync(join(s.dir, "tasks.json"), JSON.stringify([...TASKS].reverse()));
+    await expect(main([...s.args, "--report-only"], deps)).rejects.toThrow(
+      /different run \(its tasksSha256 differs\)/,
+    );
+    writeFileSync(join(s.dir, "tasks.json"), JSON.stringify(TASKS));
+    const res = await main([...s.args, "--report-only"], deps);
+    expect(res).toMatchObject({ status: "complete", ran: 0 });
+    expect(readFileSync(summary, "utf8")).toBe(before);
+  });
+
   it("refuses a task file below the configured minimum", async () => {
     const s = scratch();
     writeFileSync(join(s.dir, "run-config.json"), JSON.stringify({ ...RUN_CONFIG, minTasks: 30 }));
@@ -223,11 +254,13 @@ describe("agent eval: the live client, with the process spawn replaced", () => {
       tapLog: "/t/tap.jsonl",
       server: ["node", "cli.js"],
       tools: ARM_TOOLS.grep,
+      cacheDir: "/trial",
     });
     expect(JSON.parse(env.TAP_ALLOW ?? "null")).toEqual(["search_text", "search_regex"]);
-    expect(
-      JSON.parse(tapEnvFor({ tapLog: "x", server: [], tools: [] }).TAP_ALLOW ?? "null"),
-    ).toEqual([]);
+    // The server lets this variable override the config file, so the trial pins it to its own copy.
+    expect(env.RELIQUARY_TC_CACHE_DIR).toBe("/trial");
+    const none = tapEnvFor({ tapLog: "x", server: [], tools: [], cacheDir: "/trial" });
+    expect(JSON.parse(none.TAP_ALLOW ?? "null")).toEqual([]);
     const cfg = trialServerConfig({ cacheDir: "/shared", toolFacade: { mode: "triad" } }, "/trial");
     expect(cfg).toMatchObject({
       cacheDir: "/trial",
@@ -253,7 +286,7 @@ describe("agent eval: the live client, with the process spawn replaced", () => {
       expect(JSON.parse(env.TAP_ALLOW ?? "null")).toEqual(["search_text", "search_regex"]);
       return { status: 0, stdout: `${JSON.stringify(RESULT)}\n`, stderr: "" };
     }) as unknown as typeof spawnSync);
-    const client = makeLiveClient({ serverConfigPath: s.serverConfig });
+    const client = makeLiveClient({ serverConfigPath: s.serverConfig, env: {} });
     const cfg = parseRunConfig(RUN_CONFIG);
     const out = client.runTrial({
       task: { id: "a", question: "Which colour?", answer: { allOf: ["teal"] } },
@@ -276,6 +309,73 @@ describe("agent eval: the live client, with the process spawn replaced", () => {
     expect(out.reportedCostUsd).toBe(0.04);
     expect(readFileSync(join(s.dir, "cache", "cache.db"), "utf8")).toBe("index bytes");
     expect(() => readFileSync(join(trialDir, "cache", "cache.db"))).toThrow();
+  });
+
+  const serverConfigWith = (dir: string, body: Record<string, unknown>): string => {
+    const path = join(dir, "server-variant.json");
+    writeFileSync(path, JSON.stringify({ vaults: [{ id: "main", path: dir }], ...body }));
+    return path;
+  };
+
+  it("finds the source cache the way the server does, not relative to the working directory", () => {
+    const s = scratch();
+    const relative = serverConfigWith(s.dir, { cacheDir: "agent-eval-rel-cache" });
+    expect(resolveServerConfig(relative, {}).cacheDir).toBe(
+      join(homedir(), "agent-eval-rel-cache"),
+    );
+    const omitted = serverConfigWith(s.dir, {});
+    expect(() => resolveServerConfig(omitted, {})).toThrow(/requires cacheDir to be set/);
+    expect(() => makeLiveClient({ serverConfigPath: omitted, env: {} })).toThrow(/cacheDir/);
+    // The server's own override: with the variable set, that directory is the source.
+    const override = join(s.dir, "cache");
+    expect(resolveServerConfig(relative, { RELIQUARY_TC_CACHE_DIR: override }).cacheDir).toBe(
+      override,
+    );
+  });
+
+  it("fingerprints the effective server config, so an edit or an override changes it", () => {
+    const s = scratch();
+    const a = makeLiveClient({ serverConfigPath: s.serverConfig, env: {} }).fingerprint;
+    expect(a).toMatch(/^[0-9a-f]{64}$/);
+    expect(makeLiveClient({ serverConfigPath: s.serverConfig, env: {} }).fingerprint).toBe(a);
+    const moved = join(s.dir, "other-cache");
+    const viaEnv = { RELIQUARY_TC_CACHE_DIR: moved };
+    expect(makeLiveClient({ serverConfigPath: s.serverConfig, env: viaEnv }).fingerprint).not.toBe(
+      a,
+    );
+    const edited = serverConfigWith(s.dir, {
+      cacheDir: join(s.dir, "cache"),
+      vaults: [{ id: "other", path: s.dir }],
+    });
+    expect(makeLiveClient({ serverConfigPath: edited, env: {} }).fingerprint).not.toBe(a);
+  });
+
+  it("keeps the trial on its private cache when the invoking shell sets the cache variable", () => {
+    const s = scratch();
+    const trialDir = join(s.dir, "trial");
+    const shell = { RELIQUARY_TC_CACHE_DIR: join(s.dir, "cache") };
+    let effective = "";
+    vi.mocked(spawnSync).mockImplementationOnce(((_cmd: string, args: string[]) => {
+      const mcp = JSON.parse(readFileSync(args[args.indexOf("--mcp-config") + 1] ?? "", "utf8"));
+      const proxyEnv = mcp.mcpServers["reliquary-tc"].env as Record<string, string>;
+      // What the trial's server resolves, by the server's own loader, with the shell's variable
+      // inherited and the proxy's environment on top.
+      const raw = readConfigFile(join(trialDir, "config.json"));
+      effective = finalizeConfig(raw, { ...shell, ...proxyEnv }).cacheDir;
+      return { status: 0, stdout: `${JSON.stringify(RESULT)}\n`, stderr: "" };
+    }) as unknown as typeof spawnSync);
+    makeLiveClient({ serverConfigPath: s.serverConfig, env: shell }).runTrial({
+      task: { id: "a", question: "Which colour?", answer: { allOf: ["teal"] } },
+      arm: "control",
+      rep: 1,
+      tools: [],
+      model: "claude-sonnet-test",
+      maxTrialUsd: 0.25,
+      timeoutMs: 1000,
+      trialDir,
+    });
+    expect(effective).toBe(join(trialDir, "cache"));
+    expect(effective).not.toBe(shell.RELIQUARY_TC_CACHE_DIR);
   });
 });
 

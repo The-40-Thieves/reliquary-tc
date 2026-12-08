@@ -11,7 +11,7 @@ import { type FakeProfile, makeFakeClient } from "../eval/agent/fake-client";
 import { chargedUsd, computeCost, PRICE_TABLE, priceFor } from "../eval/agent/pricing";
 import { renderTable, summarize } from "../eval/agent/report";
 import { runTrials } from "../eval/agent/runner";
-import { loadRecords, pendingTrials, trialId } from "../eval/agent/store";
+import { acquireRunLock, loadRecords, pendingTrials, trialId } from "../eval/agent/store";
 import { type AgentTask, checkAnswer, parseTasks, promptLeaks } from "../eval/agent/tasks";
 import { makeTempDir, rmTemp } from "./tmp";
 
@@ -378,6 +378,68 @@ describe("agent eval: run loop against the fake client", () => {
       "t1__graph__r1.json",
       "t1__grep__r1.json",
     ]);
+  });
+});
+
+describe("agent eval: run identity and the run-directory lock", () => {
+  const quiet = { tasks: TASKS, log: () => {} };
+  const live = (fingerprint: string) => ({
+    ...makeFakeClient(PROFILE),
+    kind: "live" as const,
+    fingerprint,
+  });
+
+  it("refuses to resume a live run under a different server config", () => {
+    const runDir = tempRun();
+    runTrials({ ...quiet, runDir, config: config(), client: live("aaa"), maxNewTrials: 1 });
+    const saved = JSON.parse(readFileSync(join(runDir, "run-config.json"), "utf8"));
+    expect(saved.serverConfigSha256).toBe("aaa");
+    expect(() =>
+      runTrials({ ...quiet, runDir, config: config(), client: live("bbb"), maxNewTrials: 1 }),
+    ).toThrow(/different run \(its serverConfigSha256 differs\)/);
+    const again = live("aaa");
+    runTrials({ ...quiet, runDir, config: config(), client: again, maxNewTrials: 1 });
+    expect(again.calls()).toBe(1);
+  });
+
+  it("locks the run directory against a second invocation and releases it afterwards", () => {
+    const runDir = tempRun();
+    const release = acquireRunLock(runDir);
+    expect(() => acquireRunLock(runDir)).toThrow(/run\.lock/);
+    const client = makeFakeClient(PROFILE);
+    expect(() => runTrials({ ...quiet, runDir, config: config(), client })).toThrow(
+      `already in use by pid ${process.pid}`,
+    );
+    expect(client.calls()).toBe(0);
+    release();
+    expect(runTrials({ ...quiet, runDir, config: config(), client }).status).toBe("complete");
+    expect(existsSync(join(runDir, "run.lock"))).toBe(false);
+  });
+
+  it("releases the lock when a trial throws", () => {
+    const runDir = tempRun();
+    const boom = makeFakeClient({
+      ...PROFILE,
+      onCall: () => {
+        throw new Error("killed mid-trial");
+      },
+    });
+    expect(() => runTrials({ ...quiet, runDir, config: config(), client: boom })).toThrow(
+      /killed mid-trial/,
+    );
+    expect(existsSync(join(runDir, "run.lock"))).toBe(false);
+  });
+
+  it("names the holder of a lock it did not take, and never takes it over", () => {
+    const runDir = tempRun();
+    const holder = { pid: 4242, host: "elsewhere", startedAt: "2026-01-01T00:00:00.000Z" };
+    writeFileSync(join(runDir, "run.lock"), JSON.stringify(holder));
+    const client = makeFakeClient(PROFILE);
+    expect(() => runTrials({ ...quiet, runDir, config: config(), client })).toThrow(
+      /pid 4242 on elsewhere since 2026-01-01T00:00:00\.000Z.*delete .*run\.lock/s,
+    );
+    expect(client.calls()).toBe(0);
+    expect(JSON.parse(readFileSync(join(runDir, "run.lock"), "utf8"))).toEqual(holder);
   });
 });
 
