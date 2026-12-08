@@ -219,6 +219,26 @@ test("open counts when a flag is a bare name, even one that reads like a read-on
   assert.deepEqual(calls(source), ["f:fs.openSync", "f:fs.openSync"]);
 });
 
+test("open counts when a read-only flag name is read from an object that is not fs constants", () => {
+  const source = `
+    import fs, { constants, openSync } from "node:fs";
+    const mine = { O_RDONLY: constants.O_WRONLY | constants.O_CREAT };
+    const same = constants;
+    export function f(p, given) {
+      openSync(p, fs.constants.O_RDONLY | same.O_NOFOLLOW);
+      openSync(p, mine.O_RDONLY);
+      openSync(p, given.O_RDONLY);
+      openSync(p, constants.O_RDONLY | mine.O_NOFOLLOW);
+      openSync(p, fs.O_RDONLY);
+    }`;
+  assert.deepEqual(calls(source), [
+    "f:fs.openSync",
+    "f:fs.openSync",
+    "f:fs.openSync",
+    "f:fs.openSync",
+  ]);
+});
+
 test("an import placed after the alias that uses it is still followed", () => {
   const body = `
     const w = writeFileSync;
