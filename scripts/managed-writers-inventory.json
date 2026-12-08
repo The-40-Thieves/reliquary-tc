@@ -882,6 +882,22 @@
       "note": "Retention for the event spool under the cache directory."
     },
     {
+      "file": "packages/server/src/provenance/digest.ts",
+      "function": "digestInOneStep",
+      "call": "fs.openSync",
+      "count": 1,
+      "class": "read-only",
+      "note": "The module constant SYNC_READ_FLAGS: constants.O_RDONLY with O_NOFOLLOW where the platform has it, each the node:fs constant of that name or 0. No create or truncate flag. O_NONBLOCK is added the same way so a FIFO cannot block the open. Reads a vault file to hash it for write provenance."
+    },
+    {
+      "file": "packages/server/src/provenance/digest.ts",
+      "function": "digestUnder",
+      "call": "fs/promises.open",
+      "count": 1,
+      "class": "read-only",
+      "note": "The module constant READ_FLAGS: constants.O_RDONLY with O_NOFOLLOW where the platform has it, each the node:fs constant of that name or 0. No create or truncate flag. Streams a vault file over 8 MiB to hash it for write provenance."
+    },
+    {
       "file": "packages/server/src/runtime/capture-first-run-notice.ts",
       "function": "markCaptureNoticeShown",
       "call": "fs.writeFileSync",
