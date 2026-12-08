@@ -141,7 +141,7 @@ from an MCP client.
 | `reliquary-tc auth as review audit [--since <duration or date>] [--limit <n>]` | Review histories as ids, events and times, never note text. Marks a history that did not finish or whose write result is uncertain |
 | `reliquary-tc auth as reviewers list [--all]` | Recorded designations |
 | `reliquary-tc auth as reviewers check <designation id> [--path <note>]` | Why a designation does or does not take effect |
-| `reliquary-tc doctor` | `managedReview.config` (half-set switches, host and proxy warnings) and `hitl.approval-evidence` (confirmation outcomes and refusals grouped by client, plus review audit counts) |
+| `reliquary-tc doctor` | The managed review configuration check (half-set switches, host and proxy warnings) and the approval evidence check, `hitl.approval-evidence` (confirmation outcomes and refusals grouped by client, plus review audit counts) |
 
 The marked deployment refuses `doctor`, because some probes open the cache database for writing.
 Run it from the host, without the marker, against the same configuration file. It then reports the
