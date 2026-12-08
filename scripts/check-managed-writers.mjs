@@ -81,7 +81,7 @@ function entryProblems(entry, key, guardKeys) {
   if (entry.class !== "vault-guarded") return out;
   const guards = Array.isArray(entry.guard) ? entry.guard : [];
   if (guards.length === 0)
-    out.push(`${key}: class vault-guarded names no guard. Add "guard": ["<file>#<function>"].`);
+    out.push(`${key}: class vault-guarded names no guard. Add "guard": ["FILE#FUNCTION"].`);
   for (const guard of guards)
     if (!guardKeys.has(guard)) out.push(`${key}: guard "${guard}" is not a scanned ${GUARD} call.`);
   return out;
@@ -208,8 +208,9 @@ function printSummary(summary) {
       `${summary.filesWithSites} of ${summary.files} file(s); ${summary.guardCalls} ${GUARD} ` +
       `call(s) in ${summary.filesWithGuard} file(s).`,
   );
+  const counts = new Map(Object.entries(summary.byClass));
   for (const name of Object.keys(CLASSES))
-    console.log(`  ${name.padEnd(15)} ${String(summary.byClass[name] ?? 0).padStart(4)}`);
+    console.log(`  ${name.padEnd(15)} ${String(counts.get(name) ?? 0).padStart(4)}`);
   for (const key of summary.unreviewed) console.log(`  unreviewed: ${key}`);
   console.log("This is an inventory aid, not proof that managed review is safe to enable.");
 }

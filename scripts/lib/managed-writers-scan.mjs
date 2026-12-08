@@ -238,14 +238,31 @@ function recordBinding(state, binding, node) {
   else if (binding?.kind === "fn" && isMutatingApi(binding.api)) record(state, binding.api, node);
 }
 
-function flagNames(node, out) {
-  if (!isNode(node)) return;
-  if (node.type === "Identifier") out.push(node.name);
-  for (const key of Object.keys(node)) {
-    if (SKIPPED_KEYS.has(key)) continue;
-    const value = node[key];
-    for (const child of Array.isArray(value) ? value : [value]) flagNames(child, out);
-  }
+/** The name a flag operand ends in, `O_RDONLY` or `constants.O_RDONLY`; undefined otherwise. */
+function flagConstant(node) {
+  if (node.type === "Identifier") return node.name;
+  if (node.type === "MemberExpression" && !node.computed && node.property?.type === "Identifier")
+    return node.property.name;
+  return undefined;
+}
+
+/**
+ * True only when EVERY operand is the number 0 or a named O_ constant that cannot write, joined
+ * by `|` or a logical operator. One operand the scan cannot name (a variable, a call, a computed
+ * member, any other arithmetic) makes the whole expression unknown, so the open is counted.
+ */
+function readOnlyFlags(flagArg) {
+  const node = unwrap(flagArg);
+  if (!isNode(node)) return false;
+  if (node.type === "Literal") return node.value === 0;
+  if (node.type === "ConditionalExpression")
+    return readOnlyFlags(node.consequent) && readOnlyFlags(node.alternate);
+  const joins =
+    node.type === "LogicalExpression" ||
+    (node.type === "BinaryExpression" && node.operator === "|");
+  if (joins) return readOnlyFlags(node.left) && readOnlyFlags(node.right);
+  const name = flagConstant(node);
+  return name?.startsWith("O_") === true && !WRITE_OPEN_CONSTANTS.includes(name);
 }
 
 /** "read" only when the flags are provably read-only; anything unclear is "write". */
@@ -254,17 +271,11 @@ export function openMode(flagArg) {
   if (!node) return "read";
   if (node.type === "Literal" && typeof node.value === "string")
     return /[wa+]/.test(node.value) ? "write" : "read";
-  if (node.type === "Literal" && typeof node.value === "number")
-    return node.value === 0 ? "read" : "write";
   if (node.type === "ConditionalExpression")
     return openMode(node.consequent) === "read" && openMode(node.alternate) === "read"
       ? "read"
       : "write";
-  const names = [];
-  flagNames(node, names);
-  const constants = names.filter((n) => n.startsWith("O_"));
-  if (constants.length === 0) return "write";
-  return constants.some((n) => WRITE_OPEN_CONSTANTS.includes(n)) ? "write" : "read";
+  return readOnlyFlags(node) ? "read" : "write";
 }
 
 function withScope(state, fnBody) {
