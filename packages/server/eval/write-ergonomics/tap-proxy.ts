@@ -192,6 +192,8 @@ function main(): void {
       } else if (m.method === "tools/call" && m.id !== undefined) {
         const { tool, args: a, via } = effectiveCall(m.params as Json);
         pending.set(m.id as string | number, { tool, args: a, sent: Date.now(), via });
+        // Under an allow list the request is logged too: a call that never returns is still a call.
+        if (allow) emit({ dir: "sent", tool });
       } else if (m.method === "tools/list" && m.id !== undefined) {
         pending.set(m.id as string | number, { tool: "<tools/list>", args: {}, sent: Date.now() });
         listRequests.add(m.id as string | number);

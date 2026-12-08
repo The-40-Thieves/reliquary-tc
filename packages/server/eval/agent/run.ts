@@ -14,7 +14,7 @@ import { makeFakeClient } from "./fake-client";
 import type { LiveOptions } from "./live-client";
 import { renderTable, summarize } from "./report";
 import { type RunResult, runTrials } from "./runner";
-import { checkReportIdentity, loadRecords, spentUsd } from "./store";
+import { checkReportIdentity, loadRecords, lostUsd, spentUsd } from "./store";
 import { type AgentTask, loadTasks, tasksDigest } from "./tasks";
 
 export interface CliDeps {
@@ -57,7 +57,7 @@ function writeSummary(
   tasks: readonly AgentTask[],
   log: CliDeps["log"],
 ): void {
-  const summary = summarize(loadRecords(runDir), config, tasks);
+  const summary = summarize(loadRecords(runDir), config, tasks, lostUsd(runDir));
   writeFileSync(join(runDir, "summary.json"), `${JSON.stringify(summary, null, 2)}\n`);
   const table = renderTable(summary);
   writeFileSync(join(runDir, "summary.md"), table);

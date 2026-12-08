@@ -21,6 +21,8 @@ export interface ToolCall {
   isError: boolean;
   /** The proxy refused the call because the tool is outside the arm. */
   blocked?: boolean;
+  /** The proxy forwarded the call and no answer came back before the trial ended. */
+  unanswered?: boolean;
 }
 
 export interface TrialOutcome {

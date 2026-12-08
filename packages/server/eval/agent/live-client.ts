@@ -98,12 +98,24 @@ function usageFrom(result: Json): Record<string, TokenUsage> {
   );
 }
 
+/** Every call the client made: answered, refused by the proxy, and forwarded but never answered
+ *  (a call that hangs until the trial times out still counts as a call). */
 function callsFrom(tap: TapLine[]): ToolCall[] {
-  return tap.flatMap((e): ToolCall[] => {
+  const open = new Map<string, number>();
+  const calls = tap.flatMap((e): ToolCall[] => {
     if (!e.tool || e.tool === "<tools/list>") return [];
     if (e.dir === "blocked") return [{ tool: e.tool, isError: true, blocked: true }];
+    if (e.dir !== "sent" && e.dir !== "s2c") return [];
+    open.set(e.tool, (open.get(e.tool) ?? 0) + (e.dir === "sent" ? 1 : -1));
     return e.dir === "s2c" ? [{ tool: e.tool, isError: e.isError === true }] : [];
   });
+  const unanswered = [...open].flatMap(([tool, n]) =>
+    Array.from(
+      { length: Math.max(0, n) },
+      (): ToolCall => ({ tool, isError: true, unanswered: true }),
+    ),
+  );
+  return [...calls, ...unanswered];
 }
 
 /** One trial outcome from the client's stream-json transcript and the proxy's log. */

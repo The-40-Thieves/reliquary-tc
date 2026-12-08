@@ -52,7 +52,10 @@ export interface Summary {
   contrasts: Contrast[];
   leakage: Leakage;
   modelUsage: Record<string, TokenUsage>;
+  /** Recorded trials plus lostAttemptsUsd: everything the run directory has cost. */
   chargedUsd: number;
+  /** Charged for attempts that started and left no record; in no arm's row. */
+  lostAttemptsUsd: number;
   overCeilingTrials: string[];
   unpricedModels: string[];
 }
@@ -169,6 +172,7 @@ export function summarize(
   records: TrialRecord[],
   config: RunConfig,
   tasks: readonly AgentTask[],
+  lostAttemptsUsd = 0,
 ): Summary {
   const planned = new Set(planTrials(config, tasks).map(trialId));
   const mine = records.filter((r) => planned.has(r.id));
@@ -185,7 +189,8 @@ export function summarize(
     contrasts: allContrasts(mine, config),
     leakage: leakage(mine, config),
     modelUsage: modelUsage(mine),
-    chargedUsd: mine.reduce((n, r) => n + r.chargedUsd, 0),
+    chargedUsd: mine.reduce((n, r) => n + r.chargedUsd, 0) + lostAttemptsUsd,
+    lostAttemptsUsd,
     overCeilingTrials: mine.filter((r) => r.overCeiling).map((r) => r.id),
     unpricedModels: [...new Set(mine.flatMap((r) => r.unpricedModels))].sort(byCodeUnit),
   };
@@ -226,6 +231,11 @@ export function renderTable(s: Summary): string {
     ...banners(s),
     "",
     `Tasks: ${s.tasks}. Cost charged: ${s.chargedUsd.toFixed(2)} USD. Models: ${Object.keys(s.modelUsage).join(", ") || "none"}.`,
+    ...(s.lostAttemptsUsd > 0
+      ? [
+          `The cost includes ${s.lostAttemptsUsd.toFixed(2)} USD for attempts that left no record; the per-arm rows do not.`,
+        ]
+      : []),
     "",
     "| arm | trials | task success | tool calls (mean) | billable tokens (mean) | USD |",
     "| --- | ---: | ---: | ---: | ---: | ---: |",

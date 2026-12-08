@@ -38,13 +38,26 @@ function answerLine(finalText: string): string {
   return i < 0 ? finalText : finalText.slice(i + "ANSWER:".length);
 }
 
+/** A negation that ends the text: the phrase that follows it is being denied, not given. */
+const NEGATED_BEFORE = /(?:\bnot|\bno|\bnever|n't|n\u2019t)\s*$/;
+
+/** Whether `got` gives `phrase` at least once without a negation directly before it. A narrow
+ *  check: "not teal" does not give "teal", "teal, not blue" does. It reads no further than that. */
+function affirms(got: string, phrase: string): boolean {
+  const want = norm(phrase);
+  if (want === "") return true;
+  for (let at = got.indexOf(want); at >= 0; at = got.indexOf(want, at + 1))
+    if (!NEGATED_BEFORE.test(got.slice(0, at))) return true;
+  return false;
+}
+
 export function checkAnswer(task: AgentTask, finalText: string): { pass: boolean; detail: string } {
   const got = norm(answerLine(finalText));
   if (got === "") return { pass: false, detail: "no answer" };
-  const missing = (task.answer.allOf ?? []).filter((s) => !got.includes(norm(s)));
+  const missing = (task.answer.allOf ?? []).filter((s) => !affirms(got, s));
   if (missing.length > 0) return { pass: false, detail: `missing: ${missing.join(" | ")}` };
   const any = task.answer.anyOf ?? [];
-  if (any.length > 0 && !any.some((s) => got.includes(norm(s))))
+  if (any.length > 0 && !any.some((s) => affirms(got, s)))
     return { pass: false, detail: "none of the accepted alternatives" };
   return { pass: true, detail: "ok" };
 }

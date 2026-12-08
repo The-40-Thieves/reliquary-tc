@@ -113,7 +113,7 @@ A JSON array of `{ "id", "question", "answer": { "allOf": [...], "anyOf": [...] 
 The agent must end its reply with `ANSWER: ...`; the checker looks only at the text after the last
 marker, lower-cased with whitespace collapsed. Every `allOf` string must be in it, and one `anyOf`
 string when any is given. Matching is by substring, so use distinctive strings (`"7"` also matches
-`17`). `sources` is for audit and is never shown to the agent. A task whose question contains one of
+`17`). An occurrence directly after `not`, `no`, `never` or `n't` does not count, so `ANSWER: not teal` does not pass a task that accepts `teal`; the checker reads no further than that. `sources` is for audit and is never shown to the agent. A task whose question contains one of
 its own answer strings is refused at load.
 
 ## Output files
@@ -126,7 +126,7 @@ All under `--run-dir`:
 | `run.lock` | present while an invocation is running trials here |
 | `trials/<task>__<arm>__r<rep>.json` | one finished trial: pass or fail, the final text, token usage per model, computed, reported and charged cost, the tools it was shown, every tool call (a `blocked` call was refused by the proxy), turns, timeout. Written once and never rewritten |
 | `started/<id>.json` | a trial that started and has no record yet. One left after a crash is moved to the ledger below on the next start |
-| `lost-attempts.jsonl` | trials that started and never recorded, each charged its full ceiling |
+| `lost-attempts.jsonl` | trials that started and never recorded, each charged its full ceiling; the summary's total cost includes them and says so |
 | `work/<id>/` | live runs only: the client transcript (`client.out`), the proxy log (`tap.jsonl`), the trial's server config |
 | `summary.json`, `summary.md` | per-arm task success, mean tool calls and mean billable tokens; every contrast paired by task with a bootstrap 95% interval and a permutation p (`eval/stats.ts`), the declared one marked primary; the leakage check; token usage per model |
 
