@@ -25,7 +25,9 @@ const KNOWN_TOP = new Set([
   "filenames",
   "links",
   "edits",
+  "deletes",
 ]);
+const KNOWN_DELETES = new Set(["archive_to", "severity"]);
 const KNOWN_EDITS = new Set(["require_prev_hash", "severity"]);
 const KNOWN_LINKS = new Set(["style", "dangling", "parent", "severity"]);
 const KNOWN_FILENAMES = new Set(["pattern", "unique", "severity"]);
@@ -346,6 +348,40 @@ function parseEdits(raw: unknown, layer: ConventionsLayer, warnings: string[]): 
   if (severity !== undefined) layer.editSeverity = severity;
 }
 
+/** The vault-relative folder `archive_to` names, or undefined when it is not one inside the vault. */
+function archiveFolder(raw: unknown): string | undefined {
+  if (typeof raw !== "string" || raw.length > SCHEMA_LIMITS.textChars) return undefined;
+  try {
+    const folder = normalizeVaultPath(raw.trim().normalize("NFC"));
+    return folder === "" ? undefined : folder;
+  } catch {
+    return undefined;
+  }
+}
+
+/** `deletes:` the folder a note is moved to instead of being deleted (`archive_to: Archive`), and
+ *  the level of that rule. `false` or `null` turns an inherited rule off. */
+function parseDeletes(raw: unknown, layer: ConventionsLayer, warnings: string[]): void {
+  if (raw === undefined || raw === null) return;
+  if (!isRecord(raw)) {
+    warnings.push("`conventions.deletes` must be a map; ignored");
+    return;
+  }
+  for (const key of Object.keys(raw))
+    if (!KNOWN_DELETES.has(key))
+      warnings.push(`\`conventions.deletes.${key}\` is not supported yet; ignored`);
+  const to = raw.archive_to;
+  const folder = archiveFolder(to);
+  if (to === null || to === false) layer.deleteArchive = null;
+  else if (folder !== undefined) layer.deleteArchive = folder;
+  else if (to !== undefined)
+    warnings.push(
+      "`conventions.deletes.archive_to` must be a folder path inside the vault; ignored",
+    );
+  const severity = groupSeverity(raw.severity, "deletes", "archive_to", warnings);
+  if (severity !== undefined) layer.deleteSeverity = severity;
+}
+
 /** Parse one SCHEMA.md's text. `path` is recorded on the layer and is diagnostic-only. Warnings are
  *  capped at the scan cap, so a cached layer stays small whatever the file holds. */
 export function parseConventionsLayer(text: string, path: string): ParsedConventionsLayer {
@@ -406,6 +442,7 @@ function parseLayer(text: string, path: string): ParsedConventionsLayer {
   parseFilenames(block.filenames, layer, warnings);
   parseLinks(block.links, layer, warnings);
   parseEdits(block.edits, layer, warnings);
+  parseDeletes(block.deletes, layer, warnings);
   if (block.placement !== undefined) parsePlacement(block.placement, layer, warnings);
   const frontmatter = block.frontmatter;
   const searchable = textList(

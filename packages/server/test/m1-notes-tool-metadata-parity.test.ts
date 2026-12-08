@@ -264,7 +264,7 @@ const EXPECTED: ToolSnapshot[] = [
     hasPathAcl: true,
     destructive: true,
     inputKeys: ["idempotency_key", "path", "permanent", "prev_hash", "vault"],
-    outputKeys: ["deleted", "path", "permanent", "prev_hash", "trashed_to", "vault"],
+    outputKeys: ["conventions", "deleted", "path", "permanent", "prev_hash", "trashed_to", "vault"],
   },
   {
     name: "move_note",

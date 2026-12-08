@@ -94,6 +94,12 @@ export const EffectiveConventionsOutput = Rules.extend({
       severity: z.record(z.string(), SourcedLevel).optional(),
     })
     .optional(),
+  deletes: z
+    .object({
+      archive_to: z.object({ value: z.string(), source: z.string().optional() }).optional(),
+      severity: z.record(z.string(), SourcedLevel).optional(),
+    })
+    .optional(),
   searchable: SourcedList.optional(),
   type_key: z.object({ value: z.string(), source: z.string().optional() }).optional(),
   types: z.record(z.string(), Rules),
@@ -178,6 +184,13 @@ function effectiveOf(eff: EffectiveConventions, withSource: boolean, budget = In
       : {}),
     ...levels(eff.editSeverity ?? {}),
   };
+  const archive = eff.deleteArchive;
+  const deletes = {
+    ...(archive
+      ? { archive_to: { value: archive.folder, ...origin({ source: archive.source }) } }
+      : {}),
+    ...levels(eff.deleteSeverity ?? {}),
+  };
   const unique = eff.filenameUnique;
   const filenames = {
     ...(eff.filenamePatterns ? { pattern } : {}),
@@ -197,6 +210,7 @@ function effectiveOf(eff: EffectiveConventions, withSource: boolean, budget = In
       : {}),
     ...(Object.keys(links).length > 0 ? { links } : {}),
     ...(Object.keys(edits).length > 0 ? { edits } : {}),
+    ...(Object.keys(deletes).length > 0 ? { deletes } : {}),
     ...(eff.searchable ? { searchable: list(eff.searchable) } : {}),
     ...(eff.typeKeySource !== ""
       ? {

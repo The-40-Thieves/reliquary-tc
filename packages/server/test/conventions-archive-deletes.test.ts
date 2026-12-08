@@ -3,9 +3,14 @@
 // At `block` the delete is refused before any confirmation is asked for and the refusal names the
 // move to make; at `warn` the confirmed delete lands and carries the warning. A vault without the
 // rule, a folder outside it, and the archive folder itself delete exactly as before.
+import { randomBytes } from "node:crypto";
 import type { ToolResult } from "@the-40-thieves/reliquary-tc-shared";
 import { describe, expect, it } from "vitest";
+import { CapabilityCache, createBridgeClient, fakeBridgeTransport } from "../src/bridge";
 import { parseConventionsLayer } from "../src/conventions/parse";
+import type { ToolRegistry } from "../src/mcp/registry";
+import { registerM4Tools } from "../src/tools/m4";
+import type { VaultRegistry } from "../src/vault/registry";
 import { CHECKED, confirmedCall, expectClean, withVault } from "./conventions-helpers";
 import type { TestVault, TestVaultOptions } from "./m1-helpers";
 
@@ -39,6 +44,13 @@ const del = (v: TestVault, path = NOTE, extra: Record<string, unknown> = {}) =>
   v.call("delete_note", { vault: "test", path, ...extra });
 const confirmedDel = (v: TestVault, path = NOTE) =>
   confirmedCall(v, "delete_note", { vault: "test", path });
+/** The delete as it was before the rule existed: a confirmation is asked for, then a clean delete. */
+async function deletesAsBefore(v: TestVault, path = NOTE): Promise<void> {
+  expect(codeOf(await del(v, path))).toBe("elicit_required");
+  expect(v.exists(path)).toBe(true);
+  expectClean(await confirmedDel(v, path));
+  expect(v.exists(path)).toBe(false);
+}
 
 describe("parsing the delete rule", () => {
   it("reads the archive folder, normalised, and one level for the group", () => {
@@ -46,7 +58,10 @@ describe("parsing the delete rule", () => {
       deletes("    archive_to: Archive/2026/\n    severity: Block"),
     );
     expect(warnings).toEqual([]);
-    expect(parsed).toMatchObject({ deleteArchive: "Archive/2026", deleteSeverity: { "*": "block" } });
+    expect(parsed).toMatchObject({
+      deleteArchive: "Archive/2026",
+      deleteSeverity: { "*": "block" },
+    });
   });
 
   it("reads a level named per rule", () => {
@@ -104,22 +119,23 @@ const TREE = {
   "Free/SCHEMA.md": deletes("    archive_to: false\n    severity: null"),
   "Other/SCHEMA.md": deletes("    archive_to: Other/old"),
 };
-const effectiveDeletes = (r: ToolResult): unknown =>
-  r.ok ? (r.data as { effective: { deletes?: unknown } }).effective.deletes : r.error.code;
+/** The `deletes` group get_conventions shows for `input` (a path, a response format). */
+async function shown(v: TestVault, input: Record<string, unknown>): Promise<unknown> {
+  const r = await v.call("get_conventions", { vault: "test", ...input });
+  return r.ok ? (r.data as { effective: { deletes?: unknown } }).effective.deletes : r.error.code;
+}
 
 describe("inheritance and get_conventions", () => {
   it("shows the rule with the layer that set it, and a child's level beside the parent's", async () => {
     await withVault({ files: TREE }, async (v) => {
-      const soft = await v.call("get_conventions", { vault: "test", path: "Soft/a.md" });
-      expect(effectiveDeletes(soft)).toEqual({
+      expect(await shown(v, { path: "Soft/a.md" })).toEqual({
         archive_to: { value: "Archive", source: "SCHEMA.md" },
         severity: {
           "*": { value: "block", source: "SCHEMA.md" },
           archive_to: { value: "warn", source: "Soft/SCHEMA.md" },
         },
       });
-      const other = await v.call("get_conventions", { vault: "test", path: "Other" });
-      expect(effectiveDeletes(other)).toMatchObject({
+      expect(await shown(v, { path: "Other" })).toMatchObject({
         archive_to: { value: "Other/old", source: "Other/SCHEMA.md" },
       });
     });
@@ -127,10 +143,8 @@ describe("inheritance and get_conventions", () => {
 
   it("a child turns the rule off; concise output drops the sources", async () => {
     await withVault({ files: TREE }, async (v) => {
-      const free = await v.call("get_conventions", { vault: "test", path: "Free" });
-      expect(effectiveDeletes(free)).toBeUndefined();
-      const root = await v.call("get_conventions", { vault: "test", response_format: "concise" });
-      expect(effectiveDeletes(root)).toEqual({
+      expect(await shown(v, { path: "Free" })).toBeUndefined();
+      expect(await shown(v, { response_format: "concise" })).toEqual({
         archive_to: { value: "Archive" },
         severity: { "*": { value: "block" } },
       });
@@ -140,8 +154,7 @@ describe("inheritance and get_conventions", () => {
   it("a vault whose layers do not set the rule has no deletes key", async () => {
     const files = { "SCHEMA.md": layer("  frontmatter:\n    required: [type]") };
     await withVault({ files }, async (v) => {
-      const r = await v.call("get_conventions", { vault: "test", path: "a.md" });
-      expect(r.ok && "deletes" in (r.data as { effective: object }).effective).toBe(false);
+      expect(await shown(v, { path: "a.md" })).toBeUndefined();
     });
   });
 });
@@ -192,11 +205,7 @@ describe("delete_note under a block rule", () => {
       "elsewhere/n.md": "free\n",
     };
     await vault(tree, async (v) => {
-      for (const path of ["projects/old/n.md", "elsewhere/n.md"]) {
-        expect(codeOf(await del(v, path))).toBe("elicit_required");
-        expectClean(await confirmedDel(v, path));
-        expect(v.exists(path)).toBe(false);
-      }
+      for (const path of ["projects/old/n.md", "elsewhere/n.md"]) await deletesAsBefore(v, path);
     });
   });
 
@@ -213,13 +222,50 @@ describe("delete_note under a block rule", () => {
       noDelete,
     );
     const blind = { acl: { readPaths: ["open/**"], writePaths: ["**"], deletePaths: ["**"] } };
+    await vault(files, (v) => deletesAsBefore(v), blind);
+  });
+});
+
+/** The M4 tools over a fake companion whose live session has `path` open. */
+const withActive = (path: string): TestVaultOptions => ({
+  registerTools: (registry: ToolRegistry, vaultRegistry: VaultRegistry) => {
+    const routes = {
+      "GET /obsidian-tc/v1/files/active": { body: { ok: true, result: { path, extension: "md" } } },
+    };
+    const capabilities = new CapabilityCache();
+    capabilities.set("test", { companion: "reachable", plugins: {} });
+    const client = createBridgeClient({
+      baseUrl: "http://127.0.0.1:27124",
+      apiKey: randomBytes(8).toString("hex"),
+      fetchFn: fakeBridgeTransport({ routes }),
+    });
+    registerM4Tools(registry, { vaultRegistry, capabilities, bridgeFor: () => client });
+  },
+});
+
+describe("delete_active_file under the rule", () => {
+  const activeDel = (v: TestVault) => v.call("delete_active_file", { vault: "test" });
+
+  it("is refused at block for the note the session has open, before any confirmation", async () => {
+    const files = { "projects/SCHEMA.md": RULE("block"), [NOTE]: "keep me\n" };
     await vault(
       files,
       async (v) => {
-        expect(codeOf(await del(v))).toBe("elicit_required");
-        expectClean(await confirmedDel(v));
+        const r = await activeDel(v);
+        expect(codeOf(r)).toBe("convention_blocked");
+        expect(r.ok ? "" : r.error.message).toContain("Archive/n.md");
+        expect(v.read(NOTE)).toBe("keep me\n");
       },
-      blind,
+      withActive(NOTE),
+    );
+  });
+
+  it("asks for confirmation as before when the open note is outside the rule", async () => {
+    const files = { "projects/SCHEMA.md": RULE("block"), "elsewhere/n.md": "free\n" };
+    await vault(
+      files,
+      async (v) => expect(codeOf(await activeDel(v))).toBe("elicit_required"),
+      withActive("elsewhere/n.md"),
     );
   });
 });
@@ -249,20 +295,15 @@ describe("delete_note under a warn rule", () => {
 });
 
 describe("delete_note without the rule", () => {
-  it("asks for confirmation and deletes cleanly in a vault with other conventions", async () => {
-    const files = { "SCHEMA.md": layer("  frontmatter:\n    required: [type]"), [NOTE]: "x\n" };
-    await vault(files, async (v) => {
-      expect(codeOf(await del(v))).toBe("elicit_required");
-      expectClean(await confirmedDel(v));
-      expect(v.exists(NOTE)).toBe(false);
-    });
-  });
+  const VAULTS: { name: string; files: Record<string, string> }[] = [
+    {
+      name: "other conventions",
+      files: { "SCHEMA.md": layer("  frontmatter:\n    required: [type]") },
+    },
+    { name: "no SCHEMA.md at all", files: {} },
+  ];
 
-  it("asks for confirmation and deletes cleanly in a vault with no SCHEMA.md at all", async () => {
-    await vault({ [NOTE]: "x\n" }, async (v) => {
-      expect(codeOf(await del(v))).toBe("elicit_required");
-      expectClean(await confirmedDel(v));
-      expect(v.exists(NOTE)).toBe(false);
-    });
+  it.each(VAULTS)("asks for confirmation and deletes cleanly in a vault with $name", async (c) => {
+    await vault({ ...c.files, [NOTE]: "x\n" }, (v) => deletesAsBefore(v));
   });
 });

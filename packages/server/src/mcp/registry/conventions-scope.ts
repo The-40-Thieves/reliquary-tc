@@ -7,7 +7,14 @@
 import { realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { err } from "@the-40-thieves/reliquary-tc-shared";
-import { blockingDelta, checkNote, judges, judgesEdits } from "../../conventions/check";
+import {
+  blockingDelta,
+  checkNote,
+  judges,
+  judgesDeletes,
+  judgesEdits,
+} from "../../conventions/check";
+import { DELETE_TOOLS, deleteWarnings } from "../../conventions/deletes";
 import { editWarnings } from "../../conventions/edits";
 import { hasLinkRules, noteLookup } from "../../conventions/links";
 import { type NameLookup, NoteNames, readableNotePaths } from "../../conventions/naming";
@@ -16,7 +23,7 @@ import {
   evictConventionsLayer,
   resolveConventions,
 } from "../../conventions/resolve";
-import { CONVENTIONS_KEY, NOTE_MAX_BYTES } from "../../conventions/schema";
+import { CONVENTIONS_KEY, type ConventionWarning, NOTE_MAX_BYTES } from "../../conventions/schema";
 import { WIKI_SCHEMA_FILE } from "../../conventions/wiki-layout";
 import { capWarningsOut, MAX_SCAN_WARNINGS } from "../../util/scan-caps";
 import { createSliceYielder } from "../../util/scan-steps";
@@ -102,6 +109,8 @@ export function conventionsScope(
       try {
         pending = { def, vault, root, noted, state: await sink.begin(def, input, ctx, root) };
       } catch (e) {
+        // A delete the archive rule refuses is refused here, before dispatch asks for confirmation.
+        if (isConventionBlocked(e)) throw e;
         report(onInternalError, `conventions:${def.name}`, vault, e);
       }
     },
@@ -185,12 +194,13 @@ export function report(
   }
 }
 
-/** The write-op `.md` paths a call names that the caller may write, in pathAcl order, capped. */
-function namedWriteNotes(
+/** The `.md` paths a call names under `op` that the caller's ACL allows it, in pathAcl order, capped. */
+function namedNotes(
   def: ToolDefinition,
   input: unknown,
   ctx: CallerContext,
   root: string,
+  wanted: "write" | "delete" = "write",
 ): string[] {
   if (!def.pathAcl) return [];
   let named: ReturnType<NonNullable<ToolDefinition["pathAcl"]>>;
@@ -201,13 +211,13 @@ function namedWriteNotes(
   }
   const out = new Set<string>();
   for (const { op, path } of named) {
-    if (op !== "write" || out.size >= MAX_NAMED_NOTES) continue;
+    if (op !== wanted || out.size >= MAX_NAMED_NOTES) continue;
     // Normalised as the handler normalises its own path, so the stat keys and the result's path agree.
     let rel: string;
     try {
       rel = normalizeVaultPath(path);
       if (!/\.md$/i.test(rel)) continue;
-      enforcePathAcl(ctx.acl, "write", rel, root, ctx.grantedScopes);
+      enforcePathAcl(ctx.acl, wanted, rel, root, ctx.grantedScopes);
     } catch {
       continue;
     }
@@ -315,6 +325,8 @@ interface CheckState {
   takesHash: boolean;
   proved: Set<string>;
   existed: Map<string, boolean>;
+  /** Archive-instead-of-delete: the warn-level violations of this call's delete, reported once it lands. */
+  unarchived: ConventionWarning[];
 }
 
 /** The vault's readable notes plus the notes this call has passed. */
@@ -550,11 +562,37 @@ function judgeWrite(
   );
 }
 
+/** The archive-instead-of-delete violations of a delete tool's call, for the notes the caller may
+ *  delete. One marked block refuses the call here: begin runs before dispatch asks for confirmation,
+ *  so nobody is asked to approve a delete that would then be refused. */
+function unarchivedDeletes(
+  st: CheckState,
+  registry: Pick<VaultRegistry, "resolve">,
+  def: ToolDefinition,
+  input: unknown,
+  ctx: CallerContext,
+  root: string,
+): ConventionWarning[] {
+  if (!DELETE_TOOLS.has(def.name)) return [];
+  const found: ConventionWarning[] = [];
+  for (const rel of namedNotes(def, input, ctx, root, "delete")) {
+    const eff = effOf(st, registry, ctx, root, rel);
+    if (judgesDeletes(eff, rel)) found.push(...deleteWarnings(eff, rel));
+  }
+  const blocking = found.filter((w) => w.level === "block");
+  const first = blocking[0];
+  if (first === undefined) return found;
+  throw err.conventionBlocked(
+    `this delete is refused by a folder convention marked block; nothing was deleted and no confirmation was asked for. ${first.message}`,
+    { path: first.path, violations: blocking, violations_omitted: 0 },
+  );
+}
+
 export function conventionsChecker(registry: Pick<VaultRegistry, "resolve">): ConventionsSink {
   return {
     async begin(def, input, ctx, root) {
       const stamps = new Map<string, string | null>();
-      for (const rel of namedWriteNotes(def, input, ctx, root)) stamps.set(rel, stampOf(root, rel));
+      for (const rel of namedNotes(def, input, ctx, root)) stamps.set(rel, stampOf(root, rel));
       const existed = new Map<string, boolean>();
       for (const [rel, stamp] of stamps) existed.set(rel, stamp !== null);
       const state: CheckState = {
@@ -567,7 +605,9 @@ export function conventionsChecker(registry: Pick<VaultRegistry, "resolve">): Co
         takesHash: shapeHas(def.inputSchema, "prev_hash"),
         proved: new Set(),
         existed,
+        unarchived: [],
       };
+      state.unarchived = unarchivedDeletes(state, registry, def, input, ctx, root);
       return state;
     },
     gate(pending, ctx, root) {
@@ -599,7 +639,7 @@ export function conventionsChecker(registry: Pick<VaultRegistry, "resolve">): Co
         }
 
       const yieldSlice = createSliceYielder(ctx.signal);
-      const warnings: ReturnType<typeof checkNote> = [];
+      const warnings: ReturnType<typeof checkNote> = [...st.unarchived];
       const files = new Map<string, { path: string; message: string }>();
       let filesOmitted = 0;
       for (const rel of candidates) {

@@ -241,11 +241,23 @@ function mergeEdits(eff: EffectiveConventions, layer: ConventionsLayer): void {
   }
 }
 
+/** The archive-instead-of-delete rule, nearest layer winning. */
+function mergeDeletes(eff: EffectiveConventions, layer: ConventionsLayer): void {
+  const source = layer.path;
+  if (layer.deleteArchive !== undefined)
+    eff.deleteArchive = layer.deleteArchive ? { folder: layer.deleteArchive, source } : undefined;
+  for (const [rule, level] of Object.entries(layer.deleteSeverity ?? {})) {
+    eff.deleteSeverity ??= Object.create(null) as Record<string, SourcedSeverity>;
+    setSeverity(eff.deleteSeverity, rule, level, source);
+  }
+}
+
 function mergeLayer(eff: EffectiveConventions, layer: ConventionsLayer): void {
   const source = layer.path;
   mergeNaming(eff, layer);
   mergeLinks(eff, layer);
   mergeEdits(eff, layer);
+  mergeDeletes(eff, layer);
   if (layer.placement) {
     eff.placement ??= Object.create(null) as Record<string, SourcedValues>;
     for (const [type, folders] of Object.entries(layer.placement))
