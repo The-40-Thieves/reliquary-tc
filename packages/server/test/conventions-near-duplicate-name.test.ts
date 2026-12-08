@@ -6,6 +6,8 @@
 // is never the reason for a warning.
 import type { ToolResult } from "@the-40-thieves/reliquary-tc-shared";
 import { describe, expect, it } from "vitest";
+import { NoteNames } from "../src/conventions/naming";
+import { looseNameKey } from "../src/conventions/near-names";
 import { parseConventionsLayer } from "../src/conventions/parse";
 import { CHECKED, confirmedCall, expectClean, withVault } from "./conventions-helpers";
 import type { TestVault, TestVaultOptions } from "./m1-helpers";
@@ -154,10 +156,10 @@ describe("what counts as a closely matching name", () => {
   it("an equal name under filenames.unique gets that rule's warning and no second one", async () => {
     const both = filenames("    near_duplicate: true\n    unique: true");
     await vault({ ...TREE, "Strict/SCHEMA.md": both }, async (v) => {
-      expect(codesOf(await create(v, "Strict/Project Plan.md"))).toEqual(["filename_not_unique"]);
+      expect(codesOf(await create(v, "Strict/a/Project Plan.md"))).toEqual(["filename_not_unique"]);
       // A name that differs by case alone is the same name to filenames.unique: it speaks, alone.
-      expect(codesOf(await create(v, "Strict/project plan.md"))).toEqual(["filename_not_unique"]);
-      expect(codesOf(await create(v, "Strict/project-plan.md"))).toEqual([CODE]);
+      expect(codesOf(await create(v, "Strict/b/project plan.md"))).toEqual(["filename_not_unique"]);
+      expect(codesOf(await create(v, "Strict/c/project-plan.md"))).toEqual([CODE]);
     });
   });
 
@@ -277,5 +279,35 @@ describe("creating a note without the rule", () => {
     await vault({ ...c.files, [HELD]: "x\n" }, async (v) => {
       expectClean(await create(v, "Loose/project-plan.md"));
     });
+  });
+});
+
+describe("the key closely matching names share", () => {
+  it("drops the extension, case, whitespace, separators and punctuation, and nothing else", () => {
+    const key = looseNameKey("a/Project Plan.md");
+    for (const same of [
+      "project-plan.MD",
+      "x/y/PROJECT_PLAN.md",
+      "Project\u00a0Plan.md",
+      "[Project].Plan",
+    ])
+      expect(looseNameKey(same)).toBe(key);
+    expect(looseNameKey("C++.md")).not.toBe(looseNameKey("C.md"));
+    expect(looseNameKey("Plan 1.md")).not.toBe(looseNameKey("Plan 2.md"));
+    // NFC: a composed and a decomposed letter are one name.
+    expect(looseNameKey("Caf\u00e9.md")).toBe(looseNameKey("Cafe\u0301.md"));
+    expect(looseNameKey("Cafe.md")).not.toBe(looseNameKey("Caf\u00e9.md"));
+  });
+
+  it("a name with nothing left matches nothing, and a later add is seen by the lookup", () => {
+    const names = new NoteNames(["a/---.md", "b/___.md", "a/Road Map.md"]);
+    const near = names.near(new Set());
+    expect(near("c/....md")).toEqual([]);
+    expect(near("c/road-map.md")).toEqual(["a/Road Map.md"]);
+    names.add("0/ROADMAP.md");
+    expect(near("c/road-map.md")).toEqual(["0/ROADMAP.md", "a/Road Map.md"]);
+    expect(names.near(new Set(["a/Road Map.md"]))("c/road-map.md")).toEqual(["0/ROADMAP.md"]);
+    // The same name as written is not a near duplicate, wherever it is.
+    expect(near("z/Road Map.md")).toEqual(["0/ROADMAP.md"]);
   });
 });

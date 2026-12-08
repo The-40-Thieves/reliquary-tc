@@ -13,11 +13,13 @@ import {
   judges,
   judgesDeletes,
   judgesEdits,
+  judgesNearNames,
 } from "../../conventions/check";
 import { DELETE_TOOLS, deleteWarnings } from "../../conventions/deletes";
 import { editWarnings } from "../../conventions/edits";
 import { hasLinkRules, noteLookup } from "../../conventions/links";
 import { type NameLookup, NoteNames, readableNotePaths } from "../../conventions/naming";
+import { nearNameWarnings } from "../../conventions/near-names";
 import {
   type ConventionsScope,
   evictConventionsLayer,
@@ -346,6 +348,12 @@ const namesOf =
     return st.names.excluding(new Set(gone))(path);
   };
 
+/** The near-duplicate-name lookup of this call, over the same notes as namesOf and less the same. */
+const nearOf = (st: CheckState, ctx: CallerContext, root: string) => {
+  st.names ??= new NoteNames(listingOf(st, ctx, root));
+  return st.names.near(new Set(st.tool === "copy_note" ? [] : st.origins.values()));
+};
+
 /** The link-target lookup of this call: a target resolves only to a note the caller may read. */
 const linksTo = (st: CheckState, ctx: CallerContext, root: string) =>
   noteLookup(() => {
@@ -535,6 +543,9 @@ function judgeWrite(
 ): void {
   const rel = vaultRelOf(root, abs);
   if (rel === undefined) return;
+  // A note the call did not name: its first sight says whether the call creates it (near-names.ts).
+  if (!st.existed.has(rel) && judgesNearNames(effOf(st, registry, ctx, root, rel), rel))
+    st.existed.set(rel, stampOf(root, rel) !== null);
   // A missing prev_hash is a violation of the call, so the write always adds it. restore_note is
   // warn-only here as it is for every other rule.
   const unread = unreadEdit(st, registry, ctx, root, rel, true).filter(
@@ -653,6 +664,8 @@ export function conventionsChecker(registry: Pick<VaultRegistry, "resolve">): Co
         if (note === undefined) continue;
         const links = { links: note.links, resolve: linksTo(st, ctx, root) };
         warnings.push(...checkNote(eff, rel, note.fm, namesOf(st, ctx, root), links));
+        if (st.existed.get(rel) === false && judgesNearNames(eff, rel))
+          warnings.push(...nearNameWarnings(eff, rel, nearOf(st, ctx, root)));
         for (const f of eff.fileWarnings) files.set(`${f.path}\0${f.message}`, f);
         filesOmitted = Math.max(filesOmitted, eff.fileWarningsOmitted);
       }

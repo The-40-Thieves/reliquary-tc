@@ -1,0 +1,4 @@
+---
+type: Added
+---
+- **A folder can ask to be warned when a new note's name nearly repeats an existing one.** A `SCHEMA.md` conventions layer takes `filenames.near_duplicate: true`. Creating a note under it (a create, or a move, rename or copy to a new path) then carries a `filename_near_duplicate` warning that names every note the caller may read whose name is the same once case, spacing and punctuation are ignored, so the existing note can be extended instead of duplicated. The rule only warns and has no `block` level, an equal name is left to `filenames.unique`, an edit or overwrite of an existing note is not judged, and a note the caller cannot read never causes or appears in a warning. `get_conventions` shows the key under `effective.filenames`. No tool description changed. Refs #1331.

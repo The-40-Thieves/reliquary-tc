@@ -30,7 +30,7 @@ const KNOWN_TOP = new Set([
 const KNOWN_DELETES = new Set(["archive_to", "severity"]);
 const KNOWN_EDITS = new Set(["require_prev_hash", "severity"]);
 const KNOWN_LINKS = new Set(["style", "dangling", "parent", "severity"]);
-const KNOWN_FILENAMES = new Set(["pattern", "unique", "severity"]);
+const KNOWN_FILENAMES = new Set(["pattern", "unique", "near_duplicate", "severity"]);
 const KNOWN_PLACEMENT = new Set(["types", "severity", "allowed_types", "file_types"]);
 const KNOWN_FRONTMATTER = new Set(["type_key", "required", "values", "severity", "types"]);
 const KNOWN_TYPE = new Set(["required", "values", "severity"]);
@@ -249,7 +249,8 @@ function parseFolderPlacement(
 }
 
 /** `filenames:` the patterns a note's file name may match, whether names are unique across the
- *  vault, and the level of each (`severity: block`, or a map of pattern/unique to a level). */
+ *  vault, whether a created note's near-duplicate name is reported (warn only, no level), and the
+ *  level of the first two (`severity: block`, or a map of pattern/unique to a level). */
 function parseFilenames(raw: unknown, layer: ConventionsLayer, warnings: string[]): void {
   if (raw === undefined || raw === null) return;
   if (!isRecord(raw)) {
@@ -274,8 +275,18 @@ function parseFilenames(raw: unknown, layer: ConventionsLayer, warnings: string[
   if (raw.unique === null || typeof raw.unique === "boolean") layer.filenameUnique = !!raw.unique;
   else if (raw.unique !== undefined)
     warnings.push("`conventions.filenames.unique` must be true or false; ignored");
+  const near = raw.near_duplicate;
+  if (near === null || typeof near === "boolean") layer.filenameNearDuplicate = near === true;
+  else if (near !== undefined)
+    warnings.push("`conventions.filenames.near_duplicate` must be true or false; ignored");
   const severity = groupSeverity(raw.severity, "filenames", "pattern/unique", warnings);
-  if (severity !== undefined) layer.filenameSeverity = severity;
+  if (severity !== undefined && Object.hasOwn(severity, "near_duplicate")) {
+    delete severity.near_duplicate;
+    warnings.push(
+      "`conventions.filenames.severity.near_duplicate`: the rule only warns and takes no level; dropped",
+    );
+  }
+  if (severity !== undefined && Object.keys(severity).length > 0) layer.filenameSeverity = severity;
 }
 
 /** The `severity:` of a rule group: one level for all its rules (`"*"`), or a map of rule to level.

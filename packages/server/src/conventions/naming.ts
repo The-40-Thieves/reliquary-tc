@@ -7,6 +7,7 @@ import { drainSteps } from "../util/scan-steps";
 import { memoizedReadableResolved } from "../vault/acl-read-filter";
 import { walkVaultSteps } from "../vault/paths";
 import { compileFilenamePattern, matchesFilename } from "./filename-pattern";
+import { looseNameKey, type NearLookup, noteStem } from "./near-names";
 import type { ConventionWarning, EffectiveConventions, Severity } from "./schema";
 
 /** True when the effective set carries a rule this module judges. */
@@ -19,7 +20,16 @@ export const hasNamingRules = (eff: EffectiveConventions): boolean =>
 const fileName = (path: string): string => path.slice(path.lastIndexOf("/") + 1).normalize("NFC");
 
 /** The name notes are told apart by: the file name without `.md`, NFC, case-folded (as links resolve). */
-const nameKey = (path: string): string => fileName(path).replace(/\.md$/i, "").toLowerCase();
+const nameKey = (path: string): string => noteStem(path).toLowerCase();
+
+/** Adds `path` to the set `map` holds under `key`. */
+function hold(map: Map<string, Set<string>>, key: string, path: string): void {
+  const held = map.get(key);
+  if (held) held.add(path);
+  else map.set(key, new Set([path]));
+}
+
+const byCodeUnit = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 function matchesAny(patterns: string[], name: string): boolean {
   return patterns.some((source) => {
@@ -113,16 +123,38 @@ export const namingWarnings = (
 /** Note names and the paths that carry them. */
 export class NoteNames {
   private readonly byName = new Map<string, Set<string>>();
+  /** The same paths by their loose key, built on the first near-duplicate lookup. */
+  private byLoose: Map<string, Set<string>> | undefined;
 
   constructor(paths: Iterable<string> = []) {
     for (const path of paths) this.add(path);
   }
 
   add(path: string): void {
-    const key = nameKey(path);
-    const held = this.byName.get(key);
-    if (held) held.add(path);
-    else this.byName.set(key, new Set([path]));
+    hold(this.byName, nameKey(path), path);
+    if (this.byLoose) this.addLoose(this.byLoose, path);
+  }
+
+  private addLoose(map: Map<string, Set<string>>, path: string): void {
+    const key = looseNameKey(path);
+    if (key !== "") hold(map, key, path);
+  }
+
+  /** The near-duplicate lookup over these names that leaves out `gone`: the notes whose name closely
+   *  matches `path`'s (near-names.ts) without being equal to it as written, in path order. */
+  near(gone: ReadonlySet<string>): NearLookup {
+    return (path) => {
+      if (this.byLoose === undefined) {
+        const built = new Map<string, Set<string>>();
+        for (const held of this.byName.values()) for (const p of held) this.addLoose(built, p);
+        this.byLoose = built;
+      }
+      const stem = noteStem(path);
+      const held = [...(this.byLoose.get(looseNameKey(path)) ?? [])];
+      return held
+        .filter((p) => p !== path && !gone.has(p) && noteStem(p) !== stem)
+        .sort(byCodeUnit);
+    };
   }
 
   /** The lookup over these names that leaves out `gone`, the notes about to move away. It answers
