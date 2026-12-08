@@ -1,7 +1,7 @@
 import type { ServerConfig } from "@the-40-thieves/reliquary-tc-shared";
 import { isManagedReviewEnabled } from "./managed-review-enabled";
 
-export interface ManagedReviewSwitches {
+export interface ReviewSwitchReport {
   /** The deployment marker of the process that asked, not of a running server. */
   deploymentMarker: boolean;
   rootKey: boolean;
@@ -12,7 +12,7 @@ export interface ManagedReviewSwitches {
 export function reviewSwitchReport(
   config: ServerConfig,
   mode: string | undefined,
-): ManagedReviewSwitches {
+): ReviewSwitchReport {
   return {
     deploymentMarker: mode === "1",
     rootKey: config.managedReview.enabled === true,
