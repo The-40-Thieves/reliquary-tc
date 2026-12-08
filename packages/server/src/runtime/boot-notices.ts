@@ -23,6 +23,7 @@ import {
   staleExplicitSessionSummary,
 } from "../workspace/sessions";
 import { emitCaptureFirstRunNotice } from "./capture-first-run-notice";
+import { formatManagedReviewBootNotice } from "./managed-review-status";
 import { formatPlaneOptInNotice } from "./plane-opt-in-notice";
 
 /** THE-1099 (GH #964 part 2): whether `record_retrieval_feedback` actually bypasses the
@@ -111,6 +112,12 @@ export function emitBootNotices(deps: {
         "examples/config.hardened.json.\n",
     );
   }
+
+  const reviewNotice = formatManagedReviewBootNotice(
+    config,
+    process.env.RELIQUARY_TC_MANAGED_REVIEW_DEPLOYMENT,
+  );
+  if (reviewNotice) process.stderr.write(reviewNotice);
 
   // THE-825: plane opt-in boot notice — silent by default is the failure mode this closes. See
   // plane-opt-in-notice.ts.

@@ -26,6 +26,9 @@ export interface AuthCommand {
     | "as-reviewers-list"
     | "as-reviewers-add"
     | "as-reviewers-revoke"
+    | "as-reviewers-check"
+    | "as-review-audit"
+    | "as-review-status"
     | "as-vaults-show"
     | "as-vaults-set"
     | "as-vaults-clear";
@@ -50,6 +53,12 @@ export interface AuthCommand {
   clientId?: string;
   designationId?: string;
   readGrantId?: string;
+  /** `as reviewers check`: a vault-relative note path to test the read rules against. */
+  notePath?: string;
+  /** `as review audit`: a duration (`7d`, `12h`, `30m`) or a date; older histories are left out. */
+  since?: string;
+  /** `as review audit`: how many histories to print, newest kept. */
+  limit?: number;
   /** `list`: show signing keys instead of tokens. */
   keys?: boolean;
   /** `as set-password`, `as reset-credentials`: the operator account name (default `operator`; for a
@@ -152,11 +161,13 @@ function parseReviewers(rest: string[]): Parsed {
   const bad = {
     kind: "error" as const,
     message:
-      "auth as reviewers requires list, add <grant-id> --user <operator> --read-grant <id>, or revoke <designation-id>",
+      "auth as reviewers requires list, add <grant-id> --user <operator> --read-grant <id>, revoke <designation-id>, or check <designation-id> [--path <note>]",
   };
+  const extraFlags =
+    action === "add" ? ["--user", "--read-grant"] : action === "check" ? ["--path"] : [];
   const scan = scanStrict(
     rest.slice(1),
-    action === "add" ? ["--config", "--user", "--read-grant"] : ["--config"],
+    ["--config", ...extraFlags],
     action === "list" ? ["--json", "--all"] : ["--json"],
   );
   if (scan === undefined) return bad;
@@ -175,7 +186,49 @@ function parseReviewers(rest: string[]): Parsed {
     return { ...base, sub: "as-reviewers-add", grantId: ids[0], user, readGrantId };
   if (action === "revoke" && ids.length === 1)
     return { ...base, sub: "as-reviewers-revoke", designationId: ids[0] };
+  const notePath = values.get("--path");
+  if (action === "check" && ids.length === 1)
+    return {
+      ...base,
+      sub: "as-reviewers-check",
+      designationId: ids[0],
+      ...(notePath ? { notePath } : {}),
+    };
   return bad;
+}
+
+/** `auth as review audit|status`: read-only reports. Nothing here decides a review. */
+function parseReview(rest: string[]): Parsed {
+  const action = rest[0];
+  const bad = {
+    kind: "error" as const,
+    message: "auth as review requires audit [--since DURATION_OR_DATE] [--limit N], or status",
+  };
+  if (action !== "audit" && action !== "status") return bad;
+  const scan = scanStrict(
+    rest.slice(1),
+    action === "audit" ? ["--config", "--since", "--limit"] : ["--config"],
+    ["--json"],
+  );
+  if (scan === undefined || scan.ids.length > 0) return bad;
+  const configPath = scan.values.get("--config");
+  const base = {
+    kind: "auth" as const,
+    ...(configPath ? { configPath } : {}),
+    json: scan.seen.has("--json"),
+  };
+  if (action === "status") return { ...base, sub: "as-review-status" };
+  const since = scan.values.get("--since");
+  const rawLimit = scan.values.get("--limit");
+  const limit = rawLimit === undefined ? undefined : Number(rawLimit);
+  if (limit !== undefined && !(Number.isSafeInteger(limit) && limit >= 1 && limit <= 10_000))
+    return bad;
+  return {
+    ...base,
+    sub: "as-review-audit",
+    ...(since ? { since } : {}),
+    ...(limit !== undefined ? { limit } : {}),
+  };
 }
 
 /** `auth as vaults show|set|clear`: an account's allowed vaults. */
@@ -214,6 +267,7 @@ function parseVaults(rest: string[]): Parsed {
 /** `auth as <sub>`: `set-password`, `reset-credentials` and `grants`. */
 function parseAuthAs(rest: string[]): AuthCommand | { kind: "error"; message: string } {
   if (rest[0] === "reviewers") return parseReviewers(rest.slice(1));
+  if (rest[0] === "review") return parseReview(rest.slice(1));
   if (rest[0] === "vaults") return parseVaults(rest.slice(1));
   if (rest[0] === "grants" || rest[0] === "clients")
     return parseAuthAsEntries(rest.slice(1), rest[0] === "clients");
