@@ -101,7 +101,7 @@ interface LockHolder {
   pid: number;
   host: string;
   startedAt: string;
-  token?: string;
+  nonce?: string;
 }
 
 function readLock(file: string): LockHolder | undefined {
@@ -123,7 +123,7 @@ export function acquireRunLock(runDir: string): () => void {
     pid: process.pid,
     host: hostname(),
     startedAt: new Date().toISOString(),
-    token: randomUUID(),
+    nonce: randomUUID(),
   };
   try {
     writeFileSync(file, `${JSON.stringify(mine)}\n`, { flag: "wx" });
@@ -137,7 +137,7 @@ export function acquireRunLock(runDir: string): () => void {
   }
   const release = (): void => {
     process.removeListener("exit", release);
-    if (readLock(file)?.token === mine.token) rmSync(file, { force: true });
+    if (readLock(file)?.nonce === mine.nonce) rmSync(file, { force: true });
   };
   process.once("exit", release);
   return release;

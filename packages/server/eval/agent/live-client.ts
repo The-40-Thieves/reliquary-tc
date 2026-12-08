@@ -19,6 +19,8 @@ import { buildPrompt } from "./tasks";
 
 const CLI = resolve(import.meta.dirname, "../../dist/cli.js");
 
+const TAP_FILE = "tap.jsonl";
+
 type Env = Readonly<Record<string, string | undefined>>;
 
 export interface LiveOptions {
@@ -143,7 +145,7 @@ function prepareTrial(source: ResolvedServerConfig, req: TrialRequest): ClientCt
   const body = trialServerConfig(source.raw, paths.cache);
   writeFileSync(config, `${JSON.stringify(body, null, 2)}\n`);
   const server = ["node", CLI, "serve", config];
-  const tapLog = join(dir, "tap.jsonl");
+  const tapLog = join(dir, TAP_FILE);
   return {
     runDir: dir,
     workDir: paths.work,
@@ -165,7 +167,7 @@ function runLiveTrial(source: ResolvedServerConfig, req: TrialRequest): TrialOut
   try {
     const out = runClaude(ctx);
     writeFileSync(join(req.trialDir, "client.out"), out.raw);
-    return outcomeFromClient(out, readTap(ctx.tapEnv.TAP_LOG ?? ""));
+    return outcomeFromClient(out, readTap(join(req.trialDir, TAP_FILE)));
   } finally {
     rmSync(join(req.trialDir, "cache"), { recursive: true, force: true });
   }
