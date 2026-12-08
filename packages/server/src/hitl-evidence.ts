@@ -236,15 +236,21 @@ function addEvidence(t: Tally, detail: EvidenceDetail, n: number): void {
   }
 }
 
+/** Code-unit order, the order a bare `sort()` gives strings, so output does not depend on locale. */
+function byCodeUnit(a: string, b: string): number {
+  if (a === b) return 0;
+  return a < b ? -1 : 1;
+}
+
 const sorted = <K extends string>(map: Map<string, number>): Array<[K, number]> =>
-  [...map.entries()].sort(([a], [b]) => (a < b ? -1 : 1)) as Array<[K, number]>;
+  [...map.entries()].sort(([a], [b]) => byCodeUnit(a, b)) as Array<[K, number]>;
 
 function finish(t: Tally): ClientEvidence {
   return {
     ...t.row,
     sources: sorted(t.sources),
     reasons: sorted(t.reasons),
-    caps: [...t.caps].sort(),
+    caps: [...t.caps].sort(byCodeUnit),
   };
 }
 
