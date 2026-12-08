@@ -138,8 +138,7 @@ function loadNative() {
 }
 
 const native = loadNative();
-const fallback = require("./fallback.js");
-const impl = native !== null ? native : fallback;
+const impl = native !== null ? native : require("./fallback.js");
 
 /** True when the compiled native binary is active; false when on the pure-JS fallback. */
 module.exports.nativeLoaded = native !== null;
@@ -178,12 +177,12 @@ module.exports.SAFE_IO_PINNED_WRITE = impl.SAFE_IO_PINNED_WRITE;
 // inside the verified walk; undefined on an older .node and on the fallback.
 module.exports.SAFE_IO_PINNED_MKDIR = impl.SAFE_IO_PINNED_MKDIR;
 // Online-only cloud files (iCloud dataless, OneDrive Files On-Demand), one batched metadata call.
-// Always a function: an older .node that predates it, and the fallback, answer from fallback.js,
-// which has no signal to read and reports no placeholder.
+// Always a function: the fallback has its own, and an older .node that predates it gets the same
+// answer here, that nothing is a placeholder, because it has no signal to read.
 module.exports.cloudPlaceholders =
   typeof impl.cloudPlaceholders === "function"
     ? impl.cloudPlaceholders
-    : fallback.cloudPlaceholders;
+    : (paths) => paths.map(() => false);
 // True only on a compiled binary that reads the placeholder bits; undefined otherwise.
 module.exports.CLOUD_PLACEHOLDER_DETECTION = impl.CLOUD_PLACEHOLDER_DETECTION;
 // Exported for the loader unit test (packages/server/test/native-triple.test.ts).
