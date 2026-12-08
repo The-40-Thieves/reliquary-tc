@@ -110,6 +110,8 @@ describe("resolveAsOf: phrase to instant", () => {
       "in 1999",
       "last week of March",
       "yesterday morning",
+      "2026-02-31",
+      "before 2026-13-01",
     ])
       expect(reasonOf(() => resolveAsOf({ as_of: phrase }, NOW))).toEqual({
         code: "invalid_input",
