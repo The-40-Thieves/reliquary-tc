@@ -12,15 +12,17 @@ const FILE = "packages/server/src/fixture.ts";
 
 const scan = (source, file = FILE) => analyzeSources([{ file, source }]);
 const calls = (source) => scan(source).sites.map((s) => `${s.function}:${s.call}`);
-const entry = (fn, call, more = {}) => ({
-  file: FILE,
-  function: fn,
-  call,
-  count: 1,
-  class: "private-state",
-  note: "fixture",
-  ...more,
-});
+function entry(fn, call, more = {}) {
+  const base = {
+    file: FILE,
+    function: fn,
+    call,
+    count: 1,
+    class: "private-state",
+    note: "fixture",
+  };
+  return { ...base, ...more };
+}
 const problemsOf = (source, sites, more = {}) =>
   compareInventory(scan(source), { unreviewedCeiling: 0, sites, ...more }).problems;
 
@@ -168,6 +170,26 @@ test("open counts only with a write flag", () => {
     "f:fs.openSync",
     "f:fs.openSync",
     "f:fs/promises.open",
+  ]);
+});
+
+test("open counts when any part of its flags is not a known read-only constant", () => {
+  const source = `
+    import { constants, openSync } from "node:fs";
+    const optional = constants;
+    export function f(p, flags, pick) {
+      openSync(p, constants.O_RDONLY | (optional.O_NOFOLLOW ?? 0));
+      openSync(p, pick ? constants.O_RDONLY : constants.O_RDONLY | constants.O_NONBLOCK);
+      openSync(p, flags | constants.O_NOFOLLOW);
+      openSync(p, constants.O_RDONLY | extra());
+      openSync(p, constants.O_RDONLY + flags);
+      openSync(p, constants[flags]);
+    }`;
+  assert.deepEqual(calls(source), [
+    "f:fs.openSync",
+    "f:fs.openSync",
+    "f:fs.openSync",
+    "f:fs.openSync",
   ]);
 });
 
