@@ -117,7 +117,8 @@ const RELATIVE =
   /^(?:today|yesterday|this week|last week|this month|last month|last year|\d{1,3} (?:day|week|month)s? ago)$/;
 
 function monthAndYear(words: readonly string[]): boolean {
-  const [month = "", year] = words;
+  const month = words.at(0) ?? "";
+  const year = words.at(1);
   return words.length <= 2 && MONTH.test(month) && (year === undefined || YEAR.test(year));
 }
 
