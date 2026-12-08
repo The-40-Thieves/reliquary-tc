@@ -70,24 +70,23 @@ export interface MdScanMatch {
 
 /** close[i] = index of the first `]]` at position >= i; stop[i] = index of the first `[[`, `](` or
  *  newline at position >= i. -1 when there is none. One backward pass. */
-function loneBracketTables(line: string): { close: Int32Array; stop: Int32Array } {
+function loneBracketTables(line: string): { close: number[]; stop: number[] } {
   const n = line.length;
-  const close = new Int32Array(n + 1);
-  const stop = new Int32Array(n + 1);
-  close[n] = -1;
-  stop[n] = -1;
+  // Built back to front (entry n first), then reversed into position.
+  const close = [-1];
+  const stop = [-1];
   let lastClose = -1;
   let lastStop = -1;
   for (let i = n - 1; i >= 0; i--) {
-    const ch = line[i];
-    const after = line[i + 1];
+    const ch = line.charAt(i);
+    const after = line.charAt(i + 1);
     if (ch === "]" && after === "]") lastClose = i;
     if (ch === "\n" || (ch === "[" && after === "[") || (ch === "]" && after === "(")) lastStop = i;
-    close[i] = lastClose;
-    stop[i] = lastStop;
+    close.push(lastClose);
+    stop.push(lastStop);
   }
   workProbe?.(n + 1);
-  return { close, stop };
+  return { close: close.reverse(), stop: stop.reverse() };
 }
 
 /** For wikilink content starting at `contentStart`, the index of its closing `]]`, or -1 when it is
@@ -108,12 +107,12 @@ function loneBracketTables(line: string): { close: Int32Array; stop: Int32Array 
 function wikiCloser(line: string, nextBracket: Int32Array): (contentStart: number) => number {
   let tables: ReturnType<typeof loneBracketTables> | null = null;
   return (contentStart) => {
-    const first = (contentStart <= line.length ? nextBracket[contentStart] : -1) ?? -1;
+    const first = nextBracket.at(contentStart) ?? -1;
     if (first === -1 || first === contentStart) return -1;
     if (line[first + 1] === "]") return first;
     tables ??= loneBracketTables(line);
-    const close = tables.close[first + 1] ?? -1;
-    const stop = tables.stop[contentStart] ?? -1;
+    const close = tables.close.at(first + 1) ?? -1;
+    const stop = tables.stop.at(contentStart) ?? -1;
     if (close === -1 || (stop !== -1 && stop < close)) return -1;
     return bracketsPair(line, contentStart, close) ? close : -1;
   };
