@@ -53,7 +53,10 @@ import { run_setup } from "./cli/commands/setup";
 import { run_telemetry } from "./cli/commands/telemetry";
 import { run_token_mint } from "./cli/commands/token-mint";
 import { run_version } from "./cli/commands/version";
-import { assertManagedReviewCliCommand } from "./cli/managed-review-cli";
+import {
+  assertManagedReviewCliCommand,
+  assertManagedReviewExplicitConfig,
+} from "./cli/managed-review-cli";
 import {
   attemptFirstRunFallback,
   formatFirstRunFallbackDeclinedHint,
@@ -82,6 +85,11 @@ async function run_serve(cmd: Cmd<"serve">): Promise<void> {
   // check is deliberately BEFORE `resolveOrUsageExitWithProvenance` runs any of its own
   // input/env/default-path resolution, and applies the identical input/env rule that resolver
   // does, so the two can never disagree about whether a fallback is even in play.
+  //
+  // A marked runtime refuses first: the fallback writes a config file, and the marked config check
+  // (buildServerRuntime) only runs after it.
+  const managedReviewMode = process.env.RELIQUARY_TC_MANAGED_REVIEW_DEPLOYMENT;
+  assertManagedReviewExplicitConfig(cmd.input, process.env, managedReviewMode);
   let declinedHint: string | undefined;
   if (shouldAttemptFirstRunFallback({ input: cmd.input, env: process.env })) {
     const fallback = await attemptFirstRunFallback();
@@ -112,7 +120,7 @@ async function run_serve(cmd: Cmd<"serve">): Promise<void> {
     declinedHint,
   );
   recordLocalLaunch(config.transports, launchEnv(target));
-  warnManagedReviewConfig(config, process.env.RELIQUARY_TC_MANAGED_REVIEW_DEPLOYMENT);
+  warnManagedReviewConfig(config, managedReviewMode);
   const runtime = await buildServerRuntime(config, configFilePath, undefined, planeEnabledExplicit);
   installShutdownSignals(runtime);
   await runtime.start();
