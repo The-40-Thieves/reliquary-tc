@@ -41,6 +41,7 @@ export function preparedReviewFixture(
     designationId,
     operatorSub,
     operationFingerprint: "0".repeat(64),
+    policyRedactions: 0,
     effect,
   };
 }
@@ -64,3 +65,10 @@ export async function enrolledReviewerFixture(db: Database, now: number) {
   });
   return { user, sessionId, session, rp, authenticator, credential };
 }
+
+/** Well-formed decision page tokens for rendering tests. They authorize nothing. */
+export const DECISION_BINDING = {
+  reviewId: "00000000-0000-4000-8000-000000000000",
+  approve: { options: "a".repeat(43), finish: "b".repeat(43) },
+  decline: { options: "c".repeat(43), finish: "d".repeat(43) },
+};

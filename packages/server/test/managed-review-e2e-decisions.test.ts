@@ -48,6 +48,48 @@ it("tells the caller the reviewer declined, in text even for a client with both 
     expect(noteText(stage.site, note)).toBe(BEFORE);
   }));
 
+const CONTROLS = ["<form", "<a ", "<button", "<input"];
+/** The inbox from its second heading on: what the reviewer is told about earlier decisions. */
+const decidedPart = (inbox: string) => inbox.slice(inbox.indexOf("Recently decided"));
+
+it("shows the reviewer what became of an approval, before and after the caller resends", () =>
+  on(async (server) => {
+    const { note, resend, reviewer } = await requestReview(stage, server);
+    const pending = await reviewer.inbox();
+    expect(pending).toContain("Expires <time datetime=");
+    expect(pending).not.toContain("Recently decided");
+    const page = await reviewer.open(note);
+    const signed = await reviewer.sign(page, "approve");
+    expect(await reviewer.finish(page, "approve", signed)).toEqual(DECIDED.approve);
+    const waiting = await reviewer.inbox();
+    expect(waiting).toContain("No pending reviews available.");
+    expect(decidedPart(waiting)).toContain(
+      "Approved. Waiting for the requester to send the request again.",
+    );
+    expect((await resend()).refused).toBe(false);
+    const written = decidedPart(await reviewer.inbox());
+    expect(written).toContain("Approved and written.");
+    expect(written).not.toContain("Waiting for the requester");
+    expect(written).toContain(`v1 / ${note}`);
+    for (const control of [...CONTROLS, page.review, AFTER.trim(), BEFORE.trim()])
+      expect(written).not.toContain(control);
+    expect(noteText(stage.site, note)).toBe(AFTER);
+  }));
+
+it("shows the reviewer a decline as final, with nothing to reopen", () =>
+  on(async (server) => {
+    const { note, reviewer } = await requestReview(stage, server);
+    const page = await reviewer.open(note);
+    const signed = await reviewer.sign(page, "decline");
+    expect(await reviewer.finish(page, "decline", signed)).toEqual(DECIDED.decline);
+    const inbox = await reviewer.inbox();
+    expect(inbox).toContain("No pending reviews available.");
+    expect(decidedPart(inbox)).toContain("Declined. Nothing was written.");
+    for (const control of [...CONTROLS, page.review]) expect(inbox).not.toContain(control);
+    expect((await reviewer.open(note)).status).toBe(404);
+    expect(noteText(stage.site, note)).toBe(BEFORE);
+  }));
+
 it("records one approval when the same passkey answer is submitted twice at once", () =>
   on(async (server) => {
     const { note, mark, resend, reviewer } = await requestReview(stage, server);

@@ -1,7 +1,9 @@
 import type { inspectNoteReviewText } from "../vault/review-text";
 import { escapeHtml } from "./as-pages";
 import { renderChangeList } from "./review-change-list";
+import type { DecidedOutcome } from "./review-decided";
 import { visibleText } from "./review-inert-text";
+import { renderDecidedSection, utcTimeTag } from "./review-outcome";
 
 type ReviewText = Extract<ReturnType<typeof inspectNoteReviewText>, { kind: "text" }>;
 
@@ -14,6 +16,8 @@ export interface ReviewPageInput {
   operator: string;
   requester: string;
   clientId: string;
+  /** Passages server policy redacted from the proposal. Zero shows no notice. */
+  policyRedactions: number;
 }
 
 export const REVIEW_RESPONSE_HEADERS = Object.freeze({
@@ -83,6 +87,15 @@ function deadline(expiresAt: number, now: number): string {
 <dt>Time remaining</dt><dd id="review-remaining" data-remaining-ms="${left}">${text}</dd>`;
 }
 
+/** Says that policy changed the proposal, from the processing count alone: never what was removed. */
+function policyNotice(redactions: number): string {
+  if (!Number.isSafeInteger(redactions) || redactions < 0) throw new Error("review unavailable");
+  if (redactions === 0) return "";
+  const amount = redactions === 1 ? "1 passage was" : `${redactions} passages were`;
+  return `<p id="policy-notice"><strong>Server policy changed this proposal before it reached you:</strong> ${amount} redacted. The proposed version below is exactly what would be written.</p>
+`;
+}
+
 const SECTION_LINKS = [
   ["changes", "Changes"],
   ["current-note", "Current note"],
@@ -105,7 +118,7 @@ function renderPage(input: ReviewPageInput, now: number, decision?: string): str
 <dt>Note</dt><dd>${visibleText(input.path)}</dd>
 ${deadline(input.expiresAt, now)}</dl>
 <p>Backslashes and invisible controls are displayed as escapes. Line ending markers show the original line endings; displayed wrapping is not part of the text.</p>
-${renderChangeList(input.before.text, input.after.text)}
+${policyNotice(input.policyRedactions)}${renderChangeList(input.before.text, input.after.text)}
 <div class="comparison">${comparison("current-note", "Current note", input.before)}${comparison("proposed-replacement", "Proposed replacement", input.after)}</div>
 ${decision ?? ""}
 </main></body></html>`;
@@ -116,22 +129,28 @@ export interface ReviewInboxItem {
   csrf: string;
   vaultId: string;
   path: string;
+  createdAt: number;
+  expiresAt: number;
 }
 
-/** The signed-in operator's pending reviews. Opening one decides nothing. */
-export function renderReviewInboxPage(items: readonly ReviewInboxItem[]): string {
+/** The signed-in operator's pending reviews, then that operator's own recent decisions as plain
+ * text. Opening a review decides nothing. */
+export function renderReviewInboxPage(
+  items: readonly ReviewInboxItem[],
+  decided: readonly DecidedOutcome[] = [],
+): string {
   const forms = items.map(
     (item) => `<li><form method="post" action="/oauth/review/present">
 <input type="hidden" name="review" value="${escapeHtml(item.reviewId)}">
 <input type="hidden" name="csrf" value="${escapeHtml(item.csrf)}">
 <button type="submit">Review ${escapeHtml(item.vaultId)} / ${escapeHtml(item.path)}</button>
-</form></li>`,
+</form><p>Requested ${utcTimeTag(item.createdAt)}. Expires ${utcTimeTag(item.expiresAt)}.</p></li>`,
   );
   return `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Pending reviews</title><link rel="stylesheet" href="/oauth/review.css"></head>
 <body><main><h1>Pending reviews</h1><p>Choose a comparison to inspect. Opening a review does not approve it.</p>
-${forms.length ? `<ul class="pending">${forms.join("")}</ul>` : "<p>No pending reviews available.</p>"}</main></body></html>`;
+${forms.length ? `<ul class="pending">${forms.join("")}</ul>` : "<p>No pending reviews available.</p>"}${renderDecidedSection(decided)}</main></body></html>`;
 }
 
 /** Read-only rendering of an already authorized comparison; no decision controls or scripts. */

@@ -12,6 +12,8 @@ export interface PreparedWriteNoteReview {
   readonly operatorSub: string;
   /** Private in-memory operation correlation, never an execution credential. */
   readonly operationFingerprint: string;
+  /** Passages server policy redacted from the proposal: the processing result, nothing else. */
+  readonly policyRedactions: number;
   readonly effect: ExactNoteReplacement;
 }
 
@@ -30,10 +32,13 @@ function preparedIsWellFormed(prepared: PreparedWriteNoteReview): boolean {
     currentCaller,
     reviewerIsCurrent,
     operationFingerprint,
+    policyRedactions,
   } = prepared;
   if (
     typeof currentCaller !== "function" ||
     typeof reviewerIsCurrent !== "function" ||
+    !Number.isSafeInteger(policyRedactions) ||
+    policyRedactions < 0 ||
     typeof operationFingerprint !== "string" ||
     !/^[0-9a-f]{64}$/.test(operationFingerprint) ||
     !designationId ||
@@ -68,11 +73,13 @@ export function copyPrepared(
     currentCaller,
     reviewerIsCurrent,
     operationFingerprint,
+    policyRedactions,
   } = prepared;
   return Object.freeze({
     designationId,
     operatorSub,
     operationFingerprint,
+    policyRedactions,
     currentCaller,
     reviewerIsCurrent,
     caller: Object.freeze({

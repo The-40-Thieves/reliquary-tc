@@ -73,7 +73,9 @@ export function mountPrivateReviewRoutes(
       const release = navigation.acquire(session.sub, `inbox:${session.sub}`, browser.now());
       if (!release) return c.text("Review temporarily unavailable", 429);
       try {
-        const rows = reviews.listForSession(session, browser.now());
+        const now = browser.now();
+        const rows = reviews.listForSession(session, now);
+        const decided = reviews.decidedForSession(session, now);
         const items = rows.map((row) => ({
           ...row,
           csrf: browser.formToken(c, `review-present:${row.reviewId}`, session),
@@ -82,7 +84,7 @@ export function mountPrivateReviewRoutes(
           "content-security-policy",
           "default-src 'none'; style-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
         );
-        return c.html(renderReviewInboxPage(items));
+        return c.html(renderReviewInboxPage(items, decided));
       } finally {
         release();
       }

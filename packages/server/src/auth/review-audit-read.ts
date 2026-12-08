@@ -27,6 +27,22 @@ function attentionOf(event: string): ReviewHistory["attention"] {
   return OPEN_EVENTS.has(event) ? "unfinished" : null;
 }
 
+/** The latest event of each named history, in one query. An unknown id is absent from the map. */
+export function latestReviewEvents(
+  db: Database,
+  auditIds: readonly string[],
+): Map<string, { event: string; at: number }> {
+  const rows = db
+    .prepare(
+      `SELECT a.audit_id AS auditId, a.event, a.at FROM review_audit a
+       JOIN (SELECT MAX(id) AS last FROM review_audit
+             WHERE audit_id IN (SELECT value FROM json_each(?)) GROUP BY audit_id) h
+         ON a.id = h.last`,
+    )
+    .all(JSON.stringify(auditIds)) as Array<{ auditId: string; event: string; at: number }>;
+  return new Map(rows.map(({ auditId, event, at }) => [auditId, { event, at }]));
+}
+
 /** Histories whose latest event is at or after `since`, oldest first; the newest `limit` are kept. */
 export function listReviewHistories(
   db: Database,
