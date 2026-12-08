@@ -246,6 +246,31 @@ behavior is unchanged. Optional arguments refine a scan:
   `attribution_warning` says the data was left out. The lookup is one bounded pass over the
   provenance chain, and `attribution_warning` also says when that budget ran out.
 
+- `include_first_seen: true`: have the server remember when you first saw each orphan, so a
+  later scan can say which ones are new without `previous_orphans`. The answer adds `first_seen`
+  (one row per orphan on the returned page: `path`, `first_seen_at`, `new`), `new_total` (new
+  orphans in the whole result), `new_since` (what `new` was measured against, or null when you
+  have no earlier scan of this query) and `run_at` (when this call recorded what it saw). By
+  default `new` means first seen by this scan, so a first scan reports everything as new and
+  the next one reports only what appeared in between.
+  - The record is per caller, per vault and per query. The caller is the principal the server
+    authenticated, never a name in the arguments, and no other caller can read or change your
+    record. A credential with no identity gets `first_seen_warning` and nothing is stored.
+  - The query is `folder`, `require_no_outgoing`, `exclude` and `ignore_link_sources`: change one
+    and you start a separate record. `limit`, `group_by`, `include_attribution` and
+    `previous_orphans` do not.
+  - Only notes in the current scan are stored, listed or counted, so a note you cannot read is
+    never in `first_seen` or `new_total`, even if an earlier, wider grant recorded it.
+  - A plain repeat of a scan no longer reports what the scan before it did. To get the same
+    comparison again (a retry, or a second reader of the same run), pass `new_since` with the
+    `run_at` of the scan you are comparing to: orphans first seen after that time are `new`.
+    `new_since` alone turns tracking on. A `next_cursor` from a tracked call carries the
+    comparison of its first page, so later pages need nothing extra.
+  - Each scan drops the rows it no longer finds (the note gained a link, was deleted or renamed,
+    or left your read access); a note that becomes an orphan again later is new again. A caller
+    keeps the 16 most recently run records per vault, and a record not run for 180 days is
+    removed. A renamed note is a new path.
+
 All of these options work on the caller's readable graph, not the whole vault if access is
 restricted. When it is, the result carries `scope_limited: true`: links from notes the caller
 cannot read are not counted, so some results may not be real orphans. The flag comes from the

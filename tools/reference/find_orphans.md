@@ -44,6 +44,8 @@ No human confirmation is required to call this tool.
 | `exclude` | `string[]` |  | — | Candidate paths to exempt (globs). items ≤ 64 |
 | `ignore_link_sources` | `string[]` |  | — | Readable source paths whose links do not rescue orphans (globs). items ≤ 64 |
 | `previous_orphans` | `string[]` |  | — | Complete prior orphan paths from the same scope. Return only paths absent from this supplied baseline. items ≤ 5000 |
+| `include_first_seen` | `boolean` |  | `false` | Record when you first saw each orphan and add `first_seen` (path, first_seen_at, new) for the page, `new_total` over the whole result, `new_since` and `run_at`. Without new_since, new means first seen by this scan. The record is yours alone, per query. |
+| `new_since` | `string` |  | — | Turns include_first_seen on and marks orphans first seen after this time as new. Pass the run_at of an earlier answer to repeat its comparison. pattern `^(?:(?:\\d\\d[2468][048]\|\\d\\d[13579][26]\|\\d\\d0[48]\|[02468][048]00\|[13579][26]00)-02-29\|\\d{4}-(?:(?:0[13578]\|1[02])-(?:0[1-9]\|[12]\\d\|3[01])\|(?:0[469]\|11)-(?:0[1-9]\|[12]\\d\|30)\|(?:02)-(?:0[1-9]\|1\\d\|2[0-8])))T(?:(?:[01]\\d\|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z\|([+-](?:[01]\\d\|2[0-3]):[0-5]\\d)))$`; format date-time |
 
 ## Output {#output}
 
@@ -75,7 +77,12 @@ No human confirmation is required to call this tool.
 | `attribution[].writer_source` | `enum \| null` | with parent | — |
 | `attribution[].agent` | `string \| null` | with parent | — |
 | `attribution_warning` | `string` |  | — |
-| `scope_limited` | `boolean` |  | — |
+| `first_seen` | `object[]` |  | — |
+| `first_seen[].path` | `string` | with parent | — |
+| `first_seen[].first_seen_at` | `string` | with parent | — |
+| `first_seen[].new` | `boolean` | with parent | — |
+
+_5 more field(s) not shown; `describe_capability` returns the full output schema._
 
 ## Related tools {#related-tools}
 
