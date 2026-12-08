@@ -71,9 +71,7 @@ const states: Record<string, () => string> = {
   "empty inbox": () => renderReviewInboxPage([]),
 };
 
-describe.each(Object.keys(states))("accessibility structure: %s", (name) => {
-  const html = () => (states[name] as () => string)();
-
+describe.each(Object.entries(states))("accessibility structure: %s", (_name, html) => {
   it("has one h1, ordered headings, a language, landmarks, named controls and live targets", () => {
     expect(auditReviewHtml(html())).toEqual([]);
   });
