@@ -240,7 +240,7 @@ export const VaultManagedReviewConfigSchema = z.object({
     .boolean()
     .default(false)
     .describe(
-      "Per-vault switch for managed review, the browser review of a write_note by a designated reviewer. It only counts together with the dedicated managed review deployment and the root `managedReview.enabled` key. Off by default. Reserved: nothing admits or runs a review on it yet, so managed review stays unavailable whatever its value.",
+      "Per-vault switch for managed review, the browser review of a write_note by a designated reviewer. It only counts together with the dedicated managed review deployment and the root `managedReview.enabled` key. Off by default. Managed review stays unavailable for a vault unless all three are set.",
     ),
 });
 
