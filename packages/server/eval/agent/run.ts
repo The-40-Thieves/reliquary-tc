@@ -14,8 +14,8 @@ import { makeFakeClient } from "./fake-client";
 import type { LiveOptions } from "./live-client";
 import { renderTable, summarize } from "./report";
 import { type RunResult, runTrials } from "./runner";
-import { loadRecords, spentUsd } from "./store";
-import { type AgentTask, loadTasks } from "./tasks";
+import { checkReportIdentity, loadRecords, spentUsd } from "./store";
+import { type AgentTask, loadTasks, tasksDigest } from "./tasks";
 
 export interface CliDeps {
   env: Readonly<Record<string, string | undefined>>;
@@ -24,7 +24,8 @@ export interface CliDeps {
   makeLive: (opts: LiveOptions) => AgentClient | Promise<AgentClient>;
 }
 
-export const API_KEY_ENV = "ANTHROPIC_API_KEY";
+/** The environment variable a paid run requires. Only its presence is ever tested. */
+export const LIVE_ENV_NAME = "ANTHROPIC_API_KEY";
 
 const flag = (argv: string[], name: string): string | undefined => {
   const i = argv.indexOf(name);
@@ -33,7 +34,7 @@ const flag = (argv: string[], name: string): string | undefined => {
 
 function required(argv: string[], name: string): string {
   const v = flag(argv, name);
-  if (v === undefined || v.startsWith("--")) throw new Error(`missing ${name} <path>`);
+  if (v === undefined || v.startsWith("--")) throw new Error(`${name} needs a path`);
   return resolve(v);
 }
 
@@ -41,9 +42,9 @@ function required(argv: string[], name: string): string {
  *  the fake) when the key or the server config is missing. The key is only tested for presence. */
 async function selectClient(argv: string[], deps: CliDeps): Promise<AgentClient> {
   if (!argv.includes("--live")) return makeFakeClient();
-  const key = deps.env[API_KEY_ENV];
-  if (key === undefined || key === "")
-    throw new Error(`--live needs ${API_KEY_ENV} in the environment; refusing to start`);
+  const present = Object.entries(deps.env).some(([name, v]) => name === LIVE_ENV_NAME && !!v);
+  if (!present)
+    throw new Error(`--live needs ${LIVE_ENV_NAME} in the environment; refusing to start`);
   const serverConfig = flag(argv, "--server-config");
   if (serverConfig === undefined || serverConfig.startsWith("--"))
     throw new Error("--live needs --server-config <config.json> (an indexed copy of the corpus)");
@@ -68,6 +69,7 @@ export async function main(argv: string[], deps: CliDeps): Promise<RunResult> {
   const config = parseRunConfig(JSON.parse(readFileSync(required(argv, "--config"), "utf8")));
   const tasks = loadTasks(required(argv, "--tasks"), config.minTasks);
   if (argv.includes("--report-only")) {
+    checkReportIdentity(runDir, { config, tasksSha256: tasksDigest(tasks) });
     writeSummary(runDir, config, tasks, deps.log);
     return { status: "complete", ran: 0, skipped: 0, spentUsd: spentUsd(runDir) };
   }

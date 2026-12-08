@@ -48,8 +48,12 @@ Before it:
 1. Linux or macOS, with the `claude` CLI on `PATH` (`eval/write-ergonomics/clients.ts` drives it).
 2. `bun run build` in `packages/server` (the trials run `dist/cli.js`).
 3. A server config whose vault is the public evergreen corpus, already indexed, with the embedding
-   provider it was indexed with reachable (the `graph` arm embeds each query). Each trial copies the
-   config's `cacheDir` into its own directory and deletes the copy afterwards; the source is not written.
+   provider it was indexed with reachable (the `graph` arm embeds each query). The config is loaded
+   by the server's own loader before the first trial, so an invalid config or one with no usable
+   `cacheDir` stops the run there, and the source cache directory is the one the server would use (a
+   relative `cacheDir` is under the home directory; `RELIQUARY_TC_CACHE_DIR`, when set, wins). Each
+   trial copies that directory into its own, runs its server with `RELIQUARY_TC_CACHE_DIR` pinned to
+   the copy, and deletes the copy afterwards; the source is not written.
 4. A task file with at least `minTasks` (30) tasks, each with a checkable answer. **This file does not
    exist yet.** `tasks.example.json` shows the format only; its tasks are fictional.
 5. A run config. Copy `run-config.example.json`, set `model` to the model the run is meant to measure
@@ -92,8 +96,16 @@ resume. Sixty tasks in three arms at one repetition are 180 trials.
 
 `run-config.example.json` has every field. `primaryContrast` (`metric`, `arm`, `baseline`) has no
 default: it is declared in the config, written to `<run-dir>/run-config.json` before the first trial,
-and a resume with a different config, task file or client kind is refused. `metric` is `success`,
-`toolCalls` or `tokens`.
+and a resume with a different config, task file or client kind is refused. A live run also records
+a sha256 of the effective server config (the file as the server loads it, environment overrides
+included), and a resume under a different one is refused. The fingerprint covers the configuration,
+not the contents of the cache directory. `metric` is `success`, `toolCalls` or `tokens`.
+
+One invocation at a time may run trials in a run directory. The first creates `<run-dir>/run.lock`
+(its pid, host and start time) and removes it when it ends; a second one stops with an error that
+names the holder. A lock is never taken over automatically, because a holder on another host cannot
+be checked. After a crash that left the file behind, make sure that process is gone and delete
+`run.lock` by hand; the trial that was in flight is then charged its full ceiling and run again.
 
 ## Task file
 
@@ -110,7 +122,8 @@ All under `--run-dir`:
 
 | file | meaning |
 | --- | --- |
-| `run-config.json` | the config, the task file's sha256 and the client kind the run started with |
+| `run-config.json` | the config, the task file's sha256, the client kind and, for a live run, the server config fingerprint the run started with |
+| `run.lock` | present while an invocation is running trials here |
 | `trials/<task>__<arm>__r<rep>.json` | one finished trial: pass or fail, the final text, token usage per model, computed, reported and charged cost, the tools it was shown, every tool call (a `blocked` call was refused by the proxy), turns, timeout. Written once and never rewritten |
 | `started/<id>.json` | a trial that started and has no record yet. One left after a crash is moved to the ledger below on the next start |
 | `lost-attempts.jsonl` | trials that started and never recorded, each charged its full ceiling |
@@ -118,7 +131,9 @@ All under `--run-dir`:
 | `summary.json`, `summary.md` | per-arm task success, mean tool calls and mean billable tokens; every contrast paired by task with a bootstrap 95% interval and a permutation p (`eval/stats.ts`), the declared one marked primary; the leakage check; token usage per model |
 
 Stopping the process loses at most the trial in flight. Running the same command again skips every
-recorded trial. `--report-only` rewrites the two summary files from the records without running anything.
+recorded trial. `--report-only` rewrites the two summary files from the records without running
+anything; it refuses a config or task file that differs from the ones the run was started with, so a
+report cannot name a contrast that was not the declared one.
 
 ## Control-arm leakage
 

@@ -1,5 +1,7 @@
 // The run directory: the run's identity, one file per finished trial, a marker per started trial.
 // A trial is written once, atomically, and never rewritten, so a stopped run resumes from the files.
+
+import { randomUUID } from "node:crypto";
 import {
   appendFileSync,
   existsSync,
@@ -10,6 +12,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { hostname } from "node:os";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { Arm } from "./arms";
@@ -44,11 +47,13 @@ export interface TrialRecord extends TrialKey {
   finishedAt: string;
 }
 
-/** What a run directory was started as. A resume must match all three. */
+/** What a run directory was started as. A resume must match every field. */
 export interface RunIdentity {
   config: RunConfig;
   tasksSha256: string;
   client: AgentClient["kind"];
+  /** Live runs only: the client's fingerprint of the effective server config. */
+  serverConfigSha256?: string;
 }
 
 export const trialId = (k: TrialKey): string => `${k.taskId}__${k.arm}__r${k.rep}`;
@@ -57,23 +62,85 @@ const trialsDir = (runDir: string): string => join(runDir, "trials");
 const startedDir = (runDir: string): string => join(runDir, "started");
 const lostFile = (runDir: string): string => join(runDir, "lost-attempts.jsonl");
 
+const identityFile = (runDir: string): string => join(runDir, "run-config.json");
+
+/** Throw when the run directory was started with a different value for any of `expected`. */
+function assertSameRun(runDir: string, expected: Partial<RunIdentity>): void {
+  const saved = JSON.parse(readFileSync(identityFile(runDir), "utf8")) as RunIdentity;
+  const differs = Object.entries(expected).find(
+    ([key, value]) => !isDeepStrictEqual(new Map(Object.entries(saved)).get(key), value),
+  );
+  if (differs !== undefined)
+    throw new Error(
+      `${runDir} belongs to a different run (its ${differs[0]} differs): use a new --run-dir`,
+    );
+}
+
 /** Write the run's identity before any trial, or check that a resumed directory has the same one. */
 export function initRunDir(runDir: string, identity: RunIdentity): void {
   mkdirSync(trialsDir(runDir), { recursive: true });
   mkdirSync(startedDir(runDir), { recursive: true });
-  const file = join(runDir, "run-config.json");
-  if (!existsSync(file)) {
-    const body = { ...identity, createdAt: new Date().toISOString() };
-    writeFileSync(file, `${JSON.stringify(body, null, 2)}\n`);
+  if (existsSync(identityFile(runDir))) {
+    assertSameRun(runDir, identity);
     return;
   }
-  const saved = JSON.parse(readFileSync(file, "utf8")) as RunIdentity;
-  for (const key of ["config", "tasksSha256", "client"] as const) {
-    if (!isDeepStrictEqual(saved[key], identity[key]))
-      throw new Error(
-        `${runDir} belongs to a different run (its ${key} differs): use a new --run-dir`,
-      );
+  const body = { ...identity, createdAt: new Date().toISOString() };
+  writeFileSync(identityFile(runDir), `${JSON.stringify(body, null, 2)}\n`);
+}
+
+/** For a report: the supplied config and task set must be the ones the run was started with. */
+export function checkReportIdentity(
+  runDir: string,
+  expected: Pick<RunIdentity, "config" | "tasksSha256">,
+): void {
+  if (!existsSync(identityFile(runDir))) throw new Error(`${runDir} holds no run to report on`);
+  assertSameRun(runDir, { config: expected.config, tasksSha256: expected.tasksSha256 });
+}
+
+interface LockHolder {
+  pid: number;
+  host: string;
+  startedAt: string;
+  token?: string;
+}
+
+function readLock(file: string): LockHolder | undefined {
+  try {
+    return JSON.parse(readFileSync(file, "utf8")) as LockHolder;
+  } catch {
+    return undefined;
   }
+}
+
+/** Take the run directory for this process, or throw naming who holds it. One invocation at a time
+ *  may run trials in a directory: two would both pay for the same trial. A lock is never taken
+ *  over, because a holder on another host cannot be checked: after a crash, delete run.lock by hand.
+ *  Returns the release function; the lock is also released when the process exits. */
+export function acquireRunLock(runDir: string): () => void {
+  mkdirSync(runDir, { recursive: true });
+  const file = join(runDir, "run.lock");
+  const mine: LockHolder = {
+    pid: process.pid,
+    host: hostname(),
+    startedAt: new Date().toISOString(),
+    token: randomUUID(),
+  };
+  try {
+    writeFileSync(file, `${JSON.stringify(mine)}\n`, { flag: "wx" });
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+    const h = readLock(file);
+    const who = h ? `pid ${h.pid} on ${h.host} since ${h.startedAt}` : "an unreadable lock";
+    throw new Error(
+      `${runDir} is already in use by ${who}. If that process is gone, delete ${file} and run again.`,
+    );
+  }
+  const release = (): void => {
+    process.removeListener("exit", release);
+    if (readLock(file)?.token === mine.token) rmSync(file, { force: true });
+  };
+  process.once("exit", release);
+  return release;
 }
 
 export function loadRecords(runDir: string): TrialRecord[] {

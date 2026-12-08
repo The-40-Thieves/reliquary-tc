@@ -10,6 +10,7 @@ import type { AgentClient, TrialOutcome, TrialRequest } from "./client";
 import { maxPossibleCostUsd, planTrials, type RunConfig, type TrialKey } from "./config";
 import { billableTokens, chargedUsd, computeCost } from "./pricing";
 import {
+  acquireRunLock,
   initRunDir,
   loadRecords,
   markStarted,
@@ -129,9 +130,25 @@ function preflight(opts: RunOptions, remaining: number, spent: number, lost: num
   log(`maximum possible cost: ${usd(maxPossibleCostUsd(config, remaining, spent))} USD`);
 }
 
+/** Run the remaining trials of a run directory. One invocation at a time: the directory is locked
+ *  for the whole call (see acquireRunLock for what a lock left by a crash needs). */
 export function runTrials(opts: RunOptions): RunResult {
+  const release = acquireRunLock(opts.runDir);
+  try {
+    return runLocked(opts);
+  } finally {
+    release();
+  }
+}
+
+function runLocked(opts: RunOptions): RunResult {
   const { runDir, config, tasks, client, log } = opts;
-  initRunDir(runDir, { config, tasksSha256: tasksDigest(tasks), client: client.kind });
+  initRunDir(runDir, {
+    config,
+    tasksSha256: tasksDigest(tasks),
+    client: client.kind,
+    serverConfigSha256: client.fingerprint,
+  });
   const lost = settleLostAttempts(runDir, config.maxTrialUsd);
   const done = new Set(loadRecords(runDir).map((r) => r.id));
   const byId = new Map(tasks.map((t) => [t.id, t]));

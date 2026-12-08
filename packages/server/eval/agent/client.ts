@@ -42,5 +42,7 @@ export interface TrialOutcome {
 export interface AgentClient {
   /** `fake` never leaves the process; `live` spends money. Recorded on every trial. */
   readonly kind: "fake" | "live";
+  /** Live only: identifies the server configuration the trials run against. A resume must match. */
+  readonly fingerprint?: string;
   runTrial(req: TrialRequest): TrialOutcome;
 }
