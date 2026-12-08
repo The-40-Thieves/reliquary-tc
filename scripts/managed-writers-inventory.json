@@ -1,0 +1,1437 @@
+{
+  "unreviewedCeiling": 0,
+  "sites": [
+    {
+      "file": "packages/server/src/auth/key-files.ts",
+      "function": "createKeyFile",
+      "call": "fs.fchmodSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Signing-key and secret files and their directory. Every caller passes a path under the cache directory (auth-keys, server-secrets)."
+    },
+    {
+      "file": "packages/server/src/auth/key-files.ts",
+      "function": "createKeyFile",
+      "call": "fs.openSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Signing-key and secret files and their directory. Every caller passes a path under the cache directory (auth-keys, server-secrets)."
+    },
+    {
+      "file": "packages/server/src/auth/key-files.ts",
+      "function": "createKeyFile",
+      "call": "fs.writeSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Signing-key and secret files and their directory. Every caller passes a path under the cache directory (auth-keys, server-secrets)."
+    },
+    {
+      "file": "packages/server/src/auth/key-files.ts",
+      "function": "ensureKeysDir",
+      "call": "fs.fchmodSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Signing-key and secret files and their directory. Every caller passes a path under the cache directory (auth-keys, server-secrets)."
+    },
+    {
+      "file": "packages/server/src/auth/key-files.ts",
+      "function": "ensureKeysDir",
+      "call": "fs.mkdirSync",
+      "count": 3,
+      "class": "private-state",
+      "note": "Signing-key and secret files and their directory. Every caller passes a path under the cache directory (auth-keys, server-secrets)."
+    },
+    {
+      "file": "packages/server/src/auth/registry-open.ts",
+      "function": "openAuthRegistry",
+      "call": "fs.mkdirSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Creates the cache directory before opening auth.db."
+    },
+    {
+      "file": "packages/server/src/auth/registry.ts",
+      "function": "createAuthRegistry.releaseMarker",
+      "call": "fs.unlinkSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Removes a key file or registry marker under the cache directory's auth-keys folder."
+    },
+    {
+      "file": "packages/server/src/auth/registry.ts",
+      "function": "createAuthRegistry.rotateKey",
+      "call": "fs.unlinkSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Removes a key file or registry marker under the cache directory's auth-keys folder."
+    },
+    {
+      "file": "packages/server/src/auth/server-secret.ts",
+      "function": "breakLock",
+      "call": "fs.rmdirSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Per-server secret file and its lock under the cache directory's server-secrets folder."
+    },
+    {
+      "file": "packages/server/src/auth/server-secret.ts",
+      "function": "publishExclusive",
+      "call": "fs.linkSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Per-server secret file and its lock under the cache directory's server-secrets folder."
+    },
+    {
+      "file": "packages/server/src/auth/server-secret.ts",
+      "function": "removeLock",
+      "call": "fs.rmdirSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Per-server secret file and its lock under the cache directory's server-secrets folder."
+    },
+    {
+      "file": "packages/server/src/auth/server-secret.ts",
+      "function": "removeLock",
+      "call": "fs.unlinkSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Per-server secret file and its lock under the cache directory's server-secrets folder."
+    },
+    {
+      "file": "packages/server/src/auth/server-secret.ts",
+      "function": "removeTemp",
+      "call": "fs.unlinkSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Per-server secret file and its lock under the cache directory's server-secrets folder."
+    },
+    {
+      "file": "packages/server/src/auth/server-secret.ts",
+      "function": "renameOverBusy",
+      "call": "fs.renameSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Per-server secret file and its lock under the cache directory's server-secrets folder."
+    },
+    {
+      "file": "packages/server/src/auth/server-secret.ts",
+      "function": "settleHeld",
+      "call": "fs.linkSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Per-server secret file and its lock under the cache directory's server-secrets folder."
+    },
+    {
+      "file": "packages/server/src/auth/server-secret.ts",
+      "function": "takeOver",
+      "call": "fs.openSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Per-server secret file and its lock under the cache directory's server-secrets folder."
+    },
+    {
+      "file": "packages/server/src/auth/server-secret.ts",
+      "function": "takeOver",
+      "call": "fs.rmdirSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Per-server secret file and its lock under the cache directory's server-secrets folder."
+    },
+    {
+      "file": "packages/server/src/auth/server-secret.ts",
+      "function": "takeOver",
+      "call": "fs.unlinkSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Per-server secret file and its lock under the cache directory's server-secrets folder."
+    },
+    {
+      "file": "packages/server/src/auth/server-secret.ts",
+      "function": "tryAcquire",
+      "call": "fs.mkdirSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Per-server secret file and its lock under the cache directory's server-secrets folder."
+    },
+    {
+      "file": "packages/server/src/auth/server-secret.ts",
+      "function": "tryAcquire",
+      "call": "fs.rmdirSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Per-server secret file and its lock under the cache directory's server-secrets folder."
+    },
+    {
+      "file": "packages/server/src/cli/commands/activation-recompute.ts",
+      "function": "run_activation_recompute",
+      "call": "fs.mkdirSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Creates the cache directory before opening a database in it."
+    },
+    {
+      "file": "packages/server/src/cli/commands/auth-as-clients.ts",
+      "function": "runAuthAsClients",
+      "call": "fs.mkdirSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Creates the cache directory before opening oauth.db. The auth command is allowed in a marked runtime."
+    },
+    {
+      "file": "packages/server/src/cli/commands/auth-as-grants.ts",
+      "function": "runAuthAsGrants",
+      "call": "fs.mkdirSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Creates the cache directory before opening oauth.db. The auth command is allowed in a marked runtime."
+    },
+    {
+      "file": "packages/server/src/cli/commands/auth-as-reset.ts",
+      "function": "runAuthAsResetCredentials",
+      "call": "fs.mkdirSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Creates the cache directory before opening oauth.db. The auth command is allowed in a marked runtime."
+    },
+    {
+      "file": "packages/server/src/cli/commands/auth-as-reviewers.ts",
+      "function": "runAuthAsReviewers",
+      "call": "fs.mkdirSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Creates the cache directory before opening oauth.db. The auth command is allowed in a marked runtime."
+    },
+    {
+      "file": "packages/server/src/cli/commands/auth-as-vaults.ts",
+      "function": "runAuthAsVaults",
+      "call": "fs.mkdirSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Creates the cache directory before opening oauth.db. The auth command is allowed in a marked runtime."
+    },
+    {
+      "file": "packages/server/src/cli/commands/auth-as.ts",
+      "function": "runAuthAsSetPassword",
+      "call": "fs.mkdirSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Creates the cache directory before opening oauth.db. The auth command is allowed in a marked runtime."
+    },
+    {
+      "file": "packages/server/src/cli/commands/auth-audit.ts",
+      "function": "auditAuthEvent",
+      "call": "fs.mkdirSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Creates the cache directory before opening cache.db. The HTTP transport also calls this from the server process."
+    },
+    {
+      "file": "packages/server/src/cli/commands/citation-infer.ts",
+      "function": "run_citation_infer",
+      "call": "fs.mkdirSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Creates the cache directory before opening a database in it."
+    },
+    {
+      "file": "packages/server/src/cli/commands/cluster.ts",
+      "function": "run_cluster",
+      "call": "fs.mkdirSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Creates the cache directory before opening a database in it."
+    },
+    {
+      "file": "packages/server/src/cli/commands/compact.ts",
+      "function": "compactOneDatabase",
+      "call": "fs.mkdirSync",
+      "count": 1,
+      "class": "cli-only",
+      "note": "compact command, --into directory named by the operator; a marked runtime refuses this command (cli/managed-review-cli.ts)."
+    },
+    {
+      "file": "packages/server/src/cli/commands/compact.ts",
+      "function": "run_compact",
+      "call": "fs.writeFileSync",
+      "count": 1,
+      "class": "cli-only",
+      "note": "Report file at a path the operator names; a marked runtime refuses this command (cli/managed-review-cli.ts)."
+    },
+    {
+      "file": "packages/server/src/cli/commands/consolidate.ts",
+      "function": "run_consolidate",
+      "call": "fs.mkdirSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Creates the cache directory before opening a database in it."
+    },
+    {
+      "file": "packages/server/src/cli/commands/context-export.ts",
+      "function": "run_context_export",
+      "call": "fs.mkdirSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Creates the cache directory before opening a database in it."
+    },
+    {
+      "file": "packages/server/src/cli/commands/context-export.ts",
+      "function": "run_context_export",
+      "call": "fs.writeFileSync",
+      "count": 1,
+      "class": "cli-only",
+      "note": "Report file at a path the operator names; a marked runtime refuses this command (cli/managed-review-cli.ts)."
+    },
+    {
+      "file": "packages/server/src/cli/commands/context-import.ts",
+      "function": "run_context_import",
+      "call": "fs.mkdirSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Creates the cache directory before opening a database in it."
+    },
+    {
+      "file": "packages/server/src/cli/commands/contradiction-rejudge.ts",
+      "function": "run_contradiction_rejudge",
+      "call": "fs.mkdirSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Creates the cache directory before opening a database in it."
+    },
+    {
+      "file": "packages/server/src/cli/commands/contribution-report.ts",
+      "function": "run_contribution_report",
+      "call": "fs.mkdirSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Creates the cache directory before opening a database in it."
+    },
+    {
+      "file": "packages/server/src/cli/commands/contribution-report.ts",
+      "function": "run_contribution_report",
+      "call": "fs.writeFileSync",
+      "count": 1,
+      "class": "cli-only",
+      "note": "Report file at a path the operator names; a marked runtime refuses this command (cli/managed-review-cli.ts)."
+    },
+    {
+      "file": "packages/server/src/cli/commands/densify-llm.ts",
+      "function": "run_densify_llm",
+      "call": "fs.mkdirSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Creates the cache directory before opening a database in it."
+    },
+    {
+      "file": "packages/server/src/cli/commands/elicit-mint.ts",
+      "function": "run_elicit_mint",
+      "call": "fs.mkdirSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Creates the cache directory before opening a database in it."
+    },
+    {
+      "file": "packages/server/src/cli/commands/forget.ts",
+      "function": "run_forget",
+      "call": "fs.mkdirSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Creates the cache directory before opening a database in it."
+    },
+    {
+      "file": "packages/server/src/cli/commands/gaps.ts",
+      "function": "run_gaps",
+      "call": "fs.mkdirSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Creates the cache directory before opening a database in it."
+    },
+    {
+      "file": "packages/server/src/cli/commands/gaps.ts",
+      "function": "run_gaps",
+      "call": "fs.writeFileSync",
+      "count": 1,
+      "class": "cli-only",
+      "note": "Report file at a path the operator names; a marked runtime refuses this command (cli/managed-review-cli.ts)."
+    },
+    {
+      "file": "packages/server/src/cli/commands/import-ambient.ts",
+      "function": "run_import_ambient",
+      "call": "fs.mkdirSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Creates the cache directory before opening a database in it."
+    },
+    {
+      "file": "packages/server/src/cli/commands/import-highlights.ts",
+      "function": "run_import_highlights",
+      "call": "fs.mkdirSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Creates the cache directory before opening a database in it."
+    },
+    {
+      "file": "packages/server/src/cli/commands/index.ts",
+      "function": "run_index",
+      "call": "fs.mkdirSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Creates the cache directory before opening a database in it."
+    },
+    {
+      "file": "packages/server/src/cli/commands/memory-import.ts",
+      "function": "run_memory_import",
+      "call": "fs.mkdirSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Creates the cache directory before opening a database in it."
+    },
+    {
+      "file": "packages/server/src/cli/commands/metrics.ts",
+      "function": "run_metrics",
+      "call": "fs.mkdirSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Creates the cache directory before opening a database in it."
+    },
+    {
+      "file": "packages/server/src/cli/commands/metrics.ts",
+      "function": "run_metrics",
+      "call": "fs.writeFileSync",
+      "count": 1,
+      "class": "cli-only",
+      "note": "Report file at a path the operator names; a marked runtime refuses this command (cli/managed-review-cli.ts)."
+    },
+    {
+      "file": "packages/server/src/cli/commands/note-quality.ts",
+      "function": "run_note_quality",
+      "call": "fs.mkdirSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Creates the cache directory before opening a database in it."
+    },
+    {
+      "file": "packages/server/src/cli/commands/prefetch.ts",
+      "function": "run_prefetch",
+      "call": "fs.mkdirSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Creates the cache directory before opening a database in it."
+    },
+    {
+      "file": "packages/server/src/cli/commands/reflect.ts",
+      "function": "run_reflect",
+      "call": "fs.mkdirSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Creates the cache directory before opening a database in it."
+    },
+    {
+      "file": "packages/server/src/cli/commands/telemetry.ts",
+      "function": "run_telemetry",
+      "call": "fs.mkdirSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Creates the cache directory before opening a database in it."
+    },
+    {
+      "file": "packages/server/src/cli/plugin-install.ts",
+      "function": "installPlugin",
+      "call": "fs.mkdirSync",
+      "count": 1,
+      "class": "cli-only",
+      "note": "plugin-install command; a marked runtime refuses this command (cli/managed-review-cli.ts). It writes the companion plugin into a vault's .obsidian/plugins folder."
+    },
+    {
+      "file": "packages/server/src/cli/plugin-install.ts",
+      "function": "installPlugin",
+      "call": "fs.writeFileSync",
+      "count": 2,
+      "class": "cli-only",
+      "note": "plugin-install command; a marked runtime refuses this command (cli/managed-review-cli.ts). It writes the companion plugin into a vault's .obsidian/plugins folder."
+    },
+    {
+      "file": "packages/server/src/cli/setup/write.ts",
+      "function": "backupExistingFile",
+      "call": "fs.openSync",
+      "count": 1,
+      "class": "host-config",
+      "note": "Config file writer for the setup command and for the first-run fallback of serve (cli/setup/first-run-fallback.ts). The fallback runs before the marked config check when no config path is given. The target is the config file path, its backup and temp names."
+    },
+    {
+      "file": "packages/server/src/cli/setup/write.ts",
+      "function": "backupExistingFile",
+      "call": "fs.writeSync",
+      "count": 1,
+      "class": "host-config",
+      "note": "Config file writer for the setup command and for the first-run fallback of serve (cli/setup/first-run-fallback.ts). The fallback runs before the marked config check when no config path is given. The target is the config file path, its backup and temp names."
+    },
+    {
+      "file": "packages/server/src/cli/setup/write.ts",
+      "function": "copyOverInPlace",
+      "call": "fs.fchmodSync",
+      "count": 1,
+      "class": "host-config",
+      "note": "Config file writer for the setup command and for the first-run fallback of serve (cli/setup/first-run-fallback.ts). The fallback runs before the marked config check when no config path is given. The target is the config file path, its backup and temp names."
+    },
+    {
+      "file": "packages/server/src/cli/setup/write.ts",
+      "function": "copyOverInPlace",
+      "call": "fs.openSync",
+      "count": 1,
+      "class": "host-config",
+      "note": "Config file writer for the setup command and for the first-run fallback of serve (cli/setup/first-run-fallback.ts). The fallback runs before the marked config check when no config path is given. The target is the config file path, its backup and temp names."
+    },
+    {
+      "file": "packages/server/src/cli/setup/write.ts",
+      "function": "copyOverInPlace",
+      "call": "fs.writeSync",
+      "count": 1,
+      "class": "host-config",
+      "note": "Config file writer for the setup command and for the first-run fallback of serve (cli/setup/first-run-fallback.ts). The fallback runs before the marked config check when no config path is given. The target is the config file path, its backup and temp names."
+    },
+    {
+      "file": "packages/server/src/cli/setup/write.ts",
+      "function": "finalizeExclusiveCreate",
+      "call": "fs.linkSync",
+      "count": 1,
+      "class": "host-config",
+      "note": "Config file writer for the setup command and for the first-run fallback of serve (cli/setup/first-run-fallback.ts). The fallback runs before the marked config check when no config path is given. The target is the config file path, its backup and temp names."
+    },
+    {
+      "file": "packages/server/src/cli/setup/write.ts",
+      "function": "finalizeExclusiveCreate",
+      "call": "fs.openSync",
+      "count": 2,
+      "class": "host-config",
+      "note": "Config file writer for the setup command and for the first-run fallback of serve (cli/setup/first-run-fallback.ts). The fallback runs before the marked config check when no config path is given. The target is the config file path, its backup and temp names."
+    },
+    {
+      "file": "packages/server/src/cli/setup/write.ts",
+      "function": "finalizeExclusiveCreate",
+      "call": "fs.renameSync",
+      "count": 1,
+      "class": "host-config",
+      "note": "Config file writer for the setup command and for the first-run fallback of serve (cli/setup/first-run-fallback.ts). The fallback runs before the marked config check when no config path is given. The target is the config file path, its backup and temp names."
+    },
+    {
+      "file": "packages/server/src/cli/setup/write.ts",
+      "function": "finalizeExclusiveCreate",
+      "call": "fs.unlinkSync",
+      "count": 5,
+      "class": "host-config",
+      "note": "Config file writer for the setup command and for the first-run fallback of serve (cli/setup/first-run-fallback.ts). The fallback runs before the marked config check when no config path is given. The target is the config file path, its backup and temp names."
+    },
+    {
+      "file": "packages/server/src/cli/setup/write.ts",
+      "function": "finalizeExclusiveCreate",
+      "call": "fs.writeSync",
+      "count": 2,
+      "class": "host-config",
+      "note": "Config file writer for the setup command and for the first-run fallback of serve (cli/setup/first-run-fallback.ts). The fallback runs before the marked config check when no config path is given. The target is the config file path, its backup and temp names."
+    },
+    {
+      "file": "packages/server/src/cli/setup/write.ts",
+      "function": "finalizeForceWrite",
+      "call": "fs.chmodSync",
+      "count": 1,
+      "class": "host-config",
+      "note": "Config file writer for the setup command and for the first-run fallback of serve (cli/setup/first-run-fallback.ts). The fallback runs before the marked config check when no config path is given. The target is the config file path, its backup and temp names."
+    },
+    {
+      "file": "packages/server/src/cli/setup/write.ts",
+      "function": "finalizeForceWrite",
+      "call": "fs.renameSync",
+      "count": 1,
+      "class": "host-config",
+      "note": "Config file writer for the setup command and for the first-run fallback of serve (cli/setup/first-run-fallback.ts). The fallback runs before the marked config check when no config path is given. The target is the config file path, its backup and temp names."
+    },
+    {
+      "file": "packages/server/src/cli/setup/write.ts",
+      "function": "finalizeForceWrite",
+      "call": "fs.unlinkSync",
+      "count": 1,
+      "class": "host-config",
+      "note": "Config file writer for the setup command and for the first-run fallback of serve (cli/setup/first-run-fallback.ts). The fallback runs before the marked config check when no config path is given. The target is the config file path, its backup and temp names."
+    },
+    {
+      "file": "packages/server/src/cli/setup/write.ts",
+      "function": "writeSetupConfig",
+      "call": "fs.chmodSync",
+      "count": 1,
+      "class": "host-config",
+      "note": "Config file writer for the setup command and for the first-run fallback of serve (cli/setup/first-run-fallback.ts). The fallback runs before the marked config check when no config path is given. The target is the config file path, its backup and temp names."
+    },
+    {
+      "file": "packages/server/src/cli/setup/write.ts",
+      "function": "writeSetupConfig",
+      "call": "fs.mkdirSync",
+      "count": 1,
+      "class": "host-config",
+      "note": "Config file writer for the setup command and for the first-run fallback of serve (cli/setup/first-run-fallback.ts). The fallback runs before the marked config check when no config path is given. The target is the config file path, its backup and temp names."
+    },
+    {
+      "file": "packages/server/src/cli/setup/write.ts",
+      "function": "writeSetupConfig",
+      "call": "fs.unlinkSync",
+      "count": 2,
+      "class": "host-config",
+      "note": "Config file writer for the setup command and for the first-run fallback of serve (cli/setup/first-run-fallback.ts). The fallback runs before the marked config check when no config path is given. The target is the config file path, its backup and temp names."
+    },
+    {
+      "file": "packages/server/src/cli/setup/write.ts",
+      "function": "writeTempFile",
+      "call": "fs.openSync",
+      "count": 1,
+      "class": "host-config",
+      "note": "Config file writer for the setup command and for the first-run fallback of serve (cli/setup/first-run-fallback.ts). The fallback runs before the marked config check when no config path is given. The target is the config file path, its backup and temp names."
+    },
+    {
+      "file": "packages/server/src/cli/setup/write.ts",
+      "function": "writeTempFile",
+      "call": "fs.unlinkSync",
+      "count": 1,
+      "class": "host-config",
+      "note": "Config file writer for the setup command and for the first-run fallback of serve (cli/setup/first-run-fallback.ts). The fallback runs before the marked config check when no config path is given. The target is the config file path, its backup and temp names."
+    },
+    {
+      "file": "packages/server/src/cli/setup/write.ts",
+      "function": "writeTempFile",
+      "call": "fs.writeSync",
+      "count": 1,
+      "class": "host-config",
+      "note": "Config file writer for the setup command and for the first-run fallback of serve (cli/setup/first-run-fallback.ts). The fallback runs before the marked config check when no config path is given. The target is the config file path, its backup and temp names."
+    },
+    {
+      "file": "packages/server/src/cli/setup/write.ts",
+      "function": "writeTextFileAtomic",
+      "call": "fs.chmodSync",
+      "count": 1,
+      "class": "host-config",
+      "note": "Config file writer for the setup command and for the first-run fallback of serve (cli/setup/first-run-fallback.ts). The fallback runs before the marked config check when no config path is given. The target is the config file path, its backup and temp names."
+    },
+    {
+      "file": "packages/server/src/cli/setup/write.ts",
+      "function": "writeTextFileAtomic",
+      "call": "fs.mkdirSync",
+      "count": 1,
+      "class": "host-config",
+      "note": "Config file writer for the setup command and for the first-run fallback of serve (cli/setup/first-run-fallback.ts). The fallback runs before the marked config check when no config path is given. The target is the config file path, its backup and temp names."
+    },
+    {
+      "file": "packages/server/src/cli/setup/write.ts",
+      "function": "writeTextFileAtomic",
+      "call": "fs.unlinkSync",
+      "count": 1,
+      "class": "host-config",
+      "note": "Config file writer for the setup command and for the first-run fallback of serve (cli/setup/first-run-fallback.ts). The fallback runs before the marked config check when no config path is given. The target is the config file path, its backup and temp names."
+    },
+    {
+      "file": "packages/server/src/db/bun-sqlite.ts",
+      "function": "useEmbeddedSqlite",
+      "call": "fs.chmodSync",
+      "count": 2,
+      "class": "temp",
+      "note": "Unpacks the embedded SQLite library into a fresh directory under the OS temp directory (macOS compiled binary only)."
+    },
+    {
+      "file": "packages/server/src/db/bun-sqlite.ts",
+      "function": "useEmbeddedSqlite",
+      "call": "fs.mkdtempSync",
+      "count": 1,
+      "class": "temp",
+      "note": "Unpacks the embedded SQLite library into a fresh directory under the OS temp directory (macOS compiled binary only)."
+    },
+    {
+      "file": "packages/server/src/db/bun-sqlite.ts",
+      "function": "useEmbeddedSqlite",
+      "call": "fs.rmSync",
+      "count": 1,
+      "class": "temp",
+      "note": "Unpacks the embedded SQLite library into a fresh directory under the OS temp directory (macOS compiled binary only)."
+    },
+    {
+      "file": "packages/server/src/db/bun-sqlite.ts",
+      "function": "useEmbeddedSqlite",
+      "call": "fs.writeFileSync",
+      "count": 1,
+      "class": "temp",
+      "note": "Unpacks the embedded SQLite library into a fresh directory under the OS temp directory (macOS compiled binary only)."
+    },
+    {
+      "file": "packages/server/src/db/open.ts",
+      "function": "createOwnerOnly",
+      "call": "fs.openSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Creates or tightens a database file. The only caller, openConfiguredDatabase, joins the name to the cache directory."
+    },
+    {
+      "file": "packages/server/src/db/open.ts",
+      "function": "tightenByPath",
+      "call": "fs.chmodSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Creates or tightens a database file. The only caller, openConfiguredDatabase, joins the name to the cache directory."
+    },
+    {
+      "file": "packages/server/src/embeddings/embedded-runtime.ts",
+      "function": "extractEmbeddedRuntime",
+      "call": "fs.chmodSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Unpacks the embedded inference runtime into the cache directory's runtime folder."
+    },
+    {
+      "file": "packages/server/src/embeddings/embedded-runtime.ts",
+      "function": "extractEmbeddedRuntime",
+      "call": "fs.mkdirSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Unpacks the embedded inference runtime into the cache directory's runtime folder."
+    },
+    {
+      "file": "packages/server/src/embeddings/embedded-runtime.ts",
+      "function": "extractEmbeddedRuntime",
+      "call": "fs.renameSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Unpacks the embedded inference runtime into the cache directory's runtime folder."
+    },
+    {
+      "file": "packages/server/src/embeddings/embedded-runtime.ts",
+      "function": "extractEmbeddedRuntime",
+      "call": "fs.writeFileSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Unpacks the embedded inference runtime into the cache directory's runtime folder."
+    },
+    {
+      "file": "packages/server/src/experiential/forget.ts",
+      "function": "forgetNote",
+      "call": "fs.rmSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Removes prewarm files that mention a forgotten note. Only the forget CLI command calls forgetNote, and it passes the cache directory."
+    },
+    {
+      "file": "packages/server/src/git-sync/boot.ts",
+      "function": "bootGitSync",
+      "call": "fs/promises.mkdtemp",
+      "count": 1,
+      "class": "cli-only",
+      "note": "Only the git-sync launcher command reaches this code, and a marked runtime refuses this command (cli/managed-review-cli.ts); the command also refuses the marker itself. It writes the vault working tree and the git-sync state directory."
+    },
+    {
+      "file": "packages/server/src/git-sync/boot.ts",
+      "function": "cloneDirectlyIntoEmptyTree",
+      "call": "fs/promises.rm",
+      "count": 2,
+      "class": "cli-only",
+      "note": "Only the git-sync launcher command reaches this code, and a marked runtime refuses this command (cli/managed-review-cli.ts); the command also refuses the marker itself. It writes the vault working tree and the git-sync state directory."
+    },
+    {
+      "file": "packages/server/src/git-sync/boot.ts",
+      "function": "cloneDirectlyIntoEmptyTree",
+      "call": "fs/promises.rmdir",
+      "count": 1,
+      "class": "cli-only",
+      "note": "Only the git-sync launcher command reaches this code, and a marked runtime refuses this command (cli/managed-review-cli.ts); the command also refuses the marker itself. It writes the vault working tree and the git-sync state directory."
+    },
+    {
+      "file": "packages/server/src/git-sync/boot.ts",
+      "function": "cloneIntoEmptyTree",
+      "call": "fs/promises.mkdir",
+      "count": 1,
+      "class": "cli-only",
+      "note": "Only the git-sync launcher command reaches this code, and a marked runtime refuses this command (cli/managed-review-cli.ts); the command also refuses the marker itself. It writes the vault working tree and the git-sync state directory."
+    },
+    {
+      "file": "packages/server/src/git-sync/boot.ts",
+      "function": "cloneIntoEmptyTree",
+      "call": "fs/promises.rename",
+      "count": 2,
+      "class": "cli-only",
+      "note": "Only the git-sync launcher command reaches this code, and a marked runtime refuses this command (cli/managed-review-cli.ts); the command also refuses the marker itself. It writes the vault working tree and the git-sync state directory."
+    },
+    {
+      "file": "packages/server/src/git-sync/boot.ts",
+      "function": "cloneIntoEmptyTree",
+      "call": "fs/promises.rm",
+      "count": 2,
+      "class": "cli-only",
+      "note": "Only the git-sync launcher command reaches this code, and a marked runtime refuses this command (cli/managed-review-cli.ts); the command also refuses the marker itself. It writes the vault working tree and the git-sync state directory."
+    },
+    {
+      "file": "packages/server/src/git-sync/boot.ts",
+      "function": "ensureVaultDirectory",
+      "call": "fs/promises.mkdir",
+      "count": 1,
+      "class": "cli-only",
+      "note": "Only the git-sync launcher command reaches this code, and a marked runtime refuses this command (cli/managed-review-cli.ts); the command also refuses the marker itself. It writes the vault working tree and the git-sync state directory."
+    },
+    {
+      "file": "packages/server/src/git-sync/boot.ts",
+      "function": "installCloneTree",
+      "call": "fs/promises.rename",
+      "count": 1,
+      "class": "cli-only",
+      "note": "Only the git-sync launcher command reaches this code, and a marked runtime refuses this command (cli/managed-review-cli.ts); the command also refuses the marker itself. It writes the vault working tree and the git-sync state directory."
+    },
+    {
+      "file": "packages/server/src/git-sync/boot.ts",
+      "function": "removeEmptyDirectories",
+      "call": "fs/promises.rmdir",
+      "count": 1,
+      "class": "cli-only",
+      "note": "Only the git-sync launcher command reaches this code, and a marked runtime refuses this command (cli/managed-review-cli.ts); the command also refuses the marker itself. It writes the vault working tree and the git-sync state directory."
+    },
+    {
+      "file": "packages/server/src/git-sync/boot.ts",
+      "function": "restoreEmptyDirectories",
+      "call": "fs/promises.mkdir",
+      "count": 1,
+      "class": "cli-only",
+      "note": "Only the git-sync launcher command reaches this code, and a marked runtime refuses this command (cli/managed-review-cli.ts); the command also refuses the marker itself. It writes the vault working tree and the git-sync state directory."
+    },
+    {
+      "file": "packages/server/src/git-sync/git.ts",
+      "function": "atomicWrite",
+      "call": "fs/promises.open",
+      "count": 1,
+      "class": "cli-only",
+      "note": "Only the git-sync launcher command reaches this code, and a marked runtime refuses this command (cli/managed-review-cli.ts); the command also refuses the marker itself. It writes the vault working tree and the git-sync state directory."
+    },
+    {
+      "file": "packages/server/src/git-sync/git.ts",
+      "function": "atomicWrite",
+      "call": "fs/promises.rename",
+      "count": 1,
+      "class": "cli-only",
+      "note": "Only the git-sync launcher command reaches this code, and a marked runtime refuses this command (cli/managed-review-cli.ts); the command also refuses the marker itself. It writes the vault working tree and the git-sync state directory."
+    },
+    {
+      "file": "packages/server/src/git-sync/git.ts",
+      "function": "atomicWrite",
+      "call": "fs/promises.rm",
+      "count": 1,
+      "class": "cli-only",
+      "note": "Only the git-sync launcher command reaches this code, and a marked runtime refuses this command (cli/managed-review-cli.ts); the command also refuses the marker itself. It writes the vault working tree and the git-sync state directory."
+    },
+    {
+      "file": "packages/server/src/git-sync/git.ts",
+      "function": "prepareCredentialFiles",
+      "call": "fs/promises.chmod",
+      "count": 1,
+      "class": "cli-only",
+      "note": "Only the git-sync launcher command reaches this code, and a marked runtime refuses this command (cli/managed-review-cli.ts); the command also refuses the marker itself. It writes the vault working tree and the git-sync state directory."
+    },
+    {
+      "file": "packages/server/src/git-sync/git.ts",
+      "function": "prepareCredentialFiles",
+      "call": "fs/promises.mkdir",
+      "count": 1,
+      "class": "cli-only",
+      "note": "Only the git-sync launcher command reaches this code, and a marked runtime refuses this command (cli/managed-review-cli.ts); the command also refuses the marker itself. It writes the vault working tree and the git-sync state directory."
+    },
+    {
+      "file": "packages/server/src/git-sync/status.ts",
+      "function": "StatusStore.initialize",
+      "call": "fs/promises.mkdir",
+      "count": 1,
+      "class": "cli-only",
+      "note": "Only the git-sync launcher command reaches this code, and a marked runtime refuses this command (cli/managed-review-cli.ts); the command also refuses the marker itself. It writes the vault working tree and the git-sync state directory."
+    },
+    {
+      "file": "packages/server/src/morgiana/emitter.ts",
+      "function": "MorgianaEmitter.write",
+      "call": "fs.appendFileSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Event spool append under the cache directory, one folder per vault id."
+    },
+    {
+      "file": "packages/server/src/morgiana/emitter.ts",
+      "function": "MorgianaEmitter.write",
+      "call": "fs.mkdirSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Event spool append under the cache directory, one folder per vault id."
+    },
+    {
+      "file": "packages/server/src/morgiana/spool-sweep.ts",
+      "function": "remove",
+      "call": "fs.rmSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Retention for the event spool under the cache directory."
+    },
+    {
+      "file": "packages/server/src/runtime/capture-first-run-notice.ts",
+      "function": "markCaptureNoticeShown",
+      "call": "fs.writeFileSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "One marker file in the cache directory."
+    },
+    {
+      "file": "packages/server/src/runtime/maintenance.ts",
+      "function": "sweepTraceFiles",
+      "call": "fs.rmSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Trace retention, cache arm only: this call runs when the trace directory has no vault. The vault arm calls hardDelete, which is inventoried in notes-io."
+    },
+    {
+      "file": "packages/server/src/runtime/stores.ts",
+      "function": "wireStores",
+      "call": "fs.mkdirSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Creates the cache directory at startup."
+    },
+    {
+      "file": "packages/server/src/runtime/vault-lock.ts",
+      "function": "withBootstrapBarrier",
+      "call": "fs.mkdirSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Lock status file and bootstrap barrier in the cache directory."
+    },
+    {
+      "file": "packages/server/src/runtime/vault-lock.ts",
+      "function": "writeStatusFile",
+      "call": "fs.writeFileSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Lock status file and bootstrap barrier in the cache directory."
+    },
+    {
+      "file": "packages/server/src/search/index-exclusion.ts",
+      "function": "persistLastGood",
+      "call": "fs.mkdirSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Last-good index exclusion state under the cache directory's index-exclusions folder."
+    },
+    {
+      "file": "packages/server/src/search/index-exclusion.ts",
+      "function": "persistLastGood",
+      "call": "fs.renameSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Last-good index exclusion state under the cache directory's index-exclusions folder."
+    },
+    {
+      "file": "packages/server/src/search/index-exclusion.ts",
+      "function": "persistLastGood",
+      "call": "fs.unlinkSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Last-good index exclusion state under the cache directory's index-exclusions folder."
+    },
+    {
+      "file": "packages/server/src/search/index-exclusion.ts",
+      "function": "persistLastGood",
+      "call": "fs.writeFileSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Last-good index exclusion state under the cache directory's index-exclusions folder."
+    },
+    {
+      "file": "packages/server/src/search/prefetch.ts",
+      "function": "writePrewarm",
+      "call": "fs.mkdirSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Prewarm cache file. Callers build the path with prewarmPathFor, under the cache directory."
+    },
+    {
+      "file": "packages/server/src/search/prefetch.ts",
+      "function": "writePrewarm",
+      "call": "fs.renameSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Prewarm cache file. Callers build the path with prewarmPathFor, under the cache directory."
+    },
+    {
+      "file": "packages/server/src/search/prefetch.ts",
+      "function": "writePrewarm",
+      "call": "fs.rmSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Prewarm cache file. Callers build the path with prewarmPathFor, under the cache directory."
+    },
+    {
+      "file": "packages/server/src/search/prefetch.ts",
+      "function": "writePrewarm",
+      "call": "fs.writeFileSync",
+      "count": 2,
+      "class": "private-state",
+      "note": "Prewarm cache file. Callers build the path with prewarmPathFor, under the cache directory."
+    },
+    {
+      "file": "packages/server/src/search/vec.ts",
+      "function": "materializeEmbeddedVec",
+      "call": "fs.chmodSync",
+      "count": 2,
+      "class": "temp",
+      "note": "Unpacks the embedded vector extension into a fresh directory under the OS temp directory."
+    },
+    {
+      "file": "packages/server/src/search/vec.ts",
+      "function": "materializeEmbeddedVec",
+      "call": "fs.mkdtempSync",
+      "count": 1,
+      "class": "temp",
+      "note": "Unpacks the embedded vector extension into a fresh directory under the OS temp directory."
+    },
+    {
+      "file": "packages/server/src/search/vec.ts",
+      "function": "materializeEmbeddedVec",
+      "call": "fs.rmSync",
+      "count": 1,
+      "class": "temp",
+      "note": "Unpacks the embedded vector extension into a fresh directory under the OS temp directory."
+    },
+    {
+      "file": "packages/server/src/search/vec.ts",
+      "function": "materializeEmbeddedVec",
+      "call": "fs.writeFileSync",
+      "count": 1,
+      "class": "temp",
+      "note": "Unpacks the embedded vector extension into a fresh directory under the OS temp directory."
+    },
+    {
+      "file": "packages/server/src/transports/vault-sync-webhook.ts",
+      "function": "prepareStateDir",
+      "call": "fs/promises.chmod",
+      "count": 1,
+      "class": "marked-refused",
+      "note": "The route is mounted only when the git-sync webhook secret variable is set, and marked startup refuses that variable (runtime/managed-review-config.ts). It writes a trigger file in the git-sync state directory."
+    },
+    {
+      "file": "packages/server/src/transports/vault-sync-webhook.ts",
+      "function": "prepareStateDir",
+      "call": "fs/promises.mkdir",
+      "count": 1,
+      "class": "marked-refused",
+      "note": "The route is mounted only when the git-sync webhook secret variable is set, and marked startup refuses that variable (runtime/managed-review-config.ts). It writes a trigger file in the git-sync state directory."
+    },
+    {
+      "file": "packages/server/src/transports/vault-sync-webhook.ts",
+      "function": "touchTrigger",
+      "call": "fs/promises.open",
+      "count": 1,
+      "class": "marked-refused",
+      "note": "The route is mounted only when the git-sync webhook secret variable is set, and marked startup refuses that variable (runtime/managed-review-config.ts). It writes a trigger file in the git-sync state directory."
+    },
+    {
+      "file": "packages/server/src/util/daemon-memory-history.ts",
+      "function": "recordMemoryPeak",
+      "call": "fs.renameSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Memory peak history file in the cache directory."
+    },
+    {
+      "file": "packages/server/src/util/daemon-memory-history.ts",
+      "function": "recordMemoryPeak",
+      "call": "fs.unlinkSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Memory peak history file in the cache directory."
+    },
+    {
+      "file": "packages/server/src/util/daemon-memory-history.ts",
+      "function": "recordMemoryPeak",
+      "call": "fs.writeFileSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Memory peak history file in the cache directory."
+    },
+    {
+      "file": "packages/server/src/vault/case-sensitivity.ts",
+      "function": "probeDir",
+      "call": "fs.rmSync",
+      "count": 1,
+      "class": "vault-guarded",
+      "guard": ["packages/server/src/vault/case-sensitivity.ts#probeDir"],
+      "note": "Case probe file, created and removed inside the vault root. The guard call is in the same function."
+    },
+    {
+      "file": "packages/server/src/vault/case-sensitivity.ts",
+      "function": "probeDir",
+      "call": "fs.writeFileSync",
+      "count": 1,
+      "class": "vault-guarded",
+      "guard": ["packages/server/src/vault/case-sensitivity.ts#probeDir"],
+      "note": "Case probe file, created and removed inside the vault root. The guard call is in the same function."
+    },
+    {
+      "file": "packages/server/src/vault/ensure-root.ts",
+      "function": "ensureEnvVaultRoot",
+      "call": "fs.mkdirSync",
+      "count": 1,
+      "class": "vault-guarded",
+      "guard": ["packages/server/src/vault/ensure-root.ts#ensureEnvVaultRoot"],
+      "note": "Creates the vault root directory itself. The guard call is in the same function."
+    },
+    {
+      "file": "packages/server/src/vault/native-io.ts",
+      "function": "loadNativeIo",
+      "call": "native.safeRenameNoReplace",
+      "count": 1,
+      "class": "binding-only",
+      "note": "The loader copies the native primitive onto the nativeIo object. It does not call it."
+    },
+    {
+      "file": "packages/server/src/vault/native-io.ts",
+      "function": "loadNativeIo",
+      "call": "native.safeRmdir",
+      "count": 1,
+      "class": "binding-only",
+      "note": "The loader copies the native primitive onto the nativeIo object. It does not call it."
+    },
+    {
+      "file": "packages/server/src/vault/native-io.ts",
+      "function": "loadNativeIo",
+      "call": "native.safeUnlink",
+      "count": 1,
+      "class": "binding-only",
+      "note": "The loader copies the native primitive onto the nativeIo object. It does not call it."
+    },
+    {
+      "file": "packages/server/src/vault/native-io.ts",
+      "function": "loadNativeIo",
+      "call": "native.safeWriteNoteAtomic",
+      "count": 1,
+      "class": "binding-only",
+      "note": "The loader copies the native primitive onto the nativeIo object. It does not call it."
+    },
+    {
+      "file": "packages/server/src/vault/native-io.ts",
+      "function": "loadNativeIo",
+      "call": "native.safeWriteNoteExclusive",
+      "count": 1,
+      "class": "binding-only",
+      "note": "The loader copies the native primitive onto the nativeIo object. It does not call it."
+    },
+    {
+      "file": "packages/server/src/vault/no-follow-walk.ts",
+      "function": "walkDirectoriesNoFollow",
+      "call": "fs.mkdirSync",
+      "count": 1,
+      "class": "vault-guarded",
+      "guard": ["packages/server/src/vault/notes-io.ts#ensureDirNoFollow"],
+      "note": "Creates a missing vault directory. Only ensureDirNoFollow passes create: true, and it calls the guard first; the read path passes create: false."
+    },
+    {
+      "file": "packages/server/src/vault/notes-io.ts",
+      "function": "commitNoReplace",
+      "call": "fs.linkSync",
+      "count": 1,
+      "class": "vault-guarded",
+      "guard": [
+        "packages/server/src/vault/notes-io.ts#writeFileAtomic",
+        "packages/server/src/vault/notes-io.ts#stageNoteWrite.commit"
+      ],
+      "note": "No-replace commit of a staged note. File-private; called by writeFileAtomic and by the commit of stageNoteWrite, which both call the guard."
+    },
+    {
+      "file": "packages/server/src/vault/notes-io.ts",
+      "function": "commitNoReplace",
+      "call": "fs.openSync",
+      "count": 1,
+      "class": "vault-guarded",
+      "guard": [
+        "packages/server/src/vault/notes-io.ts#writeFileAtomic",
+        "packages/server/src/vault/notes-io.ts#stageNoteWrite.commit"
+      ],
+      "note": "No-replace commit of a staged note. File-private; called by writeFileAtomic and by the commit of stageNoteWrite, which both call the guard."
+    },
+    {
+      "file": "packages/server/src/vault/notes-io.ts",
+      "function": "commitNoReplace",
+      "call": "fs.renameSync",
+      "count": 1,
+      "class": "vault-guarded",
+      "guard": [
+        "packages/server/src/vault/notes-io.ts#writeFileAtomic",
+        "packages/server/src/vault/notes-io.ts#stageNoteWrite.commit"
+      ],
+      "note": "No-replace commit of a staged note. File-private; called by writeFileAtomic and by the commit of stageNoteWrite, which both call the guard."
+    },
+    {
+      "file": "packages/server/src/vault/notes-io.ts",
+      "function": "commitNoReplace",
+      "call": "fs.unlinkSync",
+      "count": 4,
+      "class": "vault-guarded",
+      "guard": [
+        "packages/server/src/vault/notes-io.ts#writeFileAtomic",
+        "packages/server/src/vault/notes-io.ts#stageNoteWrite.commit"
+      ],
+      "note": "No-replace commit of a staged note. File-private; called by writeFileAtomic and by the commit of stageNoteWrite, which both call the guard."
+    },
+    {
+      "file": "packages/server/src/vault/notes-io.ts",
+      "function": "copyExclusiveThenUnlink",
+      "call": "fs.openSync",
+      "count": 1,
+      "class": "vault-guarded",
+      "guard": ["packages/server/src/vault/notes-io.ts#moveNoReplace"],
+      "note": "Copy fallback of a note move. File-private; called only by moveNoReplace, which calls the guard."
+    },
+    {
+      "file": "packages/server/src/vault/notes-io.ts",
+      "function": "copyExclusiveThenUnlink",
+      "call": "fs.unlinkSync",
+      "count": 2,
+      "class": "vault-guarded",
+      "guard": ["packages/server/src/vault/notes-io.ts#moveNoReplace"],
+      "note": "Copy fallback of a note move. File-private; called only by moveNoReplace, which calls the guard."
+    },
+    {
+      "file": "packages/server/src/vault/notes-io.ts",
+      "function": "hardDelete",
+      "call": "fs.rmSync",
+      "count": 1,
+      "class": "vault-guarded",
+      "guard": ["packages/server/src/vault/notes-io.ts#hardDelete"],
+      "note": "Note delete. The guard call opens the function."
+    },
+    {
+      "file": "packages/server/src/vault/notes-io.ts",
+      "function": "hardDelete",
+      "call": "native.safeUnlink",
+      "count": 1,
+      "class": "vault-guarded",
+      "guard": ["packages/server/src/vault/notes-io.ts#hardDelete"],
+      "note": "Note delete. The guard call opens the function."
+    },
+    {
+      "file": "packages/server/src/vault/notes-io.ts",
+      "function": "moveNoReplace",
+      "call": "fs.linkSync",
+      "count": 1,
+      "class": "vault-guarded",
+      "guard": ["packages/server/src/vault/notes-io.ts#moveNoReplace"],
+      "note": "Note move. The guard call opens the function."
+    },
+    {
+      "file": "packages/server/src/vault/notes-io.ts",
+      "function": "moveNoReplace",
+      "call": "fs.unlinkSync",
+      "count": 2,
+      "class": "vault-guarded",
+      "guard": ["packages/server/src/vault/notes-io.ts#moveNoReplace"],
+      "note": "Note move. The guard call opens the function."
+    },
+    {
+      "file": "packages/server/src/vault/notes-io.ts",
+      "function": "moveNoReplace",
+      "call": "native.safeRenameNoReplace",
+      "count": 1,
+      "class": "vault-guarded",
+      "guard": ["packages/server/src/vault/notes-io.ts#moveNoReplace"],
+      "note": "Note move. The guard call opens the function."
+    },
+    {
+      "file": "packages/server/src/vault/notes-io.ts",
+      "function": "stageNoteWrite.commit",
+      "call": "fs.renameSync",
+      "count": 1,
+      "class": "vault-guarded",
+      "guard": ["packages/server/src/vault/notes-io.ts#stageNoteWrite.commit"],
+      "note": "Commit of a staged note write. The guard is called again at commit time."
+    },
+    {
+      "file": "packages/server/src/vault/notes-io.ts",
+      "function": "writeFileAtomic",
+      "call": "fs.renameSync",
+      "count": 1,
+      "class": "vault-guarded",
+      "guard": ["packages/server/src/vault/notes-io.ts#writeFileAtomic"],
+      "note": "Note write. The guard call opens the function."
+    },
+    {
+      "file": "packages/server/src/vault/notes-io.ts",
+      "function": "writeFileAtomic",
+      "call": "native.safeWriteNoteAtomic",
+      "count": 1,
+      "class": "vault-guarded",
+      "guard": ["packages/server/src/vault/notes-io.ts#writeFileAtomic"],
+      "note": "Note write. The guard call opens the function."
+    },
+    {
+      "file": "packages/server/src/vault/notes-io.ts",
+      "function": "writeFileAtomic",
+      "call": "native.safeWriteNoteExclusive",
+      "count": 1,
+      "class": "vault-guarded",
+      "guard": ["packages/server/src/vault/notes-io.ts#writeFileAtomic"],
+      "note": "Note write. The guard call opens the function."
+    },
+    {
+      "file": "packages/server/src/vault/temp-write.ts",
+      "function": "removeTemp",
+      "call": "fs.unlinkSync",
+      "count": 1,
+      "class": "vault-guarded",
+      "guard": [
+        "packages/server/src/vault/notes-io.ts#writeFileAtomic",
+        "packages/server/src/vault/notes-io.ts#stageNoteWrite"
+      ],
+      "note": "Best-effort removal of a staging temp file. Called only from notes-io write paths that already passed the guard."
+    },
+    {
+      "file": "packages/server/src/vault/temp-write.ts",
+      "function": "writeAll",
+      "call": "fs.writeSync",
+      "count": 1,
+      "class": "vault-guarded",
+      "guard": [
+        "packages/server/src/vault/notes-io.ts#writeFileAtomic",
+        "packages/server/src/vault/notes-io.ts#stageNoteWrite",
+        "packages/server/src/vault/notes-io.ts#moveNoReplace"
+      ],
+      "note": "Writes bytes to a descriptor that notes-io opened. Callers are writeTempFile and the copy fallback of moveNoReplace."
+    },
+    {
+      "file": "packages/server/src/vault/temp-write.ts",
+      "function": "writeTempFile",
+      "call": "fs.openSync",
+      "count": 1,
+      "class": "vault-guarded",
+      "guard": [
+        "packages/server/src/vault/notes-io.ts#writeFileAtomic",
+        "packages/server/src/vault/notes-io.ts#stageNoteWrite"
+      ],
+      "note": "Staging temp file beside the note. Called by writeFileAtomic and stageNoteWrite, which call the guard first."
+    },
+    {
+      "file": "packages/server/src/vault/write-batch.ts",
+      "function": "removeEmptyDir",
+      "call": "fs.rmdirSync",
+      "count": 1,
+      "class": "vault-guarded",
+      "guard": ["packages/server/src/vault/write-batch.ts#removeEmptyDir"],
+      "note": "Batch rollback removes a directory the batch made. The guard call opens the function."
+    },
+    {
+      "file": "packages/server/src/vault/write-batch.ts",
+      "function": "removeEmptyDir",
+      "call": "native.safeRmdir",
+      "count": 1,
+      "class": "vault-guarded",
+      "guard": ["packages/server/src/vault/write-batch.ts#removeEmptyDir"],
+      "note": "Batch rollback removes a directory the batch made. The guard call opens the function."
+    },
+    {
+      "file": "packages/server/src/workspace/rerun-sandbox-cleanup.ts",
+      "function": "defaultDeps.remove",
+      "call": "fs.rmSync",
+      "count": 1,
+      "class": "temp",
+      "note": "Session rerun sandbox under the OS temp directory: heartbeat marker and stale sandbox removal."
+    },
+    {
+      "file": "packages/server/src/workspace/rerun-sandbox-cleanup.ts",
+      "function": "startSandboxHeartbeat",
+      "call": "fs.unlinkSync",
+      "count": 1,
+      "class": "temp",
+      "note": "Session rerun sandbox under the OS temp directory: heartbeat marker and stale sandbox removal."
+    },
+    {
+      "file": "packages/server/src/workspace/rerun-sandbox-cleanup.ts",
+      "function": "startSandboxHeartbeat",
+      "call": "fs.writeFileSync",
+      "count": 1,
+      "class": "temp",
+      "note": "Session rerun sandbox under the OS temp directory: heartbeat marker and stale sandbox removal."
+    },
+    {
+      "file": "packages/server/src/workspace/rerun-sandbox-cleanup.ts",
+      "function": "sweepStaleSandboxDirs",
+      "call": "fs.rmSync",
+      "count": 1,
+      "class": "temp",
+      "note": "Session rerun sandbox under the OS temp directory: heartbeat marker and stale sandbox removal."
+    },
+    {
+      "file": "packages/server/src/workspace/rerun-sandbox-cleanup.ts",
+      "function": "touchSandboxHeartbeat",
+      "call": "fs.utimesSync",
+      "count": 1,
+      "class": "temp",
+      "note": "Session rerun sandbox under the OS temp directory: heartbeat marker and stale sandbox removal."
+    },
+    {
+      "file": "packages/server/src/workspace/rerun.ts",
+      "function": "copyTreeKeepingIdentity",
+      "call": "fs.copyFileSync",
+      "count": 1,
+      "class": "temp",
+      "note": "Session rerun sandbox under the OS temp directory: staged copies of the vault and the databases, and their disposal. A marked config must also disable the session_rerun tool, and the rerun command is refused."
+    },
+    {
+      "file": "packages/server/src/workspace/rerun.ts",
+      "function": "copyTreeKeepingIdentity",
+      "call": "fs.mkdirSync",
+      "count": 1,
+      "class": "temp",
+      "note": "Session rerun sandbox under the OS temp directory: staged copies of the vault and the databases, and their disposal. A marked config must also disable the session_rerun tool, and the rerun command is refused."
+    },
+    {
+      "file": "packages/server/src/workspace/rerun.ts",
+      "function": "safeDispose",
+      "call": "fs.rmSync",
+      "count": 1,
+      "class": "temp",
+      "note": "Session rerun sandbox under the OS temp directory: staged copies of the vault and the databases, and their disposal. A marked config must also disable the session_rerun tool, and the rerun command is refused."
+    },
+    {
+      "file": "packages/server/src/workspace/rerun.ts",
+      "function": "stageDatabase",
+      "call": "fs.cpSync",
+      "count": 1,
+      "class": "temp",
+      "note": "Session rerun sandbox under the OS temp directory: staged copies of the vault and the databases, and their disposal. A marked config must also disable the session_rerun tool, and the rerun command is refused."
+    },
+    {
+      "file": "packages/server/src/workspace/rerun.ts",
+      "function": "stageDatabase",
+      "call": "fs.mkdirSync",
+      "count": 1,
+      "class": "temp",
+      "note": "Session rerun sandbox under the OS temp directory: staged copies of the vault and the databases, and their disposal. A marked config must also disable the session_rerun tool, and the rerun command is refused."
+    },
+    {
+      "file": "packages/server/src/workspace/rerun.ts",
+      "function": "stageSandbox",
+      "call": "fs.mkdtempSync",
+      "count": 1,
+      "class": "temp",
+      "note": "Session rerun sandbox under the OS temp directory: staged copies of the vault and the databases, and their disposal. A marked config must also disable the session_rerun tool, and the rerun command is refused."
+    },
+    {
+      "file": "packages/server/src/workspace/sessions.ts",
+      "function": "appendTrace",
+      "call": "fs.appendFileSync",
+      "count": 1,
+      "class": "vault-guarded",
+      "guard": ["packages/server/src/workspace/sessions.ts#appendTrace"],
+      "note": "Session trace append. A current trace path resolves under the cache directory; a legacy trace path resolves inside the vault. The guard call opens the function."
+    },
+    {
+      "file": "packages/server/src/workspace/sessions.ts",
+      "function": "appendTrace",
+      "call": "fs.mkdirSync",
+      "count": 1,
+      "class": "vault-guarded",
+      "guard": ["packages/server/src/workspace/sessions.ts#appendTrace"],
+      "note": "Session trace append. A current trace path resolves under the cache directory; a legacy trace path resolves inside the vault. The guard call opens the function."
+    }
+  ]
+}
