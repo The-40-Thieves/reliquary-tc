@@ -25,7 +25,12 @@ export const MAX_HASH_BYTES = 256 * 1024 * 1024;
  */
 export const SYNC_HASH_BYTES = 8 * 1024 * 1024;
 
-const READ_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0);
+// Neither flag exists on Windows, where the constant is undefined at run time.
+const optional: { O_NOFOLLOW?: number; O_NONBLOCK?: number } = constants;
+const READ_FLAGS = constants.O_RDONLY | (optional.O_NOFOLLOW ?? 0);
+// A FIFO with no writer blocks a plain open forever, and here that would stop the whole event loop.
+// Non-blocking, the open returns and the descriptor check below refuses it as not a regular file.
+const SYNC_READ_FLAGS = READ_FLAGS | (optional.O_NONBLOCK ?? 0);
 
 /** True when the open file may be hashed: a regular, singly linked file that is the one `path` names. */
 function vetted(st: Stats, named: Stats): boolean {
@@ -44,7 +49,7 @@ const failed = (e: unknown): Digest => {
 function digestInOneStep(root: string, path: string, abs: string): Digest | undefined {
   let fd: number | undefined;
   try {
-    fd = openSync(abs, READ_FLAGS);
+    fd = openSync(abs, SYNC_READ_FLAGS);
     const st = fstatSync(fd);
     if (!vetted(st, statSync(resolveVaultPathChecked(root, path).abs))) return DIGEST_UNHASHABLE;
     if (st.size > SYNC_HASH_BYTES) return undefined;
