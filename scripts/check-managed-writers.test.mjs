@@ -279,8 +279,9 @@ test("Bun write APIs count", () => {
   ]);
 });
 
-test("a native write primitive counts where it is used, not where it is feature-tested", () => {
-  const source = `
+const NATIVE_CASES = {
+  "a native write primitive counts where it is used, not where it is feature-tested": {
+    source: `
     export function del(nativeIo, abs) {
       if (nativeIo?.safeUnlink) {
         nativeIo.safeUnlink(abs);
@@ -289,17 +290,12 @@ test("a native write primitive counts where it is used, not where it is feature-
       const ok = typeof nativeIo.safeRmdir === "function" && nativeIo.safeRmdir !== undefined;
       const write = ok ? nativeIo?.safeWriteNoteExclusive : nativeIo?.safeWriteNoteAtomic;
       write(abs);
-    }`;
-  assert.deepEqual(calls(source), [
-    "del:native.safeUnlink",
-    "del:native.safeWriteNoteExclusive",
-    "del:native.safeWriteNoteAtomic",
-  ]);
-});
-
-test("a native write primitive picked by a logical operator counts, a tested one does not", () => {
-  const source = `
-    export function pick(io, other, abs) {
+    }`,
+    counted: ["safeUnlink", "safeWriteNoteExclusive", "safeWriteNoteAtomic"],
+  },
+  "a native write primitive picked by a logical operator counts, a tested one does not": {
+    source: `
+    export function del(io, other, abs) {
       const write = io.safeWriteNoteAtomic || other;
       write(abs);
       (io.safeUnlink ?? other)(abs);
@@ -307,13 +303,16 @@ test("a native write primitive picked by a logical operator counts, a tested one
       move(abs);
       if (other && io.safeRmdir) return;
       io.safeRmdir && other(abs);
-    }`;
-  assert.deepEqual(calls(source), [
-    "pick:native.safeWriteNoteAtomic",
-    "pick:native.safeUnlink",
-    "pick:native.safeRenameNoReplace",
-  ]);
-});
+    }`,
+    counted: ["safeWriteNoteAtomic", "safeUnlink", "safeRenameNoReplace"],
+  },
+};
+
+for (const [name, { source, counted }] of Object.entries(NATIVE_CASES))
+  test(name, () => {
+    const expected = counted.map((primitive) => `del:native.${primitive}`);
+    assert.deepEqual(calls(source), expected);
+  });
 
 test("the enclosing name covers methods, object members and nested callbacks", () => {
   const source = `
