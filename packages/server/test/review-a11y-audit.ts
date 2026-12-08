@@ -30,7 +30,8 @@ export function textOf(html: string, tag: Tag): string {
   const close = html.indexOf(`</${tag.name}>`, tag.end);
   return html
     .slice(tag.end, close < 0 ? tag.end : close)
-    .replace(/<[^>]*>/g, "")
+    .split(/<[^>]*>/)
+    .join("")
     .trim();
 }
 
