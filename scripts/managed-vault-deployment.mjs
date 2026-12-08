@@ -146,23 +146,46 @@ function inspectManagedDeployment(name) {
   return checkManagedDeployment({ container, volumes, attachments });
 }
 
-function main(args) {
-  if (args.length !== 1 || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(args[0])) {
-    console.error("Usage: node scripts/managed-vault-deployment.mjs <running-container>");
+const defaultIo = {
+  inspect: inspectManagedDeployment,
+  log: (line) => console.log(line),
+  error: (line) => console.error(line),
+};
+
+const USAGE = "Usage: node scripts/managed-vault-deployment.mjs <running-container> [--json]";
+
+/** Exit code and output lines for one inspection outcome; `problems` is undefined when it threw. */
+function report(problems, json) {
+  const code = problems === undefined ? 2 : problems.length ? 1 : 0;
+  if (json) {
+    const unavailable = problems === undefined ? { error: "inspection unavailable" } : {};
+    const result = { ok: code === 0, problems: problems ?? [], ...unavailable };
+    return { code, out: [JSON.stringify(result)], err: [] };
+  }
+  if (code === 2) return { code, out: [], err: ["Managed deployment inspection unavailable"] };
+  if (code === 1) return { code, out: [], err: problems.map((p) => `Managed deployment: ${p}`) };
+  const verified = "Managed deployment shape verified at inspection time; approval is not enabled.";
+  return { code, out: [verified], err: [] };
+}
+
+/** `--json` prints one object on stdout instead of the text lines; the exit codes are the same. */
+export function main(args, io = defaultIo) {
+  const names = args.filter((arg) => arg !== "--json");
+  const json = names.length !== args.length;
+  if (names.length !== 1 || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(names[0])) {
+    io.error(USAGE);
     return 2;
   }
+  let problems;
   try {
-    const problems = inspectManagedDeployment(args[0]);
-    if (problems.length) {
-      for (const problem of problems) console.error(`Managed deployment: ${problem}`);
-      return 1;
-    }
-    console.log("Managed deployment shape verified at inspection time; approval is not enabled.");
-    return 0;
+    problems = io.inspect(names[0]);
   } catch {
-    console.error("Managed deployment inspection unavailable");
-    return 2;
+    problems = undefined;
   }
+  const result = report(problems, json);
+  for (const line of result.out) io.log(line);
+  for (const line of result.err) io.error(line);
+  return result.code;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
