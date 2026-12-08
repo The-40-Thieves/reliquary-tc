@@ -7,6 +7,7 @@ import { oauthDbPath, openOauthDb } from "../src/auth/oauth-db";
 import { appendReviewAudit } from "../src/auth/review-audit";
 import { parseCliArgs } from "../src/cli/args";
 import { run_auth } from "../src/cli/commands/auth";
+import { openConfiguredDatabase } from "../src/db/open";
 import { makeTempDir, rmTemp } from "./tmp";
 
 type OauthDb = Awaited<ReturnType<typeof openOauthDb>>["db"];
@@ -412,5 +413,29 @@ describe("auth as review status", () => {
       authorizationServer: false,
       reviewPage: null,
     });
+  });
+});
+
+describe("operator reports leave the store as they found it", () => {
+  const migrations = (db: OauthDb) =>
+    (db.prepare("SELECT COUNT(*) AS n FROM schema_migrations").get() as { n: number }).n;
+
+  it("applies no pending migration from audit, status or check", async () => {
+    const site = writeSite(dir);
+    const id = await seedDesignation(site);
+    const raw = await openConfiguredDatabase(site.cfg, "oauth.db");
+    raw
+      .prepare(
+        "DELETE FROM schema_migrations WHERE version = (SELECT MAX(version) FROM schema_migrations)",
+      )
+      .run();
+    const before = migrations(raw);
+    raw.close();
+    await run(site, "review", "audit");
+    await run(site, "review", "status");
+    await check(site, id);
+    const after = await openConfiguredDatabase(site.cfg, "oauth.db", { readonly: true });
+    expect(migrations(after)).toBe(before);
+    after.close();
   });
 });
