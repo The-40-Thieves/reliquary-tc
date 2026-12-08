@@ -251,6 +251,7 @@ export const DeleteNoteOutput = z.object({
   trashed_to: z.string().nullable(),
   // Null for a caller that may not read the note (vault/cas.ts): the hash would be an oracle.
   prev_hash: z.string().nullable(),
+  ...conventionsResultShape,
 });
 
 export const MoveNoteOutput = z.object({

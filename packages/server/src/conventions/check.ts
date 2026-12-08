@@ -6,6 +6,7 @@ import { MAX_SCAN_WARNINGS } from "../util/scan-caps";
 import { classificationFold } from "../vault/case-sensitivity";
 import { type Frontmatter, fmHas } from "../vault/frontmatter";
 import { frontmatterTags, normalizeTag, tagMatches } from "../vault/tags";
+import { hasDeleteRules } from "./deletes";
 import { hasEditRules } from "./edits";
 import { hasLinkRules, LINK_TARGET_CODES, linkWarnings, type NoteLinks } from "./links";
 import { hasNamingRules, type NameLookup, namingWarnings } from "./naming";
@@ -115,6 +116,10 @@ export function judges(eff: EffectiveConventions, path: string): boolean {
  *  checkNote never reports it (it is about a call), so `judges` does not count it. */
 export const judgesEdits = (eff: EffectiveConventions, path: string): boolean =>
   hasEditRules(eff) && !skipped(eff, path);
+
+/** True when the archive-instead-of-delete rule applies to this path; as for edits, a rule about a call. */
+export const judgesDeletes = (eff: EffectiveConventions, path: string): boolean =>
+  hasDeleteRules(eff) && !skipped(eff, path);
 
 function placementWarning(
   eff: EffectiveConventions,

@@ -35,6 +35,7 @@ export function wireM5Tools(
   registerM5Tools(deps.registry, {
     vaultRegistry: deps.vaultRegistry,
     responseFormat,
+    timezone: config.tools?.defaults?.timezone,
     // THE-737: traces live beside cache.db / experiential.db now, not in the vault.
     cacheDir: config.cacheDir,
     activeSessions: deps.activeSessions,

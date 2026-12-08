@@ -3,6 +3,7 @@
 // write tool not yet wired (the next slice empties it), or CONVENTIONS_EXEMPT with a reason it never
 // writes a Markdown note the check could judge. A new write tool in neither list fails this test.
 import { afterAll, describe, expect, it } from "vitest";
+import { DELETE_TOOLS } from "../src/conventions/deletes";
 import { provisionCacheDb } from "../src/db/provision";
 import { ToolRegistry } from "../src/mcp/registry";
 import { isMutatingCall } from "../src/mcp/registry/policy-gates";
@@ -53,9 +54,7 @@ const CONVENTIONS_EXEMPT = new Map<string, string>([
   ["move_kanban_card", "Kanban board, not a Markdown note"],
   ["prune_hub_links", "rewrites links in place, no note-level conventions judgment"],
   ["rewrite_link", "rewrites links in place across the vault, no note-level conventions judgment"],
-  ["delete_note", "a delete writes no note"],
   ["delete_attachment", "a delete writes no note"],
-  ["delete_active_file", "a delete writes no note"],
   ["move_attachment", "attachment file, not a Markdown note"],
   ["write_attachment", "attachment bytes, not a Markdown note"],
   ["git_stage", "Git companion bridge, writes no note"],
@@ -217,5 +216,10 @@ describe("conventions tool coverage", () => {
       .map((t) => t.name)
       .sort();
     expect({ uncovered, stale, both }).toEqual({ uncovered: [], stale: [], both: [] });
+    // The archive-instead-of-delete rule reaches a delete tool only through the conventions field:
+    // every tool it names is registered, names the note it deletes, and declares the field.
+    const judged = defs.filter((t) => DELETE_TOOLS.has(t.name));
+    expect(judged.map((t) => t.name).sort()).toEqual([...DELETE_TOOLS].sort());
+    expect(judged.filter((t) => !declaresConventions(t) || t.pathAcl === undefined)).toEqual([]);
   });
 });
