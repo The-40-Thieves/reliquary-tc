@@ -72,6 +72,15 @@ describe("parsing the delete rule", () => {
     expect(parsed?.deleteSeverity).toEqual({ archive_to: "warn" });
   });
 
+  it("refuses a folder no note could be moved into", () => {
+    // move_note refuses to create these names, so a rule naming one could never be followed.
+    for (const folder of ['"Old: 2026"', "Archive/CON", '"Archive/done."', '"Arch#ive"']) {
+      const { layer: parsed, warnings } = parse(deletes(`    archive_to: ${folder}`));
+      expect(parsed).not.toHaveProperty("deleteArchive");
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain("`conventions.deletes.archive_to`");
+    }
+  });
   it("reports each bad value and still applies the rest of the layer", () => {
     const { layer: parsed, warnings } = parse(
       deletes(
