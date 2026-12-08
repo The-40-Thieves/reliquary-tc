@@ -220,7 +220,7 @@ export const ManagedReviewConfigSchema = z
       .boolean()
       .default(false)
       .describe(
-        "Deployment-wide switch for managed review, the browser review of a write_note by a designated reviewer. It is one of three requirements: the dedicated managed review deployment, this key, and `managedReview.enabled` on the vault. Off by default. Reserved: nothing admits or runs a review on it yet, so managed review stays unavailable whatever its value.",
+        "Deployment-wide switch for managed review, the browser review of a write_note by a designated reviewer. It is one of three requirements: the dedicated managed review deployment, this key, and `managedReview.enabled` on the vault. Off by default. Managed review stays unavailable for a vault unless all three are set.",
       ),
   })
   .prefault({});

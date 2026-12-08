@@ -1,6 +1,7 @@
 // Guards the MCP elicitation surface: every form this server sends is built in one place
-// (mcp/elicit-form.ts), asks only for a boolean approval, and no URL-mode sender exists.
-// A new form field, a second builder, or a URL-mode sender fails here rather than in review.
+// (mcp/elicit-form.ts) and asks only for a boolean approval, and the one URL-mode sender is the
+// managed review link prompt (mcp/review-link-prompt.ts). A new form field, a second builder, or
+// a second URL-mode sender fails here rather than in review.
 
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
@@ -9,8 +10,9 @@ import { describe, expect, it } from "vitest";
 import { buildConfirmElicitationParams } from "../src/mcp/elicit-form";
 
 const SRC_DIR = fileURLToPath(new URL("../src", import.meta.url));
-// `mode: "url"` in any quoting: bare or quoted key, and a double, single or backtick quoted value.
-const URL_MODE = /["']?\bmode["']?\s*:\s*["'`]url["'`]/;
+// A URL-mode prompt is sent either as a literal `mode: "url"` (any quoting) or through the SDK's
+// `elicitUrl(...)` helper, which adds the mode itself and leaves no literal in the source.
+const URL_MODE = /["']?\bmode["']?\s*:\s*["'`]url["'`]|\belicitUrl\s*\(/;
 const SECRET_WORDS = /pass(word|phrase)|secret|token|credential|api.?key/i;
 
 interface SourceFile {
@@ -62,12 +64,12 @@ describe("elicitation forms", () => {
     expect(builders).toEqual(["mcp/elicit-form.ts"]);
   });
 
-  it("no src file sends URL-mode elicitation", () => {
+  it("only mcp/review-link-prompt.ts sends URL-mode elicitation", () => {
     const sources = loadSourceFiles();
     expect(sources.length).toBeGreaterThan(100);
-    // When URL-mode elicitation is added, this case is where its guard goes.
+    // A new sender must be added here on purpose: a URL prompt can carry a caller to any page.
     const urlSenders = sources.filter((file) => URL_MODE.test(file.text)).map((file) => file.rel);
-    expect(urlSenders).toEqual([]);
+    expect(urlSenders).toEqual(["mcp/review-link-prompt.ts"]);
   });
 
   it("the confirmation form asks only for a boolean approval", () => {
