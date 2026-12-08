@@ -3118,6 +3118,16 @@
               "description": "The frontmatter key the stamp is written under when `frontmatter` is on. A caller-supplied value under this key in a note being created is replaced by the real stamp.",
               "type": "string",
               "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
+            },
+            "attribution": {
+              "default": false,
+              "description": "Add attribution fields to the frontmatter stamp of a note an agent CREATES, under the same `frontmatterKey` object: `authored_by` (the principal, only when a bearer token proved it), otherwise `authored_by_unverified` (the caller label nobody proved), and `source_model_claimed` (the model the client says it is; the server never verifies a model). Needs `frontmatter`.",
+              "type": "boolean"
+            },
+            "oneAuthorPerNote": {
+              "default": false,
+              "description": "Refuse a mutating tool call (`author_collision`, before anything is written) that names a note whose stamp carries `authored_by` for a different verified principal than the caller. A caller the server did not verify (stdio, `auth.mode: none`), an unstamped note and an unverified stamp are never refused, and edits made outside the server are not seen. Needs `attribution`.",
+              "type": "boolean"
             }
           }
         }

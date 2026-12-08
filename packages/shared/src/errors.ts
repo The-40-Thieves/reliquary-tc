@@ -76,7 +76,10 @@ export type ErrorCode =
   // matched value or the name/path that carried it.
   | "secret_detected"
   // GH #1331 — a folder convention marked `block` would be broken by this write. Never retryable.
-  | "convention_blocked";
+  | "convention_blocked"
+  // The one-author-per-note guard (`provenance.stamp.oneAuthorPerNote`) refused a write to a note
+  // stamped for a different verified principal. Never retryable: the same caller is refused again.
+  | "author_collision";
 
 const RETRYABLE: ReadonlySet<ErrorCode> = new Set<ErrorCode>([
   "idempotency_in_flight",
@@ -217,6 +220,8 @@ const RECOVERY: Record<ErrorCode, string | null> = {
     'details.pattern_ids and details.fields name what matched, never the value. Remove the secret-shaped text from those fields and retry, or set memoryDefense.mode to "redact" to scrub silently instead of refusing.',
   convention_blocked:
     "Blocked by a folder convention marked block in SCHEMA.md; nothing was written. details.violations lists each rule. Fix the content (get_conventions(path) shows the rules) and resend. Fixing a note that already broke the rules is never blocked.",
+  author_collision:
+    "This note is stamped as authored by a different verified principal, and nothing was written. Write to a note of your own (a new path) and link to this one; do not retry. A person can edit the note directly or remove its stamp.",
 };
 
 /** THE-512: the recovery hint for a code, or undefined when none is useful. */
@@ -369,4 +374,5 @@ export const err = {
   // GH #994 — memoryDefense block mode / fail-closed scanner error.
   secretDetected: mk("secret_detected", "secret-shaped content refused"),
   conventionBlocked: mk("convention_blocked", "write blocked by a folder convention"),
+  authorCollision: mk("author_collision", "note is stamped for a different author"),
 } as const;
