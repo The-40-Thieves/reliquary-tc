@@ -6,10 +6,12 @@ import {
 } from "@the-40-thieves/reliquary-tc-shared";
 import { expect, it, vi } from "vitest";
 import { FolderAcl } from "../src/acl";
+import { createSession, lookupSession } from "../src/auth/as-operator-store";
 import {
   addReviewerDesignation,
   revokeReviewerDesignation,
 } from "../src/auth/as-reviewer-designations";
+import { renderReviewPage } from "../src/auth/review-page";
 import { PendingReviewStore } from "../src/auth/review-pending";
 import { provisionOauthDb } from "../src/db/provision";
 import type { CallerContext } from "../src/mcp/registry";
@@ -265,6 +267,7 @@ it("prepares the final policy-processed replacement privately during ordinary wr
     expect(f.prepared()).toMatchObject({
       caller: { grantId: "writer", vault: f.id, resource: RESOURCE },
       operatorSub: "operator",
+      policyRedactions: 1,
       effect: { before: BEFORE, after: "# Revised agenda\n[REDACTED]\n" },
     });
     expect(Object.isFrozen(f.prepared())).toBe(true);
@@ -281,6 +284,47 @@ it("prepares the final policy-processed replacement privately during ordinary wr
     expect(JSON.stringify(result)).not.toContain(fingerprint);
     expect(f.read("agenda.md")).toBe(BEFORE);
   } finally {
+    f.cleanup();
+  }
+});
+
+const overwriteAgenda = (f: F, content: string) =>
+  f.call("write_note", { vault: f.id, path: "agenda.md", mode: "overwrite", content }, f.ctx);
+
+it("counts redactions from the policy result only, never from what the note or caller says", async () => {
+  const f = fixture();
+  try {
+    await overwriteAgenda(f, "# Revised agenda\n[REDACTED] redactions: 5, policyRedactions: 7\n");
+    expect(f.prepared()?.policyRedactions).toBe(0);
+    expect(f.prepared()?.effect.after).toContain("[REDACTED] redactions: 5");
+    const secret = ["token", ": ", "example-placeholder"].join("");
+    await overwriteAgenda(f, `# Revised agenda\n${secret}\nand again ${secret}\n`);
+    expect(f.prepared()?.policyRedactions).toBe(2);
+  } finally {
+    f.cleanup();
+  }
+});
+
+it("tells the reviewer that policy changed the proposal, without the redacted value", async () => {
+  const f = fixture();
+  const store = new PendingReviewStore(f.oauth);
+  try {
+    await overwriteAgenda(
+      f,
+      `# Revised agenda\n${["token", ": ", "example-placeholder"].join("")}\n`,
+    );
+    const prepared = f.prepared();
+    const session = lookupSession(f.oauth, createSession(f.oauth, "operator", NOW), NOW);
+    if (!prepared || !session) throw new Error("fixture review unavailable");
+    const shown = store.presentWithIdentity(store.add(prepared, NOW) ?? "", session, NOW);
+    if (!shown) throw new Error("fixture presentation unavailable");
+    const page = renderReviewPage(shown, NOW);
+    expect(page).toContain("Server policy changed this proposal before it reached you");
+    expect(page).toContain("1 passage was redacted.");
+    expect(page).toContain("[REDACTED]");
+    expect(page).not.toContain("example-placeholder");
+  } finally {
+    store.close(NOW);
     f.cleanup();
   }
 });

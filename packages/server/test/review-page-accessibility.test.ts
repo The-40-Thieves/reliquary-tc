@@ -7,17 +7,13 @@ import {
 } from "../src/auth/review-page";
 import { inspectNoteReviewText } from "../src/vault/review-text";
 import { auditReviewHtml, tabOrder, tagsOf, textOf } from "./review-a11y-audit";
+import { DECISION_BINDING as BINDING } from "./review-fixture";
 
 const EXPIRES = 1_800_000_000_000;
 const NOW = EXPIRES - 14 * 60_000 - 20_000;
-const BINDING = {
-  reviewId: "00000000-0000-4000-8000-000000000000",
-  approve: { options: "a".repeat(43), finish: "b".repeat(43) },
-  decline: { options: "c".repeat(43), finish: "d".repeat(43) },
-};
 const HOSTILE = '</pre><script>alert(1)</script><img src=x onerror=alert(2)><a href="#x">x</a>';
 
-function input(before: string, after: string, path = "notes/agenda.md") {
+function input(before: string, after: string, path = "notes/agenda.md", policyRedactions = 0) {
   const [b, a] = [before, after].map((text) => inspectNoteReviewText(Buffer.from(text)));
   if (b?.kind !== "text" || a?.kind !== "text") throw new Error("fixture text unavailable");
   return {
@@ -29,8 +25,31 @@ function input(before: string, after: string, path = "notes/agenda.md") {
     operator: "reviewer",
     requester: "writer",
     clientId: "agent",
+    policyRedactions,
   };
 }
+
+const pendingRow = (csrf: string, path: string) => ({
+  reviewId: BINDING.reviewId,
+  csrf: csrf.repeat(43),
+  vaultId: "main",
+  path,
+  createdAt: NOW,
+  expiresAt: EXPIRES,
+});
+const PENDING_ROWS = [pendingRow("e", "agenda.md"), pendingRow("f", HOSTILE)];
+const decided = (path: string, event?: string) => ({
+  vaultId: "main",
+  path,
+  decision: event === "declined" ? ("declined" as const) : ("approved" as const),
+  decidedAt: NOW,
+  latest: event ? { event, at: NOW + 1000 } : undefined,
+});
+const DECIDED_ROWS = [
+  decided("agenda.md", "execution_completed"),
+  decided(HOSTILE, "declined"),
+  decided("minutes.md"),
+];
 
 const numbered = (count: number, changed: number[] = []) =>
   Array.from(
@@ -63,12 +82,13 @@ const states: Record<string, () => string> = {
       BINDING,
       NOW,
     ),
-  "inbox with reviews": () =>
-    renderReviewInboxPage([
-      { reviewId: BINDING.reviewId, csrf: "e".repeat(43), vaultId: "main", path: "agenda.md" },
-      { reviewId: BINDING.reviewId, csrf: "f".repeat(43), vaultId: "main", path: HOSTILE },
-    ]),
+  "policy changed the proposal": () =>
+    renderDecisionReviewPage(input("Old\n", "[REDACTED]\n", HOSTILE, 2), BINDING, NOW),
+  "inbox with reviews": () => renderReviewInboxPage(PENDING_ROWS),
   "empty inbox": () => renderReviewInboxPage([]),
+  "inbox with reviews and recent decisions": () =>
+    renderReviewInboxPage(PENDING_ROWS, DECIDED_ROWS),
+  "inbox with recent decisions only": () => renderReviewInboxPage([], DECIDED_ROWS),
 };
 
 describe.each(Object.entries(states))("accessibility structure: %s", (_name, html) => {
@@ -159,6 +179,18 @@ describe("review page navigation and deadline", () => {
     expect(page).toContain(`<pre dir="ltr">${escaped}\\n\n</pre></section>`);
     expect(page).toContain(`<pre dir="ltr">${escaped}!\\n\n</pre></section>`);
     expect(page.split(escaped).length - 1).toBe(5);
+  });
+
+  it("adds nothing focusable for recent decisions, and announces a policy change in words", () => {
+    const both = states["inbox with reviews and recent decisions"]?.() ?? "";
+    expect(tabOrder(both)).toEqual(tabOrder(states["inbox with reviews"]?.() ?? ""));
+    expect(tabOrder(both)).toHaveLength(2);
+    expect(tabOrder(states["inbox with recent decisions only"]?.() ?? "")).toEqual([]);
+    const policy = states["policy changed the proposal"]?.() ?? "";
+    expect(policy).toContain("2 passages were redacted.");
+    expect(policy.indexOf("2 passages were redacted.")).toBeLessThan(
+      policy.indexOf('id="changes"'),
+    );
   });
 
   it("marks focus and changes without relying on colour", () => {
