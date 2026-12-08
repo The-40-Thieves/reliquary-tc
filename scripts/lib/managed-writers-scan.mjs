@@ -110,6 +110,8 @@ const READ_ONLY_OPEN_CONSTANTS = new Set([
   "O_NOATIME",
   "O_SYMLINK",
 ]);
+// What `constants` resolves to when it comes from node:fs or node:fs/promises.
+const FS_CONSTANTS_APIS = new Set(["fs.constants", "fs/promises.constants"]);
 
 const ns = (module) => ({ kind: "ns", module });
 const fn = (api) => ({ kind: "fn", api });
@@ -257,46 +259,49 @@ function recordBinding(state, binding, node) {
 }
 
 /**
- * The property a flag operand reads, as in `constants.O_RDONLY`; undefined otherwise. A bare name
- * is undefined on purpose: it can be any local value, whatever it is called.
+ * The property a flag operand reads off node:fs `constants`, as in `constants.O_RDONLY` or
+ * `fs.constants.O_RDONLY`; undefined otherwise. A bare name is undefined on purpose, and so is a
+ * property of any other object: either can hold any value, whatever it is called.
  */
-function flagConstant(node) {
-  if (node.type === "MemberExpression" && !node.computed && node.property?.type === "Identifier")
-    return node.property.name;
-  return undefined;
+function flagConstant(node, scope) {
+  if (node.type !== "MemberExpression" || node.computed) return undefined;
+  if (node.property?.type !== "Identifier") return undefined;
+  const object = resolve(node.object, scope);
+  if (object?.kind !== "fn" || !FS_CONSTANTS_APIS.has(object.api)) return undefined;
+  return node.property.name;
 }
 
 /**
- * True only when EVERY operand is the number 0 or a property read of one of
- * READ_ONLY_OPEN_CONSTANTS, joined by `|` or a logical operator. Any other operand (a bare name,
- * a call, a computed member, other arithmetic) makes the whole expression unknown, so the open is
- * counted. The object is not checked: `x.O_RDONLY` on an object the author built is not detected.
+ * True only when EVERY operand is the number 0 or one of READ_ONLY_OPEN_CONSTANTS read off
+ * node:fs `constants`, joined by `|` or a logical operator. Any other operand (a bare name, a
+ * call, a computed member, a property of another object, other arithmetic) makes the whole
+ * expression unknown, so the open is counted.
  */
-function readOnlyFlags(flagArg) {
+function readOnlyFlags(flagArg, scope) {
   const node = unwrap(flagArg);
   if (!isNode(node)) return false;
   if (node.type === "Literal") return node.value === 0;
   if (node.type === "ConditionalExpression")
-    return readOnlyFlags(node.consequent) && readOnlyFlags(node.alternate);
+    return readOnlyFlags(node.consequent, scope) && readOnlyFlags(node.alternate, scope);
   const joins =
     node.type === "LogicalExpression" ||
     (node.type === "BinaryExpression" && node.operator === "|");
-  if (joins) return readOnlyFlags(node.left) && readOnlyFlags(node.right);
-  const name = flagConstant(node);
+  if (joins) return readOnlyFlags(node.left, scope) && readOnlyFlags(node.right, scope);
+  const name = flagConstant(node, scope);
   return name !== undefined && READ_ONLY_OPEN_CONSTANTS.has(name);
 }
 
 /** "read" only when the flags are provably read-only; anything unclear is "write". */
-export function openMode(flagArg) {
+export function openMode(flagArg, scope) {
   const node = unwrap(flagArg);
   if (!node) return "read";
   if (node.type === "Literal" && typeof node.value === "string")
     return /[wa+]/.test(node.value) ? "write" : "read";
   if (node.type === "ConditionalExpression")
-    return openMode(node.consequent) === "read" && openMode(node.alternate) === "read"
+    return openMode(node.consequent, scope) === "read" && openMode(node.alternate, scope) === "read"
       ? "read"
       : "write";
-  return readOnlyFlags(node) ? "read" : "write";
+  return readOnlyFlags(node, scope) ? "read" : "write";
 }
 
 function withScope(state, fnBody) {
@@ -403,7 +408,7 @@ function walkCall(node, state) {
     });
   const binding = resolve(callee, state.scope);
   const isOpen = binding?.kind === "fn" && OPEN_NAMES.has(binding.api.split(".").pop());
-  if (isOpen && openMode(node.arguments[1]) === "read") {
+  if (isOpen && openMode(node.arguments[1], state.scope) === "read") {
     for (const arg of node.arguments) walk(arg, node, state);
     return;
   }
