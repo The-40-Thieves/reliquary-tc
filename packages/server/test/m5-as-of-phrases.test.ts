@@ -100,6 +100,26 @@ describe("resolveAsOf: phrase to instant", () => {
     );
   });
 
+  it("refuses a phrase the parser would only read in part", () => {
+    // Each of these parses, but to another instant: "before" is dropped on a relative form, a year
+    // outside 20xx is skipped for the current one, and trailing words are ignored.
+    for (const phrase of [
+      "before last month",
+      "before yesterday",
+      "March 1999",
+      "in 1999",
+      "last week of March",
+      "yesterday morning",
+    ])
+      expect(reasonOf(() => resolveAsOf({ as_of: phrase }, NOW))).toEqual({
+        code: "invalid_input",
+        reason: "unparseable",
+      });
+    expect(resolveAsOf({ as_of: "  Before   March 2026 " }, NOW).asOf).toBe(Date.UTC(2026, 2, 1) - 1);
+    expect(resolveAsOf({ as_of: "late May" }, NOW).asOf).toBe(Date.UTC(2026, 5, 1) - 1);
+    expect(resolveAsOf({ as_of: "last year" }, NOW).asOf).toBe(Date.UTC(2026, 0, 1) - 1);
+    expect(resolveAsOf({ as_of: "2 weeks ago" }, NOW).resolved).toBeDefined();
+  });
   it("refuses an open-ended phrase, an unparseable one and an unknown zone", () => {
     for (const phrase of ["since March", "after 2026-01-01", "from last week", "Since 2025"])
       expect(reasonOf(() => resolveAsOf({ as_of: phrase }, NOW))).toEqual({
