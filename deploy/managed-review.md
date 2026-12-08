@@ -141,6 +141,27 @@ administrator will preserve the isolation boundary, inspect all in-process
 writers, or verify the server configuration and exact effect consistency.
 Do not use a successful preflight as authorization to activate browser approval.
 
+## Container smoke
+
+```sh
+node scripts/managed-review-smoke.mjs <image> [--revision <sha>] [--port N] [--timeout-ms N]
+```
+
+Run this on a Linux host with Docker and Compose, never against a live
+deployment: it creates its own Compose project, volumes and synthetic
+configuration and removes them again, also after a failure. It provisions the
+stopped service with `auth as set-password` and `auth as vaults set`, starts
+this template, runs the administrative preflight (`--json`), and checks health
+200, unauthenticated MCP 401, the review inbox 404 without a session, refusal
+of a second marked instance on the same volumes, and exit status 0 on stop.
+It prints one JSON result record on standard output and exits nonzero when a
+check fails. The `managed-review-smoke` job of `ci-docker.yml` runs it against
+the image built from the commit.
+
+The smoke signs nobody in and makes no review decision. A pass is a startup and
+isolation smoke for one image. It is not acceptance of the review flow, and it
+does not enable browser approval.
+
 ## Validation to date
 
 Disposable Linux container tests exercised UID 1000, a read-only root and
