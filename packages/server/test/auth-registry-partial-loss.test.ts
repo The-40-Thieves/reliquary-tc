@@ -9,7 +9,7 @@
 import { existsSync, mkdirSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { AuthRejection } from "../src/auth/jwt";
 import {
   authDbPath,
@@ -308,9 +308,6 @@ describe("concurrent first writes and the durable marker", () => {
     provisionAuthDb(dbA);
     const dbB = await openDatabase(authDbPath(cacheDir));
     const regB = createAuthRegistry(dbB, { configSecret: SECRET, keysDir: authKeysDir(cacheDir) });
-    // B has already served a request, so it holds a cached "not initialised" reading: this is the
-    // process whose first write lands inside A's rollback-to-cleanup window.
-    expect(regB.health().state).toBe("uninitialised");
     const regA = createAuthRegistry(
       failingCommit(dbA, () => {
         // A has rolled back (its lock is free) and created the marker; B now commits ITS first
@@ -319,7 +316,17 @@ describe("concurrent first writes and the durable marker", () => {
       }),
       { configSecret: SECRET, keysDir: authKeysDir(cacheDir) },
     );
-    expect(() => regA.recordToken(tokenRec("a-first"))).toThrow(/injected/);
+    // B's cached reading lasts one second of wall clock. Freeze the clock from that reading to B's
+    // write, so a slow runner cannot expire it and turn B's write into a refusal.
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now());
+    try {
+      // B has already served a request, so it holds a cached "not initialised" reading: this is
+      // the process whose first write lands inside A's rollback-to-cleanup window.
+      expect(regB.health().state).toBe("uninitialised");
+      expect(() => regA.recordToken(tokenRec("a-first"))).toThrow(/injected/);
+    } finally {
+      clock.mockRestore();
+    }
 
     expect(markers(cacheDir)).toEqual([".tokens-initialized"]);
     expect(regB.listTokens({ includeExpired: true }).map((t) => t.jti)).toEqual(["b-first"]);
