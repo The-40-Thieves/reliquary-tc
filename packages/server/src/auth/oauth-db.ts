@@ -212,6 +212,6 @@ export async function probeOauthDb(cfg: OauthCfg): Promise<OauthDbProbe> {
 /** A read-only connection for operator reports. It never creates, provisions or migrates the
  * store; undefined when there is none. The caller closes it. */
 export async function openOauthDbReadOnly(cfg: OauthCfg): Promise<Database | undefined> {
-  if (!existsSync(oauthDbPath(cfg.cacheDir))) return undefined;
+  if (!(await probeOauthDb(cfg)).exists) return undefined;
   return openConfiguredDatabase(cfg, "oauth.db", { readonly: true });
 }

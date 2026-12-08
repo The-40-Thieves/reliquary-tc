@@ -163,13 +163,11 @@ function parseReviewers(rest: string[]): Parsed {
     message:
       "auth as reviewers requires list, add <grant-id> --user <operator> --read-grant <id>, revoke <designation-id>, or check <designation-id> [--path <note>]",
   };
-  const valueFlags = new Map([
-    ["add", ["--config", "--user", "--read-grant"]],
-    ["check", ["--config", "--path"]],
-  ]);
+  const extraFlags =
+    action === "add" ? ["--user", "--read-grant"] : action === "check" ? ["--path"] : [];
   const scan = scanStrict(
     rest.slice(1),
-    valueFlags.get(action ?? "") ?? ["--config"],
+    ["--config", ...extraFlags],
     action === "list" ? ["--json", "--all"] : ["--json"],
   );
   if (scan === undefined) return bad;
