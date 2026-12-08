@@ -1,5 +1,7 @@
 import type { inspectNoteReviewText } from "../vault/review-text";
 import { escapeHtml } from "./as-pages";
+import { renderChangeList } from "./review-change-list";
+import { visibleText } from "./review-inert-text";
 
 type ReviewText = Extract<ReturnType<typeof inspectNoteReviewText>, { kind: "text" }>;
 
@@ -42,29 +44,16 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:1rem/1.5 monospace}
 button{font:inherit;color:#202124;background:#fff;border:2px solid #555;border-radius:.25rem;padding:.6rem 1rem;min-height:44px}
 button:focus-visible{outline:3px solid #245b9e;outline-offset:3px}
 button:disabled{opacity:.7}
+a{color:#1a4f8b}
+a:focus-visible{outline:3px solid #245b9e;outline-offset:3px}
+nav{max-width:72rem;margin:auto;padding:1rem 1rem 0}
+nav ul,.pending{display:flex;flex-wrap:wrap;gap:.25rem 1.5rem;list-style:none;margin:0;padding:0}
+section{margin-bottom:1rem}
+.change{border-top:1px solid #aaa}
+.steps{display:flex;flex-wrap:wrap;gap:.25rem 1.5rem}
 `;
 
-function visibleText(text: string): string {
-  const visible = text.replace(/\\|\r\n|[\r\n\t]|\p{Cf}|\p{Cc}|\p{Zl}|\p{Zp}/gu, (char) => {
-    switch (char) {
-      case "\\":
-        return "\\\\";
-      case "\r\n":
-        return "\\r\\n\n";
-      case "\r":
-        return "\\r\n";
-      case "\n":
-        return "\\n\n";
-      case "\t":
-        return "\\t";
-      default:
-        return `\\u{${char.codePointAt(0)?.toString(16).toUpperCase()}}`;
-    }
-  });
-  return escapeHtml(visible);
-}
-
-function comparison(title: string, { text, summary }: ReviewText): string {
+function comparison(id: string, title: string, { text, summary }: ReviewText): string {
   const flags = summary.displayFlags;
   const notices = [
     summary.hasBom && "Byte order mark",
@@ -73,34 +62,81 @@ function comparison(title: string, { text, summary }: ReviewText): string {
     flags.formatControl && "Format controls",
     flags.otherControl && "Other control characters",
   ].filter(Boolean);
-  return `<section><h2>${title}</h2><p>${summary.bytes} UTF-8 bytes. Final line ending: ${summary.finalLineEnding}.</p>
+  return `<section><h2 id="${id}">${title}</h2><p>${summary.bytes} UTF-8 bytes. Final line ending: ${summary.finalLineEnding}.</p>
 ${notices.length ? `<p>Notices: ${notices.join("; ")}.</p>` : ""}
 ${text.length ? `<pre dir="ltr">${visibleText(text)}</pre>` : "<p>Empty note.</p>"}</section>`;
 }
 
-function renderPage(input: ReviewPageInput, decision?: string): string {
-  const deadline = new Date(input.expiresAt).toISOString();
+const utc = (ms: number) => `${new Date(ms).toISOString().slice(0, 19).replace("T", " ")} UTC`;
+
+/** Deadline rows. Time left comes from the stored deadline and the server clock only. */
+function deadline(expiresAt: number, now: number): string {
+  if (!Number.isFinite(now)) throw new Error("review unavailable");
+  const left = Math.max(0, Math.floor(expiresAt - now));
+  const minutes = Math.floor(left / 60_000);
+  const amount =
+    minutes < 1 ? "Less than 1 minute" : `${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
+  const text = left
+    ? `${amount} remained when this page was produced at ${utc(now).slice(11)}. Without scripts this figure does not update.`
+    : "This review has expired.";
+  return `<dt>Review expires</dt><dd><time id="review-deadline" datetime="${new Date(expiresAt).toISOString()}">${utc(expiresAt)}</time><span id="review-deadline-local"></span></dd>
+<dt>Time remaining</dt><dd id="review-remaining" data-remaining-ms="${left}">${text}</dd>`;
+}
+
+const SECTION_LINKS = [
+  ["changes", "Changes"],
+  ["current-note", "Current note"],
+  ["proposed-replacement", "Proposed replacement"],
+] as const;
+
+function renderPage(input: ReviewPageInput, now: number, decision?: string): string {
+  const links = [...SECTION_LINKS, ...(decision ? [["review-decision", "Record a decision"]] : [])];
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer"><title>Review note replacement</title>
 <link rel="stylesheet" href="/oauth/review.css"></head>
-<body><main><h1>Review note replacement</h1>
+<body><nav aria-label="Skip to a section"><ul>${links.map(([id, text]) => `<li><a href="#${id}">${text}</a></li>`).join("")}</ul></nav>
+<main><h1>Review note replacement</h1>
 <p>${decision ? "Review both complete versions before deciding. Recording approval does not write the note." : "Comparison only. Nothing is approved or written on this page."}</p>
 <dl><dt>Signed-in operator</dt><dd>${visibleText(input.operator)}</dd>
 <dt>Requesting account</dt><dd>${visibleText(input.requester)}</dd>
 <dt>Registered client ID (from verified token)</dt><dd>${visibleText(input.clientId)}</dd>
 <dt>Vault</dt><dd>${visibleText(input.vaultId)}</dd>
 <dt>Note</dt><dd>${visibleText(input.path)}</dd>
-<dt>Review expires (UTC)</dt><dd><time datetime="${deadline}">${deadline}</time></dd></dl>
+${deadline(input.expiresAt, now)}</dl>
 <p>Backslashes and invisible controls are displayed as escapes. Line ending markers show the original line endings; displayed wrapping is not part of the text.</p>
-<div class="comparison">${comparison("Current note", input.before)}${comparison("Proposed replacement", input.after)}</div>
+${renderChangeList(input.before.text, input.after.text)}
+<div class="comparison">${comparison("current-note", "Current note", input.before)}${comparison("proposed-replacement", "Proposed replacement", input.after)}</div>
 ${decision ?? ""}
 </main></body></html>`;
 }
 
+export interface ReviewInboxItem {
+  reviewId: string;
+  csrf: string;
+  vaultId: string;
+  path: string;
+}
+
+/** The signed-in operator's pending reviews. Opening one decides nothing. */
+export function renderReviewInboxPage(items: readonly ReviewInboxItem[]): string {
+  const forms = items.map(
+    (item) => `<li><form method="post" action="/oauth/review/present">
+<input type="hidden" name="review" value="${escapeHtml(item.reviewId)}">
+<input type="hidden" name="csrf" value="${escapeHtml(item.csrf)}">
+<button type="submit">Review ${escapeHtml(item.vaultId)} / ${escapeHtml(item.path)}</button>
+</form></li>`,
+  );
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pending reviews</title><link rel="stylesheet" href="/oauth/review.css"></head>
+<body><main><h1>Pending reviews</h1><p>Choose a comparison to inspect. Opening a review does not approve it.</p>
+${forms.length ? `<ul class="pending">${forms.join("")}</ul>` : "<p>No pending reviews available.</p>"}</main></body></html>`;
+}
+
 /** Read-only rendering of an already authorized comparison; no decision controls or scripts. */
-export function renderReviewPage(input: ReviewPageInput): string {
-  return renderPage(input);
+export function renderReviewPage(input: ReviewPageInput, now: number): string {
+  return renderPage(input, now);
 }
 
 interface ChoiceTokens {
@@ -118,6 +154,7 @@ export interface DecisionPageBinding {
 export function renderDecisionReviewPage(
   input: ReviewPageInput,
   binding: DecisionPageBinding,
+  now: number,
 ): string {
   const token = (value: string) => {
     if (!/^[A-Za-z0-9_-]{43}$/.test(value)) throw new Error("review unavailable");
@@ -126,6 +163,7 @@ export function renderDecisionReviewPage(
   if (!/^[a-f0-9-]{36}$/.test(binding.reviewId)) throw new Error("review unavailable");
   return renderPage(
     input,
+    now,
     `<section class="decision" id="review-decision"
 data-review="${escapeHtml(binding.reviewId)}" data-expires="${input.expiresAt}"
 data-approve-options="${token(binding.approve.options)}" data-approve-finish="${token(binding.approve.finish)}"
@@ -135,6 +173,7 @@ data-decline-options="${token(binding.decline.options)}" data-decline-finish="${
 <div class="choices"><button type="button" id="review-approve" disabled>Approve with passkey</button>
 <button type="button" id="review-decline" disabled>Decline with passkey</button></div>
 <p id="review-status" role="status" aria-live="polite">Passkey verification is unavailable until the page is ready.</p>
+<p id="review-time-alert" role="status" aria-live="polite"></p>
 </section><script src="${REVIEW_JS_PATH}" defer></script>`,
   );
 }

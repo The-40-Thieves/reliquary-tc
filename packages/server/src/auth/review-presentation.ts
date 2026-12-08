@@ -32,19 +32,20 @@ export function presentAuthenticatedReview(
     const session = browser.sessionOf(c);
     if (!session || !browser.tokenValid(c, `review-present:${reviewId}`, csrf, session))
       return unavailable();
-    const comparison = reviews.presentWithIdentity(reviewId, session, browser.now());
+    const now = browser.now();
+    const comparison = reviews.presentWithIdentity(reviewId, session, now);
     if (!comparison) return unavailable();
-    if (mode !== "decision") return c.html(renderReviewPage(comparison));
+    if (mode !== "decision") return c.html(renderReviewPage(comparison, now));
     const binding = (choice: "approve" | "decline") => ({
       options: browser.formToken(c, `review-options:${choice}:${reviewId}`, session),
       finish: browser.formToken(c, `review-finish:${choice}:${reviewId}`, session),
     });
     return c.html(
-      renderDecisionReviewPage(comparison, {
-        reviewId,
-        approve: binding("approve"),
-        decline: binding("decline"),
-      }),
+      renderDecisionReviewPage(
+        comparison,
+        { reviewId, approve: binding("approve"), decline: binding("decline") },
+        now,
+      ),
     );
   } catch {
     return unavailable();
