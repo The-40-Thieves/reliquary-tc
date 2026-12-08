@@ -5,7 +5,7 @@ import { bootstrapMeanCI, pairedPermutationTest } from "../stats";
 import type { Arm } from "./arms";
 import { METRICS, type Metric, planTrials, type RunConfig } from "./config";
 import type { TokenUsage } from "./pricing";
-import { type TrialRecord, trialId } from "./store";
+import { byCodeUnit, type TrialRecord, trialId } from "./store";
 import type { AgentTask } from "./tasks";
 
 export interface ArmSummary {
@@ -124,7 +124,9 @@ function allContrasts(records: TrialRecord[], config: RunConfig): Contrast[] {
 
 function leakage(records: TrialRecord[], config: RunConfig): Leakage {
   const control = records.filter((r) => r.arm === "control");
-  const leakedTasks = [...new Set(control.filter((r) => r.pass).map((r) => r.taskId))].sort();
+  const leakedTasks = [...new Set(control.filter((r) => r.pass).map((r) => r.taskId))].sort(
+    byCodeUnit,
+  );
   const attempts = control.filter((r) => r.advertisedTools.length + r.toolCalls.length > 0);
   const rate = mean(control.map((r) => (r.pass ? 1 : 0)));
   const threshold = config.leakage.maxControlSuccessRate;
@@ -134,7 +136,7 @@ function leakage(records: TrialRecord[], config: RunConfig): Leakage {
     controlSuccessRate: rate,
     threshold,
     leakedTasks,
-    controlToolAttempts: attempts.map((r) => r.id).sort(),
+    controlToolAttempts: attempts.map((r) => r.id).sort(byCodeUnit),
     flagged: rate > threshold || attempts.length > 0,
     primaryExcludingLeaked:
       leakedTasks.length > 0 ? contrast(kept, config.primaryContrast, true) : undefined,
@@ -185,7 +187,7 @@ export function summarize(
     modelUsage: modelUsage(mine),
     chargedUsd: mine.reduce((n, r) => n + r.chargedUsd, 0),
     overCeilingTrials: mine.filter((r) => r.overCeiling).map((r) => r.id),
-    unpricedModels: [...new Set(mine.flatMap((r) => r.unpricedModels))].sort(),
+    unpricedModels: [...new Set(mine.flatMap((r) => r.unpricedModels))].sort(byCodeUnit),
   };
 }
 

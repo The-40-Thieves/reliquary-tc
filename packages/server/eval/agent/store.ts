@@ -56,6 +56,12 @@ export interface RunIdentity {
   serverConfigSha256?: string;
 }
 
+/** Code-unit order: the same on every host, unlike a locale comparison. */
+export function byCodeUnit(a: string, b: string): number {
+  if (a < b) return -1;
+  return a > b ? 1 : 0;
+}
+
 export const trialId = (k: TrialKey): string => `${k.taskId}__${k.arm}__r${k.rep}`;
 
 const trialsDir = (runDir: string): string => join(runDir, "trials");
@@ -147,7 +153,7 @@ export function loadRecords(runDir: string): TrialRecord[] {
   if (!existsSync(trialsDir(runDir))) return [];
   return readdirSync(trialsDir(runDir))
     .filter((f) => f.endsWith(".json"))
-    .sort()
+    .sort(byCodeUnit)
     .map((f) => JSON.parse(readFileSync(join(trialsDir(runDir), f), "utf8")) as TrialRecord);
 }
 
@@ -170,7 +176,7 @@ export function pendingTrials(runDir: string): string[] {
   return readdirSync(startedDir(runDir))
     .filter((f) => f.endsWith(".json"))
     .map((f) => f.slice(0, -".json".length))
-    .sort();
+    .sort(byCodeUnit);
 }
 
 /** Move every pending trial to the lost-attempt ledger at `chargeUsd` each (its real cost is
