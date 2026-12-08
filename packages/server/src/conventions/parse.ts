@@ -2,7 +2,7 @@
 // layer, a bad entry is dropped with a warning and the rest of the block still counts.
 import { MAX_SCAN_WARNINGS } from "../util/scan-caps";
 import { parseNoteLenient } from "../vault/frontmatter";
-import { normalizeVaultPath } from "../vault/paths";
+import { assertCreatableName, normalizeVaultPath } from "../vault/paths";
 import { compileFilenamePattern } from "./filename-pattern";
 import { PARENT_PROPERTIES } from "./links";
 import {
@@ -348,11 +348,13 @@ function parseEdits(raw: unknown, layer: ConventionsLayer, warnings: string[]): 
   if (severity !== undefined) layer.editSeverity = severity;
 }
 
-/** The vault-relative folder `archive_to` names, or undefined when it is not one inside the vault. */
+/** The vault-relative folder `archive_to` names, or undefined when it is not one inside the vault
+ *  or holds a name the server refuses to create: the move the rule asks for could never be made. */
 function archiveFolder(raw: unknown): string | undefined {
   if (typeof raw !== "string" || raw.length > SCHEMA_LIMITS.textChars) return undefined;
   try {
     const folder = normalizeVaultPath(raw.trim().normalize("NFC"));
+    for (const segment of folder.split("/")) assertCreatableName(segment, folder);
     return folder === "" ? undefined : folder;
   } catch {
     return undefined;
@@ -376,7 +378,7 @@ function parseDeletes(raw: unknown, layer: ConventionsLayer, warnings: string[])
   else if (folder !== undefined) layer.deleteArchive = folder;
   else if (to !== undefined)
     warnings.push(
-      "`conventions.deletes.archive_to` must be a folder path inside the vault; ignored",
+      "`conventions.deletes.archive_to` must be a folder path inside the vault that a note can be moved into; ignored",
     );
   const severity = groupSeverity(raw.severity, "deletes", "archive_to", warnings);
   if (severity !== undefined) layer.deleteSeverity = severity;

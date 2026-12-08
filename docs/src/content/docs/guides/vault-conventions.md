@@ -260,7 +260,7 @@ conventions:
 
 | Key | What it does |
 | --- | --- |
-| `archive_to` | The folder a note is moved to instead of being deleted. The path is relative to the vault root, not to the folder of the `SCHEMA.md`. A delete of a note under the layer breaks the rule (`delete_not_archived`). |
+| `archive_to` | The folder a note is moved to instead of being deleted. The path is relative to the vault root, not to the folder of the `SCHEMA.md`. A delete of a note under the layer breaks the rule (`delete_not_archived`). A folder whose name the server would refuse to create (a `:`, a trailing dot or space, a reserved Windows name, a character that cannot live in a wikilink) is ignored with a warning. |
 | `severity` | `warn` or `block`, or a map with `archive_to` and `"*"`. Defaults to `warn`. |
 
 A child layer turns the rule off with `archive_to: false` or `null`.

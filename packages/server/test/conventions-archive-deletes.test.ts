@@ -90,7 +90,7 @@ describe("parsing the delete rule", () => {
     );
     expect(warnings).toEqual([
       "`conventions.deletes.trash` is not supported yet; ignored",
-      "`conventions.deletes.archive_to` must be a folder path inside the vault; ignored",
+      "`conventions.deletes.archive_to` must be a folder path inside the vault that a note can be moved into; ignored",
       "`conventions.deletes.severity` must be warn or block, or a map of archive_to to one; dropped",
     ]);
     expect(parsed?.required).toEqual(["type"]);
@@ -102,7 +102,7 @@ describe("parsing the delete rule", () => {
     for (const bad of ['"/"', '"."', "[a, b]", "{ to: a }", "true"]) {
       const { layer: parsed, warnings } = parse(deletes(`    archive_to: ${bad}`));
       expect(warnings).toEqual([
-        "`conventions.deletes.archive_to` must be a folder path inside the vault; ignored",
+        "`conventions.deletes.archive_to` must be a folder path inside the vault that a note can be moved into; ignored",
       ]);
       expect(parsed).not.toHaveProperty("deleteArchive");
     }
