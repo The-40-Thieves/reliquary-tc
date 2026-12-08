@@ -579,9 +579,9 @@ function unarchivedDeletes(
     const eff = effOf(st, registry, ctx, root, rel);
     if (judgesDeletes(eff, rel)) found.push(...deleteWarnings(eff, rel));
   }
-  const blocking = found.filter((w) => w.level === "block");
-  const first = blocking[0];
+  const first = found.find((w) => w.level === "block");
   if (first === undefined) return found;
+  const blocking = found.filter((w) => w.level === "block");
   throw err.conventionBlocked(
     `this delete is refused by a folder convention marked block; nothing was deleted and no confirmation was asked for. ${first.message}`,
     { path: first.path, violations: blocking, violations_omitted: 0 },
