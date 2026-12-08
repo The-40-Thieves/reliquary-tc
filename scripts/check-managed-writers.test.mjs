@@ -206,6 +206,29 @@ test("open counts when a flag has an O_ name the scan does not know", () => {
   assert.deepEqual(calls(source), ["f:fs.openSync", "f:fs.openSync", "f:fs.openSync"]);
 });
 
+test("open counts when a flag is a bare name, even one that reads like a read-only constant", () => {
+  const source = `
+    import { constants, openSync } from "node:fs";
+    const O_RDONLY = constants.O_WRONLY | constants.O_CREAT;
+    const { O_NOFOLLOW } = constants;
+    export function f(p) {
+      openSync(p, constants.O_RDONLY | constants.O_NOFOLLOW);
+      openSync(p, O_RDONLY);
+      openSync(p, constants.O_RDONLY | O_NOFOLLOW);
+    }`;
+  assert.deepEqual(calls(source), ["f:fs.openSync", "f:fs.openSync"]);
+});
+
+test("an import placed after the alias that uses it is still followed", () => {
+  const body = `
+    const w = writeFileSync;
+    export function f(p) { w(p, "x"); }`;
+  const line = `import { writeFileSync } from "node:fs";`;
+  const early = calls(`${line}${body}`);
+  assert.ok(early.includes("f:fs.writeFileSync"));
+  assert.deepEqual(calls(`${body}\n${line}`), early);
+});
+
 test("a local name that shadows an import, and a same-named method elsewhere, do not count", () => {
   const source = `
     import { rename, link } from "node:fs/promises";
