@@ -27,11 +27,18 @@ export const MAX_GUARDED_NOTES = 500;
 /** A note larger than this is not parsed for a stamp (and so is not guarded). */
 export const MAX_GUARDED_NOTE_BYTES = 1024 * 1024;
 
+/** The frontmatter's own value under `key` (never an inherited one). */
+function stampValue(frontmatter: Record<string, unknown> | null | undefined, key: string): unknown {
+  return Object.entries(frontmatter ?? {}).find(([name]) => name === key)?.[1];
+}
+
 /** The verified author stamped on the note at `rel`, or undefined: no note, no stamp, unreadable. */
 function authorOnDisk(root: string, rel: string, key: string): string | undefined {
   try {
     const { raw } = readNoteBounded(resolveVaultPath(root, rel), MAX_GUARDED_NOTE_BYTES);
-    return raw === null ? undefined : stampedAuthor(parseNoteLenient(raw, rel).frontmatter?.[key]);
+    return raw === null
+      ? undefined
+      : stampedAuthor(stampValue(parseNoteLenient(raw, rel).frontmatter, key));
   } catch {
     return undefined;
   }

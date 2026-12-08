@@ -12,15 +12,28 @@ import type { CallerContext } from "../mcp/registry/types";
 import { verifiedPrincipalOf } from "./recorder";
 
 // Control characters, plus the Unicode line/paragraph separators some renderers break lines on.
-// biome-ignore lint/suspicious/noControlCharactersInRegex: stripping control characters is the point
-const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g;
+const isControl = (c: number): boolean =>
+  c <= 0x1f || (c >= 0x7f && c <= 0x9f) || c === 0x2028 || c === 0x2029;
+
+/** `v` with each run of control characters replaced by one space. */
+function withoutControls(v: string): string {
+  let out = "";
+  let inRun = false;
+  for (const ch of v) {
+    const control = isControl(ch.codePointAt(0) ?? 0);
+    if (!control) out += ch;
+    else if (!inRun) out += " ";
+    inRun = control;
+  }
+  return out;
+}
 
 /** One line, no control characters, bounded: a client-supplied value must not be able to end its
  *  own line and start another (`model: "x\nSigned-off-by: ..."`). Undefined when nothing usable is
  *  left. */
 export function oneLine(v: string | undefined, max = 200): string | undefined {
   if (v === undefined) return undefined;
-  const t = v.replace(CONTROL, " ").trim();
+  const t = withoutControls(v).trim();
   return t.length > 0 ? t.slice(0, max) : undefined;
 }
 
