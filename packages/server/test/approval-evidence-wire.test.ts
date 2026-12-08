@@ -1,19 +1,16 @@
 // Approval evidence at the server's own refusal point: which row a refused confirmation and a
 // review link prompt leave behind, and that recording changes nothing a client receives.
-import { randomBytes } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { VaultId } from "@the-40-thieves/reliquary-tc-shared";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { provisionCacheDb } from "../src/db/provision";
-import { getDefaultElicitTtlSeconds } from "../src/elicit";
-import { createElicitCodec } from "../src/elicit-request-state";
 import { type CallerContext, type ToolDefinition, ToolRegistry } from "../src/mcp/registry";
 import { createMcpServer } from "../src/mcp/server";
 import { requireConfirmation } from "../src/vault/hitl";
 import { openMemoryDb } from "./helpers";
-import { FORM_ONLY, LINK_ONLY, modernCaller } from "./managed-review-link-fixture";
+import { FORM_ONLY, LINK_ONLY, modernCaller, newCodec } from "./managed-review-link-fixture";
 import { ON, wired } from "./managed-review-live-fixture";
 
 type Row = { event_type: string; error_code: string; tool_name: string; status: string };
@@ -56,7 +53,7 @@ async function refusedOnce(legacyElicitationShim: boolean) {
       db,
     }),
     visibility: { grantedScopes: new Set(["*"]) },
-    elicitCodec: createElicitCodec(randomBytes(32).toString("hex"), getDefaultElicitTtlSeconds()),
+    elicitCodec: newCodec(),
     legacyElicitationShim,
   });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();

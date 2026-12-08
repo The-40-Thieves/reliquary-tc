@@ -12,6 +12,7 @@ import {
 } from "@modelcontextprotocol/server";
 import { err, type ToolResult } from "@the-40-thieves/reliquary-tc-shared";
 import type { ElicitCodec } from "../elicit-request-state";
+import { noteApprovalRefusal, promptCaps, withLinkEvidence } from "../hitl-evidence";
 import { recordHitlAnswer } from "../hitl-telemetry";
 import { extractTraceCarrier } from "../otel/propagation";
 import type { JobQueue } from "../scheduler/job-queue";
@@ -517,11 +518,13 @@ export function createMcpServer(opts: McpServerOptions): Server {
         ? undefined
         : "form_not_declared";
     ctx = reviewRequestContext(ctx, name, unavailable, !!opts.elicitCodec && confirmation);
+    const caps = promptCaps(isModern, canElicit, confirmation?.reviewLink.declared);
     const result = await opts.registry.dispatch(name, args, ctx);
     if (!result.ok) {
       // A caller whose own request is pending review gets the review link, never the form too.
       const link = reviewLinkResult(result.error, ctx, confirmation, unavailable);
-      if (link !== undefined) return link;
+      if (link !== undefined)
+        return withLinkEvidence(ctx, name, result.error, link, { caps, unavailable });
       // THE-583 + THE-1106: offered only when the SDK will ACTUALLY deliver it — offerInputRequired.
       if (
         result.error.code === "elicit_required" &&
@@ -541,6 +544,8 @@ export function createMcpServer(opts: McpServerOptions): Server {
       }
       // The one mapping for every gated tool; no offer retains the approval_not_obtained refusal.
       if (result.error.code === "elicit_required") {
+        const answered = roundOutcome !== undefined; // telemetry only, like recordHitlAnswer
+        noteApprovalRefusal(ctx, name, result.error, { caps, unavailable, answered });
         return errorToResult(withRoundOutcome(result.error, roundOutcome, unavailable));
       }
       return errorToResult(result.error);

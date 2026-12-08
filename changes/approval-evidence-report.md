@@ -1,0 +1,4 @@
+---
+type: Added
+---
+- **Approval evidence per client, for the operator.** A gated call that gets the text refusal with no confirmation prompt now leaves a code-only `hitl_refused` row in `event_log` (the reason, the route, the protocol era and prompt modes the request declared, and the sanitized client name), and a review link prompt leaves a `hitl_review_link` row. A new read-only doctor check, `hitl.approval-evidence`, groups these and the existing confirmation outcomes by client: who answered a native confirmation, who was refused and why, and, when managed review is configured, the review audit as counts by event. It prints recorded client names, counts, closed codes and times only, approves nothing and feeds no gate. Refusal text and confirmation behaviour are unchanged, and nothing is added to the MCP surface.

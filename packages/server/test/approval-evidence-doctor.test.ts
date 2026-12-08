@@ -114,7 +114,10 @@ describe("hitl.approval-evidence", () => {
     const cache = await run(() => ({ clients: [], error: "database is locked" }));
     expect(cache.status).toBe("warning");
     expect(cache.summary).toContain("database is locked");
-    const audit = await run(() => ({ clients: [], review: { events: [], error: "no such table" } }), 1);
+    const audit = await run(
+      () => ({ clients: [], review: { events: [], error: "no such table" } }),
+      1,
+    );
     expect(audit.status).toBe("warning");
     expect(audit.details).toMatchObject({ review: "unreadable" });
     expect(audit.issues?.join(" ")).toContain("no such table");
@@ -161,33 +164,32 @@ describe("the doctor --probe reader", () => {
       ],
     });
 
+  /** Recent and expired rows in both stores of one cache directory. */
+  async function seedStores(dir: string, now: number) {
+    const cache = await openDatabase(join(dir, "cache.db"), 5000);
+    provisionCacheDb(cache, { version: "test" });
+    seed(cache, now - 5000);
+    seed(cache, now - 30 * 86_400_000);
+    cache.close?.();
+    const store = await openOauthDb(config(dir, true));
+    const history = { auditId: "history-one", designationId: "designation-one" };
+    appendReviewAudit(store.db, { ...history, event: "requested", at: now - 3000 });
+    appendReviewAudit(store.db, { ...history, event: "declined", at: now - 2000 });
+    const old = { ...history, auditId: "history-old", at: now - 20 * 86_400_000 };
+    appendReviewAudit(store.db, { ...old, event: "requested" });
+    store.close();
+  }
+
   it("reads cache.db and, only when managed review is configured, the review audit", async () => {
     const dir = makeTempDir("approval-evidence-");
     try {
-      const cfg = config(dir, true);
       expect(await probeApprovalEvidence(dir, 5000, { windowDays: 7, review: true })).toEqual({
         clients: [],
         review: { events: [] },
       });
-      const cache = await openDatabase(join(dir, "cache.db"), 5000);
-      provisionCacheDb(cache, { version: "test" });
       const now = Date.now();
-      seed(cache, now - 5000);
-      seed(cache, now - 30 * 86_400_000);
-      cache.close?.();
-      const store = await openOauthDb(cfg);
-      const history = { auditId: "history-one", designationId: "designation-one" };
-      appendReviewAudit(store.db, { ...history, event: "requested", at: now - 3000 });
-      appendReviewAudit(store.db, { ...history, event: "declined", at: now - 2000 });
-      appendReviewAudit(store.db, {
-        auditId: "history-old",
-        designationId: "designation-one",
-        event: "requested",
-        at: now - 20 * 86_400_000,
-      });
-      store.close();
-
-      const view = await approvalEvidenceView(cfg, 5000, true);
+      await seedStores(dir, now);
+      const view = await approvalEvidenceView(config(dir, true), 5000, true);
       expect(view.reviewVaults).toBe(1);
       const probed = view.probe?.();
       expect(probed?.error).toBeUndefined();
@@ -195,20 +197,27 @@ describe("the doctor --probe reader", () => {
         ["chat", 0, 2],
         ["desk", 1, 0],
       ]);
-      expect(probed?.review).toEqual({
-        events: [
-          ["requested", 1],
-          ["declined", 1],
-        ],
-        lastAt: now - 2000,
-      });
+      const events = [
+        ["requested", 1],
+        ["declined", 1],
+      ];
+      expect(probed?.review).toEqual({ events, lastAt: now - 2000 });
       const report = JSON.stringify(await approvalEvidenceCheck(view).run({ serverVersion: "t" }));
       expect(report).not.toContain("history-one");
       expect(report).not.toContain("designation-one");
+    } finally {
+      rmTemp(dir);
+    }
+  });
 
+  it("leaves the review audit unopened when managed review is not configured", async () => {
+    const dir = makeTempDir("approval-evidence-off-");
+    try {
+      await seedStores(dir, Date.now());
       const off = await approvalEvidenceView(config(dir, false), 5000, true);
       expect(off.reviewVaults).toBe(0);
       expect(off.probe?.().review).toBeUndefined();
+      expect(off.probe?.().clients).toHaveLength(2);
     } finally {
       rmTemp(dir);
     }

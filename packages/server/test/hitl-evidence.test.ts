@@ -123,9 +123,23 @@ describe("readApprovalEvidence", () => {
     const chat = ctxOf(db, "chat");
     recordApprovalRefusal(chat, "write_note", gate, "form_not_declared", "modern", () => NOW - 900);
     recordApprovalRefusal(chat, "write_note", gate, "form_not_declared", "modern", () => NOW - 800);
-    recordApprovalRefusal(chat, "delete_note", gate, "delivery_unsupported", "modern+url", () => NOW);
+    recordApprovalRefusal(
+      chat,
+      "delete_note",
+      gate,
+      "delivery_unsupported",
+      "modern+url",
+      () => NOW,
+    );
     recordReviewLinkPrompt(chat, "write_note", gate, "modern+url", () => NOW - 100);
-    recordApprovalRefusal(ctxOf(db), "write_note", gate, "not_offered", "legacy+form", () => NOW - 1);
+    recordApprovalRefusal(
+      ctxOf(db),
+      "write_note",
+      gate,
+      "not_offered",
+      "legacy+form",
+      () => NOW - 1,
+    );
     return db;
   }
 

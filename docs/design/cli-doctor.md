@@ -135,6 +135,24 @@ accepts raises a warning (a headless approval smell), naming the clients that re
   fails the build if any HITL gate module references the preference store, the reflect pass or an
   experiential module.
 
+## `probeApprovalEvidence` — approval evidence per client
+
+`src/doctor/approval-evidence.ts` builds the `hitl.approval-evidence` check from the same rows,
+grouped by recorded client name instead of by tool, plus two more code-only rows
+(`src/hitl-evidence.ts`):
+
+- `hitl_refused`: a gated call answered with the text refusal and no prompt. `error_code` holds
+  `<reason>:<route>:<caps>[:<client>]`, reason `delivery_unsupported` | `form_not_declared` |
+  `not_offered`, caps the era and the prompt modes the request declared (`legacy`, `modern+form`,
+  `modern+url`, and so on). A decline or cancel keeps its own answer row and writes none of these.
+- `hitl_review_link`: a review link prompt was sent, `error_code` `url:<route>:<caps>[:<client>]`.
+  The prompt's answer is never recorded.
+
+Each client line shows native answers by source, token accepts, offers, refusals by reason, link
+prompts and the last time seen. When both managed review config keys are on for a vault, the probe
+also opens `oauth.db` read-only and adds the review audit as counts by event; it reads the event
+and time columns only. The check reports and never gates: it is `ok` unless a store is unreadable.
+
 ## `probeFamilyRevocations` — OAuth family revocations, recorded as codes
 
 `doctor --probe` reads the `auth_family_revoked` `event_log` rows the bundled authorization server
