@@ -13,7 +13,8 @@
     "http": {
       "enabled": true,
       "host": "0.0.0.0",
-      "allowedHosts": ["review.example.invalid"]
+      "allowedHosts": ["review.example.invalid"],
+      "trustedProxies": ["192.0.2.1"]
     }
   },
   "experiential": { "captureContent": false },
