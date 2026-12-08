@@ -296,7 +296,7 @@ export function openMode(flagArg, scope) {
   const node = unwrap(flagArg);
   if (!node) return "read";
   if (node.type === "Literal" && typeof node.value === "string")
-    return /[wa+]/.test(node.value) ? "write" : "read";
+    return ["w", "a", "+"].some((mark) => node.value.includes(mark)) ? "write" : "read";
   if (node.type === "ConditionalExpression")
     return openMode(node.consequent, scope) === "read" && openMode(node.alternate, scope) === "read"
       ? "read"
