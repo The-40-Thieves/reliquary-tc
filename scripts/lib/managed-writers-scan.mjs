@@ -211,13 +211,18 @@ function bindImport(decl, scope) {
   }
 }
 
-/** Declare every name a statement list introduces, before any of it is walked (hoisting). */
+/**
+ * Declare every name a statement list introduces, before any of it is walked (hoisting). Imports
+ * go first wherever they sit in the file, so an alias declared above its import still resolves.
+ */
 function predeclare(statements, scope) {
-  for (const raw of statements) {
-    const stmt = raw?.declaration && raw.type?.startsWith("Export") ? raw.declaration : raw;
-    if (!isNode(stmt)) continue;
-    if (stmt.type === "ImportDeclaration") bindImport(stmt, scope);
-    else if (stmt.type === "VariableDeclaration")
+  const unwrapped = statements
+    .map((raw) => (raw?.declaration && raw.type?.startsWith("Export") ? raw.declaration : raw))
+    .filter(isNode);
+  for (const stmt of unwrapped) if (stmt.type === "ImportDeclaration") bindImport(stmt, scope);
+  for (const stmt of unwrapped) {
+    if (stmt.type === "ImportDeclaration") continue;
+    if (stmt.type === "VariableDeclaration")
       for (const d of stmt.declarations) bindPattern(d.id, resolve(d.init, scope), scope);
     else if (stmt.id?.type === "Identifier") scope.names.set(stmt.id.name, null);
   }
@@ -248,19 +253,21 @@ function recordBinding(state, binding, node) {
   else if (binding?.kind === "fn" && isMutatingApi(binding.api)) record(state, binding.api, node);
 }
 
-/** The name a flag operand ends in, `O_RDONLY` or `constants.O_RDONLY`; undefined otherwise. */
+/**
+ * The property a flag operand reads, as in `constants.O_RDONLY`; undefined otherwise. A bare name
+ * is undefined on purpose: it can be any local value, whatever it is called.
+ */
 function flagConstant(node) {
-  if (node.type === "Identifier") return node.name;
   if (node.type === "MemberExpression" && !node.computed && node.property?.type === "Identifier")
     return node.property.name;
   return undefined;
 }
 
 /**
- * True only when EVERY operand is the number 0 or one of READ_ONLY_OPEN_CONSTANTS, joined by `|`
- * or a logical operator. One operand outside that list (a variable, a call, a computed member,
- * any other arithmetic) makes the whole expression unknown, so the open is counted. The match is
- * by name: a local binding that reuses a listed name for a write flag is not detected.
+ * True only when EVERY operand is the number 0 or a property read of one of
+ * READ_ONLY_OPEN_CONSTANTS, joined by `|` or a logical operator. Any other operand (a bare name,
+ * a call, a computed member, other arithmetic) makes the whole expression unknown, so the open is
+ * counted. The object is not checked: `x.O_RDONLY` on an object the author built is not detected.
  */
 function readOnlyFlags(flagArg) {
   const node = unwrap(flagArg);

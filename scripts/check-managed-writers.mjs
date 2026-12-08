@@ -56,6 +56,8 @@ export const CLASSES = {
     "Writes the server's own configuration file, outside the vault and the cache directory.",
   "binding-only":
     "Hands a write primitive on without calling it. The sites that call it are inventoried on their own.",
+  "read-only":
+    "Opens a file for reading only. Counted because a flag sits in a local constant, which the scan does not resolve. The note says where the flags come from.",
   unreviewed: "Nobody has classified this site yet. Held to `unreviewedCeiling`.",
 };
 

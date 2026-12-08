@@ -46,16 +46,16 @@
       "function": "ensureKeysDir",
       "call": "fs.openSync",
       "count": 1,
-      "class": "private-state",
-      "note": "Opens for reading only (O_RDONLY, no create). Counted because its flags include the module constant NOFOLLOW, which the scan does not resolve. The path is a signing-key file or its directory under the cache directory."
+      "class": "read-only",
+      "note": "O_RDONLY (and O_DIRECTORY for the directory) with the module constant NOFOLLOW, which is constants.O_NOFOLLOW or 0. No create or truncate flag. The path is a signing-key file or its directory under the cache directory."
     },
     {
       "file": "packages/server/src/auth/key-files.ts",
       "function": "readKeyFile",
       "call": "fs.openSync",
       "count": 1,
-      "class": "private-state",
-      "note": "Opens for reading only (O_RDONLY, no create). Counted because its flags include the module constant NOFOLLOW, which the scan does not resolve. The path is a signing-key file or its directory under the cache directory."
+      "class": "read-only",
+      "note": "O_RDONLY (and O_DIRECTORY for the directory) with the module constant NOFOLLOW, which is constants.O_NOFOLLOW or 0. No create or truncate flag. The path is a signing-key file or its directory under the cache directory."
     },
     {
       "file": "packages/server/src/auth/registry-open.ts",
@@ -1140,6 +1140,14 @@
       "class": "vault-guarded",
       "guard": ["packages/server/src/vault/notes-io.ts#ensureDirNoFollow"],
       "note": "Creates a missing vault directory. Only ensureDirNoFollow passes create: true, and it calls the guard first; the read path passes create: false."
+    },
+    {
+      "file": "packages/server/src/vault/note-read-io.ts",
+      "function": "openRegularRead",
+      "call": "fs.openSync",
+      "count": 1,
+      "class": "read-only",
+      "note": "constants.O_RDONLY with O_NOFOLLOW (imported from vault/temp-write.ts) and the local O_NONBLOCK, each the node:fs constant of that name or 0. No create or truncate flag. This is the fallback read of a vault note when the native reader is not loaded."
     },
     {
       "file": "packages/server/src/vault/notes-io.ts",
