@@ -251,6 +251,25 @@ The server's automated compatibility tests cover the modern HTTP round trip and 
 behavior, as well as the difference between HTTP and the legacy stdio shim. They do not
 establish that a particular client displays a prompt or completes the round trip.
 
+### Managed review
+
+The table above is the default. A dedicated deployment can switch on
+[managed review](/deployment/managed-review/), which is off by default and not independently
+reviewed. It adds a browser decision for one operation, a `write_note` call that replaces an
+existing note, and changes these rows for that call only:
+
+| HTTP protocol era | Client capability | Server behavior with managed review on |
+|---|---|---|
+| Modern (2026-07-28) | Form elicitation only | Unchanged: the native confirmation round trip |
+| Modern (2026-07-28) | URL elicitation, with or without form | One link prompt opening the review page; the reviewer decides there with a passkey; the identical call sent again after approval writes once |
+| Modern (2026-07-28) | No elicitation | Text refusal naming the review page; the same resend after approval |
+| Legacy (2025 era) | Any | Text refusal naming the review page; the same resend after approval |
+
+This too is server behavior covered by automated tests, with a synthetic authenticator in place of
+a person. No client has been observed completing a managed review, and no human has yet made a
+decision in a real browser. Every client is UNTESTED for this route until a record below says
+otherwise.
+
 The [current MCP revision](https://modelcontextprotocol.io/specification/versioning)
 is 2026-07-28. Vendor support is changing: [Claude Code's runtime documentation](https://code.claude.com/docs/en/mcp#mcp-client-runtimes)
 describes modern protocol support, while the [released Codex 0.173.0 source](https://github.com/openai/codex/blob/rust-v0.173.0/codex-rs/features/src/lib.rs)
@@ -336,6 +355,18 @@ explicitly rather than inferring the negotiated revision or prompt support from 
 | Date | Client and version | Server version | Transport / revision | Elicitation modes | Facade | Prompt observed / answer | Outcome / note changed |
 |---|---|---|---|---|---|---|---|
 | Not yet measured | Unknown | Unknown | Unknown | Unknown | Unknown | Unknown | UNTESTED |
+
+For a managed review observation use this record. The decision must be made by an authorized
+person in the browser, never by automation. In addition to the exclusions above, never record the
+review page contents, a review id, or the passkey.
+
+| Date | Client and version | Server version or image digest | Transport / revision | Elicitation modes | What the client showed (link prompt, text, nothing) | Reviewer decision in the browser | Result of the identical resend / note changed |
+|---|---|---|---|---|---|---|---|
+| Not yet measured | Unknown | Unknown | Unknown | Unknown | Unknown | Unknown | UNTESTED |
+
+`reliquary-tc doctor` prints the server's side of the same events as the `hitl.approval-evidence`
+check: client names, counts, closed codes and times. It shows what the server offered, not what a
+person saw.
 
 For the result to count as successful interactive approval, a human must see and accept the
 supported confirmation and the intended change must be verified. A successful connection,
