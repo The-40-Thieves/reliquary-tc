@@ -14,7 +14,9 @@ import { type AuthAsIo, runAuthAsSetPassword } from "./auth-as";
 import { runAuthAsClients } from "./auth-as-clients";
 import { runAuthAsGrants } from "./auth-as-grants";
 import { runAuthAsResetCredentials } from "./auth-as-reset";
+import { runAuthAsReview } from "./auth-as-review";
 import { runAuthAsReviewers } from "./auth-as-reviewers";
+import { runAuthAsReviewersCheck } from "./auth-as-reviewers-check";
 import { runAuthAsVaults } from "./auth-as-vaults";
 import { auditAuthEvent } from "./auth-audit";
 
@@ -33,6 +35,8 @@ export async function run_auth(cmd: Cmd<"auth">, io: AuthAsIo = {}): Promise<voi
     cmd.sub === "as-reviewers-revoke"
   )
     return runAuthAsReviewers(cmd);
+  if (cmd.sub === "as-reviewers-check") return runAuthAsReviewersCheck(cmd);
+  if (cmd.sub === "as-review-audit" || cmd.sub === "as-review-status") return runAuthAsReview(cmd);
   if (cmd.sub === "as-vaults-show" || cmd.sub === "as-vaults-set" || cmd.sub === "as-vaults-clear")
     return runAuthAsVaults(cmd);
   const cfg = resolveOrUsageExit(cmd.configPath);

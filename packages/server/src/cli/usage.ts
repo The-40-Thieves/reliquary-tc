@@ -386,6 +386,22 @@ Usage:
                                           Does not grant note access or enable browser approval.
   reliquary-tc auth as reviewers revoke <designation id> [--config <path>] [--json]
                                           Revoke the designation while retaining its administrative history.
+  reliquary-tc auth as reviewers check <designation id> [--path <note>] [--config <path>] [--json]
+                                          Test a designation against the live rules, one line per
+                                          condition: both grants, their scopes, clients and accounts,
+                                          and that it is the only one for its caller. --path also
+                                          tests the vault's read rules for one note. Changes nothing;
+                                          exits 1 when a condition is not met.
+  reliquary-tc auth as review status [--config <path>] [--json]
+                                          Show the three managed review switches (the deployment
+                                          marker of this process, managedReview.enabled, each vault's
+                                          key), the issuer, the review page and the designations per
+                                          vault. Changes nothing.
+  reliquary-tc auth as review audit [--since <duration or date>] [--limit <n>] [--config <path>] [--json]
+                                          List review histories from the audit record: ids, events and
+                                          times, never note text. Marks a history that did not finish
+                                          or whose write result is uncertain. --since takes 7d, 12h,
+                                          30m or a date. Changes nothing and decides no review.
   reliquary-tc auth as vaults show --user <name> [--config <path>] [--json]
                                           Show the vaults an account's grants may be bound to:
                                           unbounded, or a list.

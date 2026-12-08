@@ -55,6 +55,9 @@ describe("managed review switches", () => {
       resolve(import.meta.dirname, "../src/runtime/boot-notices.ts"),
       "utf8",
     );
-    expect(source).toContain("formatManagedReviewBootNotice(config, process.env.");
+    expect(source).toMatch(/process\.stderr\.write\(reviewNotice\)/);
+    expect(source).toMatch(
+      /formatManagedReviewBootNotice\(\s*config,\s*process\.env\.RELIQUARY_TC_MANAGED_REVIEW_DEPLOYMENT/,
+    );
   });
 });
