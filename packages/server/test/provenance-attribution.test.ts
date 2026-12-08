@@ -195,6 +195,41 @@ describe("one author per note", () => {
     },
   );
 
+  it("tells apart two principals that share their first 200 characters", async () => {
+    const b = await boot(GUARDED);
+    const shared = "p".repeat(200);
+    const first: Who = { caller: `${shared}-one`, authVerified: true, sessionId: "sess-1" };
+    const second: Who = { caller: `${shared}-two`, authVerified: true, sessionId: "sess-2" };
+    await b.call("write_note", { path: "n.md", content: "first's" }, first);
+    const r = await b.call("append_note", { path: "n.md", content: "more" }, second);
+    expect(codeOf(r)).toBe("author_collision");
+    expect(codeOf(await b.call("append_note", { path: "n.md", content: "mine" }, first))).toBe(
+      "ok",
+    );
+  });
+
+  it("guards a stamped note larger than the stamp is parsed from", async () => {
+    const b = await boot(GUARDED);
+    b.put("big.md", `${stampedBy("alice")}${"x".repeat(1024 * 1024 + 16)}\n`);
+    const before = b.read("big.md");
+    const r = await b.call("append_note", { path: "big.md", content: "more" }, BOB);
+    expect(codeOf(r)).toBe("author_collision");
+    expect(b.read("big.md")).toBe(before);
+    expect(codeOf(await b.call("append_note", { path: "big.md", content: "mine" }, ALICE))).toBe(
+      "ok",
+    );
+  });
+
+  it("refuses a large note whose frontmatter does not end where the stamp is looked for", async () => {
+    const b = await boot(GUARDED);
+    b.put(
+      "open.md",
+      `---\nfiller: ${"x".repeat(1024 * 1024 + 16)}\n${KEY}:\n  authored_by: alice\n---\nbody\n`,
+    );
+    const r = await b.call("append_note", { path: "open.md", content: "more" }, BOB);
+    expect(codeOf(r)).toBe("author_collision");
+  });
+
   it("lets the stamped author keep editing its own note", async () => {
     const b = await boot(GUARDED);
     await b.call("write_note", { path: "n.md", content: "v1" }, ALICE);
