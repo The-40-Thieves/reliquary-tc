@@ -40,6 +40,7 @@
     "check:facade-parity": "node scripts/check-facade-parity.mjs",
     "check:ingest-telemetry-wiring": "node scripts/check-ingest-telemetry-wiring.mjs",
     "check:install-links": "node scripts/gen-install-links.mjs --check",
+    "check:managed-writers": "node scripts/check-managed-writers.mjs",
     "check:mcp-name": "node scripts/check-mcp-name.mjs",
     "check:merge-driver": "node scripts/check-merge-driver.mjs",
     "check:model-fetch-parity": "node scripts/check-model-fetch-parity.mjs",

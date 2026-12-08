@@ -56,7 +56,7 @@ signature in the vec/indexing path, the bun-smoke project is what catches those 
 `check:comment-style`, `check:plugin-routes`, `check:public-text`, `check:readme-size`,
 `check:duplicate-exports`, `check:table-readers`, `check:embedding-transport`, `test:scripts`,
 `check:duplication`, `check:export-surface`, `check:facade-parity`, `check:model-fetch-parity`,
-`check:model-pins`, `check:acl-identity` and `check:tool-description-acks` (21 steps; the Python under `packages/server/eval` has its own `python-eval` job; this list read *ten* until 2026-09-26, and the eleventh cost a CI round).
+`check:model-pins`, `check:acl-identity`, `check:managed-writers` and `check:tool-description-acks` (22 steps; the Python under `packages/server/eval` has its own `python-eval` job; this list read *ten* until 2026-09-26, and the eleventh cost a CI round).
 
 **`check:comment-style` is a RATCHET on the COUNT of files with >= 120 comment lines**
 (`scripts/comment-style-baseline.json`, `maxFiles`), not a per-file cap. A file sitting at 119 on
@@ -113,7 +113,7 @@ These hold for every PR, so a task brief does not repeat them.
   better-sqlite3 build script and is not needed for any gate.
 - **Tests first.** Write the new or changed test, show it failing for the right reason, then fix.
   Put that failing output in the PR body.
-- **Gates** come from the `gates` skill (the CI lint job runs ~21 steps; `bun run lint` is only
+- **Gates** come from the `gates` skill (the CI lint job runs ~22 steps; `bun run lint` is only
   biome). Mind the `check:comment-style` ratchet and biome's 700-line ceiling.
 - **Before pushing:** merge `origin/main` by hand (resolve conflicts yourself, never by script),
   then run `ledger replay` as its own command and push separately.

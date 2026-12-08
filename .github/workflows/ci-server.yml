@@ -239,6 +239,13 @@ jobs:
       - name: ACL canonical identity (display path never reaches a lexical ACL decision)
         run: bun run check:acl-identity
 
+      # A marked managed-review runtime must be the only writer to its vault. This parses the server
+      # source (oxc-parser AST, so comments and strings do not count), lists every filesystem-mutating
+      # call site, and fails when one is missing from scripts/managed-writers-inventory.json or the
+      # inventory names one that is gone. An inventory aid, not proof that the feature is safe.
+      - name: managed-review writer inventory (every fs mutation is classified)
+        run: bun run check:managed-writers
+
       # The gates above have their own unit tests, and those were unwired too. A gate whose tests
       # never run is a gate whose non-vacuity nobody is checking — exactly how the hardcoded
       # `files.length === 3` assertion in check-facade-parity.test.mjs survived a fourth facade
