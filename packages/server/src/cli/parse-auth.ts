@@ -163,13 +163,13 @@ function parseReviewers(rest: string[]): Parsed {
     message:
       "auth as reviewers requires list, add <grant-id> --user <operator> --read-grant <id>, revoke <designation-id>, or check <designation-id> [--path <note>]",
   };
-  const valueFlags: Record<string, string[]> = {
-    add: ["--config", "--user", "--read-grant"],
-    check: ["--config", "--path"],
-  };
+  const valueFlags = new Map([
+    ["add", ["--config", "--user", "--read-grant"]],
+    ["check", ["--config", "--path"]],
+  ]);
   const scan = scanStrict(
     rest.slice(1),
-    valueFlags[action ?? ""] ?? ["--config"],
+    valueFlags.get(action ?? "") ?? ["--config"],
     action === "list" ? ["--json", "--all"] : ["--json"],
   );
   if (scan === undefined) return bad;
@@ -204,7 +204,7 @@ function parseReview(rest: string[]): Parsed {
   const action = rest[0];
   const bad = {
     kind: "error" as const,
-    message: "auth as review requires audit [--since <duration or date>] [--limit <n>], or status",
+    message: "auth as review requires audit [--since DURATION_OR_DATE] [--limit N], or status",
   };
   if (action !== "audit" && action !== "status") return bad;
   const scan = scanStrict(
