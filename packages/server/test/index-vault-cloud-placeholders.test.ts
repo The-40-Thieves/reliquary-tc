@@ -153,4 +153,18 @@ describe("a placeholder's edges", () => {
     expect(rowsOf(v, cToB)).toEqual([]);
     expect(rowsOf(v, bToA).length).toBe(1);
   });
+
+  it("a kept edge is dropped once the note at its other end is index-excluded", async () => {
+    const v = makeVault();
+    await index(v, { detectPlaceholders: flagging(v) });
+    const touchingA =
+      "SELECT source_path, target_path FROM vault_edges WHERE source_path = 'n/a.md' OR target_path = 'n/a.md'";
+    expect(rowsOf(v, touchingA).length).toBeGreaterThan(0);
+
+    await index(v, {
+      detectPlaceholders: flagging(v, "n/b.md"),
+      isIndexExcluded: (rel) => rel === "n/a.md",
+    });
+    expect(rowsOf(v, touchingA)).toEqual([]);
+  });
 });
