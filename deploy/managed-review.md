@@ -32,8 +32,7 @@ scheduled wiki-page generation. Disable `add_vault` and `session_rerun` using
 Local Plur command execution and the Git-sync webhook configuration are also
 refused in the marked service.
 The marked deployment also restricts the CLI to serving, existing `auth`
-administration, the read-only `doctor` report, and help/version/error
-reporting. Independent one-shot
+administration, and help/version/error reporting. Independent one-shot
 operations, including synchronization, are not part of the running managed
 service. The Git-sync entry point also refuses the deployment marker before
 starting its supervisor. Follow the stopped-service provisioning contract for
@@ -149,10 +148,12 @@ A marked service also prints a line for each of these. None refuses startup:
 
 `reliquary-tc doctor` reports the same findings as the `managedReview.config`
 check, and adds whether the marked service would refuse the configuration.
-It is permitted inside the marked container and can also be run from the
-host against the same configuration file. It reads the marker from its own
-environment, so a host run reports the marker as missing. The lines and the
-check name configuration keys and vault ids only, never a configured value.
+The marked deployment still refuses `doctor`, because some of its probes
+open the cache database for writing. Run it from the host, without the
+marker, against the same configuration file: it then reports the marker as
+missing and notes that it read its own environment, not the service's. The
+lines and the check name configuration keys and vault ids only, never a
+configured value.
 
 ## Administrative preflight
 
