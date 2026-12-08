@@ -23,7 +23,13 @@ describe("scanWikilinks: a lone ] inside [[...]] (GH #1657)", () => {
   it("reports the whole span, up to the first ]]", () => {
     const line = "x [[Note|a ] b]]] y";
     const [m] = scanWikilinks(line);
-    expect(m).toEqual({ start: 2, end: 17, raw: "[[Note|a ] b]]", bang: false, inner: "Note|a ] b" });
+    expect(m).toEqual({
+      start: 2,
+      end: 16,
+      raw: "[[Note|a ] b]]",
+      bang: false,
+      inner: "Note|a ] b",
+    });
     expect(scanWikilinks(line)).toHaveLength(1);
   });
 

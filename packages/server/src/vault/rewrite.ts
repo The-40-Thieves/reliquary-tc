@@ -95,9 +95,12 @@ function proveWikilink(
     hash < 0
       ? intended.heading
       : `${next.slice(hash + 1)}${intended.heading === null ? "" : `#${intended.heading}`}`;
+  // A `]` in the NEW target stays refused: reading a link that holds a lone `]` is tolerated (GH
+  // #1657), but Obsidian does not document it, so the server does not write one.
   if (
     /[\r\n]/.test(next) ||
     next.includes("%%") ||
+    next.includes("]") ||
     (exact && /[#^]/.test(next)) ||
     !only ||
     only.start !== 0 ||

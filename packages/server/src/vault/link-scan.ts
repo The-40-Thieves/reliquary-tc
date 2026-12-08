@@ -17,6 +17,10 @@
 // mirroring `String.matchAll`'s per-position retry-on-failure / skip-past-match-on-success
 // semantics, so output is byte-identical to the regex it replaces (see
 // test/link-scan-equivalence.test.ts) at O(n) total cost (see test/link-scan-perf.test.ts).
+//
+// One deliberate difference from those regexes (GH #1657): a wikilink may hold a lone `]`, as in
+// `[[Note|a [b] c]]`, which `[^\]\n]` could never match, so the link was dropped and its target
+// read as an orphan. See `wikiCloser`. Every match the regex made is still made, unchanged.
 
 // Test-only work probe. A scaling test cannot see the plain `line[i]` reads and the Int32Array
 // pass these scanners make (no String.prototype call to count), so each scan reports the steps it
@@ -64,12 +68,57 @@ export interface MdScanMatch {
   url: string;
 }
 
-/** Equivalent to `[...line.matchAll(/(!?)\[\[([^\]\n]+?)\]\]/g)]`, in O(line.length). */
+/** close[i] = index of the first `]]` at position >= i; stop[i] = index of the first `[[`, `](` or
+ *  newline at position >= i. -1 when there is none. One backward pass. */
+function loneBracketTables(line: string): { close: Int32Array; stop: Int32Array } {
+  const n = line.length;
+  const close = new Int32Array(n + 1);
+  const stop = new Int32Array(n + 1);
+  close[n] = -1;
+  stop[n] = -1;
+  let lastClose = -1;
+  let lastStop = -1;
+  for (let i = n - 1; i >= 0; i--) {
+    const ch = line[i];
+    const after = line[i + 1];
+    if (ch === "]" && after === "]") lastClose = i;
+    if (ch === "\n" || (ch === "[" && after === "[") || (ch === "]" && after === "(")) lastStop = i;
+    close[i] = lastClose;
+    stop[i] = lastStop;
+  }
+  workProbe?.(n + 1);
+  return { close, stop };
+}
+
+/** For wikilink content starting at `contentStart`, the index of its closing `]]`, or -1 when it is
+ *  not a link. Content is at least one character and does not start with `]`.
+ *
+ *  When the first `]` is itself followed by `]`, this is the old regex's match, unchanged. When it
+ *  is a lone `]` (GH #1657), the link ends at the first `]]` after it, unless a `[[`, a `](` or a
+ *  newline comes first: a second opener means this one was never closed, and `](` is a markdown
+ *  link, which keeps its own match. Obsidian's help documents only that `[[` and `]]` "may not work"
+ *  inside a link and is silent on a lone bracket, so this is the narrowest reading that keeps the
+ *  link. The tables are built on the first lone `]` only, and each lookup is O(1). */
+function wikiCloser(line: string, nextBracket: Int32Array): (contentStart: number) => number {
+  let tables: ReturnType<typeof loneBracketTables> | null = null;
+  return (contentStart) => {
+    const first = (contentStart <= line.length ? nextBracket[contentStart] : -1) ?? -1;
+    if (first === -1 || first === contentStart) return -1;
+    if (line[first + 1] === "]") return first;
+    tables ??= loneBracketTables(line);
+    const close = tables.close[first + 1] ?? -1;
+    const stop = tables.stop[contentStart] ?? -1;
+    return close === -1 || (stop !== -1 && stop < close) ? -1 : close;
+  };
+}
+
+/** `[[wikilinks]]` and `![[embeds]]` on one line, in O(line.length): the matches of
+ *  `/(!?)\[\[([^\]\n]+?)\]\]/g`, plus links holding a lone `]` (see `wikiCloser`). */
 export function scanWikilinks(line: string): WikiScanMatch[] {
   const out: WikiScanMatch[] = [];
   const n = line.length;
   if (n === 0) return out;
-  const nextBracket = nextOccurrence(line, "]");
+  const closeOf = wikiCloser(line, nextOccurrence(line, "]"));
   let i = 0;
   let steps = 0;
   while (i < n) {
@@ -81,9 +130,8 @@ export function scanWikilinks(line: string): WikiScanMatch[] {
       continue;
     }
     const contentStart = open + 2;
-    const close1 = (contentStart <= n ? nextBracket[contentStart] : -1) ?? -1;
-    // `[^\]\n]+?` requires >= 1 char before the first `]`, then a second literal `]`.
-    if (close1 === -1 || close1 === contentStart || line[close1 + 1] !== "]") {
+    const close1 = closeOf(contentStart);
+    if (close1 === -1) {
       i++;
       continue;
     }
@@ -170,18 +218,20 @@ export type LinkScanMatch =
   | ({ kind: "wikilink" } & WikiScanMatch)
   | ({ kind: "mdlink" } & MdScanMatch);
 
-/** Equivalent to `[...line.matchAll(/(!?)\[\[([^\]\n]+?)\]\]|(!?)\[([^\]\n]*)\]\(([^)\n]+)\)/g)]`
- *  (prune.ts's single alternation `LINK` regex, another duplicate of the same O(n^2) shape), in
- *  O(line.length). At any start position the wikilink and mdlink local checks are mutually
- *  exclusive: both would require the character right after the bracketed content's `]` to be
- *  simultaneously `]` (wikilink) and `(` (mdlink), which is impossible — so trying wikilink first
- *  reproduces the alternation's left-to-right, first-alternative-wins semantics exactly. */
+/** The matches of `/(!?)\[\[([^\]\n]+?)\]\]|(!?)\[([^\]\n]*)\]\(([^)\n]+)\)/g` (prune.ts's single
+ *  alternation `LINK` regex, another duplicate of the same O(n^2) shape), plus wikilinks holding a
+ *  lone `]` (see `wikiCloser`), in O(line.length). At any start position the wikilink and mdlink
+ *  local checks are mutually exclusive: the mdlink needs the first `]` of the bracketed content to
+ *  be followed by `(`, and a wikilink whose first `]` is followed by `(` is refused by
+ *  `wikiCloser`. So trying wikilink first reproduces the alternation's left-to-right,
+ *  first-alternative-wins semantics exactly. */
 export function scanLinks(line: string): LinkScanMatch[] {
   const out: LinkScanMatch[] = [];
   const n = line.length;
   if (n === 0) return out;
   const nextBracket = nextOccurrence(line, "]");
   const nextParen = nextOccurrence(line, ")");
+  const closeOf = wikiCloser(line, nextBracket);
   let i = 0;
   let steps = 0;
   while (i < n) {
@@ -190,8 +240,8 @@ export function scanLinks(line: string): LinkScanMatch[] {
     const open = bang ? i + 1 : i;
     if (line[open] === "[" && line[open + 1] === "[") {
       const contentStart = open + 2;
-      const close1 = (contentStart <= n ? nextBracket[contentStart] : -1) ?? -1;
-      if (close1 !== -1 && close1 !== contentStart && line[close1 + 1] === "]") {
+      const close1 = closeOf(contentStart);
+      if (close1 !== -1) {
         const end = close1 + 2;
         out.push({
           kind: "wikilink",

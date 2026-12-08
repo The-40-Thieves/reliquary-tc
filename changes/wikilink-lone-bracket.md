@@ -1,0 +1,4 @@
+---
+type: Fixed
+---
+- **A wikilink whose target or alias holds a single `]` is no longer dropped.** `[[Notes/target|a [b] c]]`, or a table row such as `[[Folder/note\|are you a [vibe]coder?]]`, was neither resolved nor reported as unresolved, so the target had no backlink and `find_orphans` listed it. The link scanner now ends such a link at the first `]]`. Backlinks, outgoing links, orphans, unresolved links, `vault_health_score`, `prune_hub_links` and the link rewrite on a move all see these links, so their results can change for a vault that holds one; a link that does not resolve is now reported as unresolved. Every link that was read before is read the same way, including links in code blocks and embeds. A span stays unread when another `[[`, a markdown link's `](` or the end of the line comes before the `]]`, and a rename to a target that holds `]` is still refused. Refs #1657.

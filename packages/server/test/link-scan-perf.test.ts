@@ -17,6 +17,7 @@ import {
   inlineCodeRanges,
   scanLinks,
   scanMdLinks,
+  scanWikilinks,
   setLinkScanWorkProbe,
 } from "../src/vault/link-scan";
 import { extractLinks } from "../src/vault/links";
@@ -40,6 +41,9 @@ const FLOORS = {
   codeRangesAlone: { minWorkPerByte: 0.6, maxWorkPerByte: 3 }, // 1.25
   codeAndLink: { minWorkPerByte: 4, maxWorkPerByte: 16 }, // 8.1 to 8.3
   codeAndTag: { minWorkPerByte: 1.7, maxWorkPerByte: 7 }, // 3.5
+  loneBracket: { minWorkPerByte: 1.2, maxWorkPerByte: 6 }, // 2.5 to 3.0
+  loneBracketLinks: { minWorkPerByte: 1.7, maxWorkPerByte: 7 }, // 3.5
+  loneBracketExtract: { minWorkPerByte: 2.7, maxWorkPerByte: 14 }, // 5.5 before string ops
 };
 const CONTROL_BYTES = 2 * 1024;
 
@@ -94,6 +98,15 @@ describe("link scanning stays linear under crafted adversarial input", () => {
     expectLinearScan("[a](", (s) => scanLinks(s), FLOORS.scanUnclosed);
     expectLinearScan("[[a", (s) => scanLinks(s), FLOORS.scanUnclosed);
     expectLinearScan("[[a]] [b](c) ", (s) => scanLinks(s), FLOORS.scanClosed);
+  });
+
+  it("WIKILINK with a lone ']' (GH #1657): refused and matched shapes stay linear", () => {
+    // "[[a] " never closes; "[[a] b]] [[c] " alternates a match with a start that the next "[["
+    // refuses. Both resolve each start from the per-line tables, never by rescanning.
+    expectLinearScan("[[a] ", (s) => scanWikilinks(s), FLOORS.loneBracket);
+    expectLinearScan("[[a] b]] [[c] ", (s) => scanWikilinks(s), FLOORS.loneBracket);
+    expectLinearScan("[[a] b]] [[c] ", (s) => scanLinks(s), FLOORS.loneBracketLinks);
+    expectLinearScan("[[a] b]] [[c] ", (s) => extractLinks(s), FLOORS.loneBracketExtract);
   });
 
   it("unclosed backtick runs stay linear (already true; guard against a future regression)", () => {
