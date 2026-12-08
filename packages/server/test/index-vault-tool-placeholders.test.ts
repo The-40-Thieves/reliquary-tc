@@ -9,13 +9,14 @@ import { toJson } from "../src/mcp/facade";
 import { makeM2Vault } from "./m2-helpers";
 
 const FILES = { "a.md": "# A\n\nzebra alpha\n", "sub/b.md": "# B\n\nzebra beta\n" };
-const flagB = (root: string) => (abs: readonly string[]) =>
-  abs.map((p) => p === join(root, "sub", "b.md"));
+// Matched by its vault-relative tail: the tool resolves the vault root itself, and on a Windows
+// runner that is the long form of a temp path the test only knows in its short (8.3) form.
+const flagB = (abs: readonly string[]) => abs.map((p) => p.endsWith(join("sub", "b.md")));
 
 describe("index_vault and cloud placeholders", () => {
   for (const response_format of ["concise", "detailed"] as const) {
     it(`reports notes_placeholder_skipped and passes its own output schema (${response_format})`, async () => {
-      const v = makeM2Vault({ files: FILES, detectPlaceholders: (abs) => flagB(v.root)(abs) });
+      const v = makeM2Vault({ files: FILES, detectPlaceholders: flagB });
       try {
         const r = await v.call("index_vault", { vault: v.id, response_format });
         expect(r.ok, JSON.stringify(r)).toBe(true);
@@ -39,7 +40,7 @@ describe("index_vault and cloud placeholders", () => {
     const v = makeM2Vault({
       files: FILES,
       cloudPlaceholders: "download",
-      detectPlaceholders: (abs) => flagB(v.root)(abs),
+      detectPlaceholders: flagB,
     });
     try {
       const r = await v.call("index_vault", { vault: v.id });
