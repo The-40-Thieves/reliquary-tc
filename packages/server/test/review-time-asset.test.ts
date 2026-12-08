@@ -20,22 +20,24 @@ function fixture(remainingMs: string, datetime = DEADLINE) {
     "review-approve": node(),
     "review-decline": node(),
   };
-  const clock = { now: 1_000_000 };
+  const clock = { now: 1_000_000, wall: 1_000_000 };
   const ticks: Array<() => void> = [];
   const fetch = vi.fn();
   const credentials = { get: vi.fn() };
   const clearInterval = vi.fn();
   runInNewContext(REVIEW_TIME_JS, {
     document: { getElementById: (key: string) => nodes[key as keyof typeof nodes] },
-    Date: { now: () => clock.now, parse: Date.parse },
+    Date: { now: () => clock.wall, parse: Date.parse },
+    performance: { now: () => clock.now },
     Intl,
     setInterval: (tick: () => void) => ticks.push(tick),
     clearInterval,
     fetch,
     navigator: { credentials },
   });
-  const advance = (ms: number) => {
+  const advance = (ms: number, wallMs = ms) => {
     clock.now += ms;
+    clock.wall += wallMs;
     for (const tick of ticks) tick();
   };
   return { nodes, advance, fetch, credentials, clearInterval, ticks };
@@ -51,6 +53,12 @@ it("counts down from the server's remaining time, whatever the device clock says
   f.advance(1);
   expect(f.nodes["review-remaining"].textContent).toBe("13 minutes remain.");
   expect(f.nodes["review-time-alert"].textContent).toBe("");
+});
+
+it("does not gain time when the device clock is set back", () => {
+  const f = fixture("860000");
+  f.advance(60_000, -3_600_000);
+  expect(f.nodes["review-remaining"].textContent).toBe("13 minutes remain.");
 });
 
 it("announces five minutes and one minute once each, then expiry, in words", () => {
