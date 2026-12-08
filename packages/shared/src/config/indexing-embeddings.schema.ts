@@ -382,6 +382,12 @@ export const IndexingConfigSchema = z
       .describe(
         "Walk the vault lazily per-directory (walkVaultStream) instead of materializing the full sorted file list before indexing starts. Lower peak memory on large vaults; index output is unchanged either way.",
       ),
+    cloudPlaceholders: z
+      .enum(["skip", "download"])
+      .default("skip")
+      .describe(
+        'Online-only cloud files (iCloud "Optimize Mac Storage", OneDrive Files On-Demand) during indexing. "skip" (default): such a note is not read, so it is not downloaded; what the index already holds for it stays, and index_vault reports the count in notes_placeholder_skipped. "download": index every note, which makes the sync client download each online-only one. Detection needs the compiled native module on macOS and Windows; without it these files are read as before.',
+      ),
     /** THE-424: the chunker's token budget. `ChunkOptions.maxTokens` has always existed and
      *  `chunkNote(body)` has always been called with NO options, so the budget was pinned at the
      *  512 default and the only way to change it was to edit chunk.ts. Same shape as

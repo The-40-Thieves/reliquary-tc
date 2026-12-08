@@ -54,6 +54,7 @@ import {
   EMBED_MAX_BATCH_TOKENS,
   embedPlans,
 } from "./embed-batches";
+import { newIndexStats } from "./index-stats";
 import { leaderEpochStale, reportStaleEpochBatch } from "./leader-epoch";
 import {
   computeNotePlan,
@@ -68,6 +69,7 @@ import {
 import { flushNoteRows } from "./notes-flush";
 import { logPassSkips } from "./pass-skip-log";
 import { applyNoteWrites, fireIndexHook } from "./persist-note-plan";
+import { createPlaceholderGate } from "./placeholder-gate";
 import { readOrRecordRefusal } from "./read-refusal";
 import { createStaleSkipLog } from "./stale-skip";
 import { sweepUnindexedNotes } from "./sweep-notes";
@@ -186,33 +188,10 @@ export async function indexVault(args: IndexVaultArgs): Promise<IndexStats> {
     : preloadChunkState(args.db, args.vaultId);
   // GH #995 follow-up: the same bulk load for note_write_fence state (every note's fence baseline).
   const preloadedFenceGenerations = preloadFenceGenerations(args.db, args.vaultId);
-  const stats: IndexStats = {
-    notes_seen: notes.length,
-    notes_indexed: 0,
-    chunks_upserted: 0,
-    chunks_deleted: 0,
-    chunks_unchanged: 0,
-    edges_inserted: 0,
-    edges_deleted: 0,
-    secrets_skipped: 0,
-    vec_enabled: hasVec,
-    fts_enabled: hasFts,
-    notes_upserted: 0,
-    notes_deleted: 0,
-    notes_embed_failed: 0,
-    chunks_dedup_reused: 0,
-    chunks_dedup_unresolved: 0,
-    embed_batch_rejections: 0,
-    notes_stale_skipped: 0,
-    notes_epoch_stale_skipped: 0,
-    notes_frontmatter_failed: 0,
-    frontmatter_failures: [],
-    notes_read_refused: 0,
-    notes_read_failed: 0,
-    read_refusals: [],
-    model: args.provider.id,
-    dimensions: args.provider.dimensions,
-  };
+  const stats = newIndexStats(notes.length, { hasVec, hasFts }, args.provider);
+  // Online-only cloud files are skipped unread: one batched metadata call (placeholder-gate.ts).
+  const placeholders = createPlaceholderGate(args, stats);
+  placeholders.scan(notes);
   // Collect each note's links during the index walk so vault_edges is reconciled in one
   // full-state pass — the undirected links_to graph W-RETRIEVAL walks (THE-233 W-INGEST).
   const noteLinks = new Map<string, ExtractedLink[]>();
@@ -420,6 +399,7 @@ export async function indexVault(args: IndexVaultArgs): Promise<IndexStats> {
     stat: { mtime: number; size: number } | null,
   ): Promise<void> => {
     await yieldToLoop();
+    if (placeholders.skip(rel)) return;
     const raw = readOrRecordRefusal(args, stats, walkedSet, readableWalked, rel);
     if (raw === null) return;
     // THE-1073: probe-parse ONCE, here, before anything else touches this note's frontmatter
@@ -522,7 +502,8 @@ export async function indexVault(args: IndexVaultArgs): Promise<IndexStats> {
   if (streamWalk) {
     // THE-490: walk lazily, processing (and thus starting to embed) each readable note as soon as
     // its directory has been read, instead of waiting for the entire tree to be walked first.
-    for await (const e of walkVaultStream(args.root, { sub: args.sub, extensions: [".md"] })) {
+    const stream = walkVaultStream(args.root, { sub: args.sub, extensions: [".md"] });
+    for await (const e of placeholders.stream(stream)) {
       admit(e);
       if (isIndexExcluded(e.relPath)) {
         excludedWalked.push(e.relPath);
@@ -539,7 +520,7 @@ export async function indexVault(args: IndexVaultArgs): Promise<IndexStats> {
   }
   stats.notes_seen = notes.length; // THE-490: notes is only fully known once the walk above completes
   // THE-1073 / THE-390: one sampled stderr line per skip class (pass-skip-log.ts).
-  logPassSkips(args.vaultId, stats);
+  logPassSkips(args.vaultId, stats, placeholders.skipped);
   flushNotes();
   // THE-934 fix round 4 (2): the note_summaries sweep for EVERY excluded note this pass walked,
   // not only the ones whose exclusion status just changed. A note_summaries row is model-generated
@@ -590,10 +571,12 @@ export async function indexVault(args: IndexVaultArgs): Promise<IndexStats> {
       args.vaultId,
       // The link universe includes the excluded notes (a wikilink to one RESOLVES), but the graph
       // layer omits them, like Obsidian's Graph view: desiredEdges drops every edge touching one.
-      desiredEdges(
-        noteLinks,
-        [...notes.filter(isReadableNote), ...excludedWalked.filter(isReadableNote)],
-        new Set(excludedWalked),
+      placeholders.keepEdges(
+        desiredEdges(
+          noteLinks,
+          [...notes.filter(isReadableNote), ...excludedWalked.filter(isReadableNote)],
+          new Set(excludedWalked),
+        ),
       ),
       now,
     );

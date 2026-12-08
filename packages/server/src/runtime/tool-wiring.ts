@@ -485,8 +485,8 @@ export function wireM1Tools(deps: M1WiringDeps): ManagedReviewAdmission | undefi
           deps.indexHealth.notesReady = true;
           persistNotesReady(deps.db); // GH #995 follow-up: followers report notes_ready
         },
-        // THE-490/THE-591: indexing.streamingWalk. Off by default -> byte-identical to before.
-        walk: { streaming: config.indexing.streamingWalk },
+        walk: { streaming: config.indexing.streamingWalk }, // indexing.streamingWalk: default off
+        cloudPlaceholders: config.indexing.cloudPlaceholders,
       });
       return { notes_seen: s.notes_seen };
     },
@@ -577,8 +577,8 @@ export function wireDomainTools(deps: DomainToolsDeps): void {
     // search/indexing/index-vault.ts's VecFingerprint construction site.
     representation: deps.representation,
     densify: config.retrieval.densify,
-    // THE-490/THE-591: index_vault must walk with the same strategy as the boot reconcile.
-    streamingWalk: config.indexing.streamingWalk,
+    streamingWalk: config.indexing.streamingWalk, // index_vault walks as the boot reconcile does
+    cloudPlaceholders: config.indexing.cloudPlaceholders,
     // search_dql / search_vault(mode:dql) share the Dataview bridge; openBridge applies the same
     // degradation gate (plugin_missing / plugin_unreachable).
     dataviewBridge: (vaultId) => ({
