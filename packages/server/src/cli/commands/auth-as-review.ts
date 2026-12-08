@@ -2,10 +2,9 @@
 // same boundary as the other `auth as` commands (filesystem access to the cache directory). They
 // print ids, event names, times and switch states; never note text, a token or a credential.
 // Neither can approve, decline, execute or prepare a review.
-import { existsSync } from "node:fs";
 import { enabledAs } from "../../auth/as-metadata";
 import { listReviewerDesignations } from "../../auth/as-reviewer-designations";
-import { oauthDbPath, openOauthDb } from "../../auth/oauth-db";
+import { openOauthDbReadOnly } from "../../auth/oauth-db";
 import { listReviewHistories, type ReviewHistoryPage } from "../../auth/review-audit-read";
 import type { Database } from "../../db/types";
 import { reviewPageOf } from "../../mcp/review-notice";
@@ -27,14 +26,18 @@ function sinceMs(raw: string | undefined, now: number): number | undefined {
   return Math.max(0, at);
 }
 
-/** Runs `read` on the store when one exists; a report never creates it. */
+/** Runs `read` on a read-only connection when a store exists; a report never creates or migrates it. */
 async function readStore<T>(cfg: Config, read: (db: Database) => T): Promise<T | undefined> {
-  if (!existsSync(oauthDbPath(cfg.cacheDir))) return undefined;
-  const store = await openOauthDb(cfg);
+  const db = await openOauthDbReadOnly(cfg);
+  if (!db) return undefined;
   try {
-    return read(store.db);
+    return read(db);
+  } catch (error) {
+    // A store older than the review tables has no history and no designations to report.
+    if (/no such table/i.test(error instanceof Error ? error.message : "")) return undefined;
+    throw error;
   } finally {
-    store.close();
+    db.close?.();
   }
 }
 

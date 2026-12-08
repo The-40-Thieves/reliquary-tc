@@ -430,12 +430,12 @@ describe("operator reports leave the store as they found it", () => {
       )
       .run();
     const before = migrations(raw);
-    raw.close();
+    raw.close?.();
     await run(site, "review", "audit");
     await run(site, "review", "status");
     await check(site, id);
     const after = await openConfiguredDatabase(site.cfg, "oauth.db", { readonly: true });
     expect(migrations(after)).toBe(before);
-    after.close();
+    after.close?.();
   });
 });

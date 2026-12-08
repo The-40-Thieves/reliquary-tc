@@ -1,7 +1,6 @@
 // `reliquary-tc auth as reviewers check`: why a recorded designation does or does not take effect.
 // Read-only and local to the operator's shell. It prints ids and condition names, never note text,
 // and a passing report approves nothing.
-import { existsSync } from "node:fs";
 import { enabledAs } from "../../auth/as-metadata";
 import {
   checkReviewerDesignation,
@@ -12,7 +11,7 @@ import {
   reviewerReadPolicyMatches,
   singleReviewerDesignation,
 } from "../../auth/as-reviewer-designations";
-import { oauthDbPath, openOauthDb } from "../../auth/oauth-db";
+import { openOauthDbReadOnly } from "../../auth/oauth-db";
 import type { Database } from "../../db/types";
 import { buildAcls } from "../../runtime/acl-build";
 import { callerMayReadNote } from "../../vault/cas";
@@ -70,10 +69,10 @@ export async function runAuthAsReviewersCheck(cmd: Cmd<"auth">): Promise<void> {
   const cfg = resolveOrUsageExit(cmd.configPath);
   const as = enabledAs(cfg.auth);
   if (!as) throw new CliError("auth.as is not enabled");
-  if (!existsSync(oauthDbPath(cfg.cacheDir)))
-    throw new CliError("no authorization server store yet: nothing is designated");
+  const db = await openOauthDbReadOnly(cfg);
+  if (!db) throw new CliError("no authorization server store yet: nothing is designated");
   const designationId = cmd.designationId ?? "";
-  const store = await openOauthDb(cfg);
+  const store = { db, close: () => db.close?.() };
   try {
     const check = checkReviewerDesignation(store.db, designationId, {
       as,
