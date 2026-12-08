@@ -44,10 +44,10 @@ export const PRICE_TABLE: Readonly<Record<string, Price>> = {
 };
 
 export function priceFor(model: string): Price | undefined {
-  const key = Object.keys(PRICE_TABLE)
-    .filter((k) => model.startsWith(k))
-    .sort((a, b) => b.length - a.length)[0];
-  return key === undefined ? undefined : PRICE_TABLE[key];
+  return Object.entries(PRICE_TABLE)
+    .filter(([prefix]) => model.startsWith(prefix))
+    .sort(([a], [b]) => b.length - a.length)
+    .at(0)?.[1];
 }
 
 /** The most expensive value of every column: what a model with no row is charged. */

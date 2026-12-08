@@ -26,7 +26,7 @@ export function buildPrompt(task: AgentTask): string {
     'Answer the question below about the notes vault named "main".',
     "Use the tools you have been given, if you have any. Do not guess: if you cannot determine the",
     "answer, say so.",
-    "End your reply with one line of the form `ANSWER: <answer>`, or `ANSWER: unknown`.",
+    "End your reply with one line that starts with `ANSWER:` and gives your answer, or `ANSWER: unknown`.",
     "",
     `Question: ${task.question}`,
   ].join("\n");

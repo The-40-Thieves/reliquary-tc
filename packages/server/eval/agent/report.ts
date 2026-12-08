@@ -142,19 +142,19 @@ function leakage(records: TrialRecord[], config: RunConfig): Leakage {
 }
 
 function modelUsage(records: TrialRecord[]): Record<string, TokenUsage> {
-  const out: Record<string, TokenUsage> = {};
+  const out = new Map<string, TokenUsage>();
   for (const r of records) {
     for (const [model, u] of Object.entries(r.usageByModel)) {
-      const t = out[model] ?? { input: 0, output: 0, cacheWrite: 0, cacheRead: 0 };
-      out[model] = {
+      const t = out.get(model) ?? { input: 0, output: 0, cacheWrite: 0, cacheRead: 0 };
+      out.set(model, {
         input: t.input + u.input,
         output: t.output + u.output,
         cacheWrite: t.cacheWrite + u.cacheWrite,
         cacheRead: t.cacheRead + u.cacheRead,
-      };
+      });
     }
   }
-  return out;
+  return Object.fromEntries(out);
 }
 
 function clientKind(records: TrialRecord[]): Summary["client"] {

@@ -14,7 +14,8 @@ export const ARM_TOOLS: Readonly<Record<Arm, readonly string[]>> = {
 /** An arm's tools plus the run's shared tools. The control arm never gets a shared tool. */
 export function toolsForArm(arm: Arm, shared: readonly string[] = []): string[] {
   if (arm === "control") return [];
-  return [...ARM_TOOLS[arm], ...shared.filter((t) => !ARM_TOOLS[arm].includes(t))];
+  const own = arm === "grep" ? ARM_TOOLS.grep : ARM_TOOLS.graph;
+  return [...own, ...shared.filter((t) => !own.includes(t))];
 }
 
 /** The subset of a server's advertised tool names that `arm` may see, in the server's order. */

@@ -125,11 +125,11 @@ export function refusal(id: unknown, name: string): Json {
 
 /** Listings an allow-listed client gets as empty: notes are also MCP resources, and an arm must not
  *  reach the vault around its tools. */
-const EMPTY_LISTS: Readonly<Record<string, Json>> = {
-  "resources/list": { resources: [] },
-  "resources/templates/list": { resourceTemplates: [] },
-  "prompts/list": { prompts: [] },
-};
+const EMPTY_LISTS: ReadonlyMap<string, Json> = new Map([
+  ["resources/list", { resources: [] }],
+  ["resources/templates/list", { resourceTemplates: [] }],
+  ["prompts/list", { prompts: [] }],
+]);
 
 /** Under an allow list: the answer to a request the proxy must not forward, or undefined when the
  *  request may go to the server. `blocked` names what was refused, for the log. */
@@ -142,8 +142,8 @@ export function gate(
     const name = String((m.params as Json | undefined)?.name ?? "");
     return allow.has(name) ? undefined : { response: refusal(m.id, name), blocked: name };
   }
-  const empty = EMPTY_LISTS[m.method];
-  if (empty) return { response: { jsonrpc: "2.0", id: m.id, result: empty } };
+  const empty = EMPTY_LISTS.get(m.method);
+  if (empty !== undefined) return { response: { jsonrpc: "2.0", id: m.id, result: empty } };
   if (!m.method.startsWith("resources/") && !m.method.startsWith("prompts/")) return undefined;
   const error = { code: -32601, message: `Method not found: ${m.method}` };
   return { response: { jsonrpc: "2.0", id: m.id, error }, blocked: `<${m.method}>` };
@@ -166,7 +166,7 @@ function main(): void {
 
   const pending = new Map<
     string | number,
-    { tool: string; args: Json; sent: number; via?: string }
+    { tool: string; args: Json; sent: number; via?: string; list?: boolean }
   >();
   let matched = 0;
   let fired = false;
@@ -192,7 +192,12 @@ function main(): void {
         const { tool, args: a, via } = effectiveCall(m.params as Json);
         pending.set(m.id as string | number, { tool, args: a, sent: Date.now(), via });
       } else if (m.method === "tools/list" && m.id !== undefined) {
-        pending.set(m.id as string | number, { tool: "<tools/list>", args: {}, sent: Date.now() });
+        pending.set(m.id as string | number, {
+          tool: "<tools/list>",
+          args: {},
+          sent: Date.now(),
+          list: true,
+        });
       }
     } catch {
       /* forward anyway */
@@ -209,13 +214,12 @@ function main(): void {
       const p = m.id !== undefined ? pending.get(m.id as string | number) : undefined;
       if (p) {
         pending.delete(m.id as string | number);
-        if (allow !== undefined && p.tool === "<tools/list>" && m.result !== undefined) {
+        if (allow !== undefined && p.list === true && m.result !== undefined) {
           m.result = filterToolsList(m.result as Json, allow);
           line = JSON.stringify(m);
         }
         const result = (m.result ?? {}) as Json;
-        const listed =
-          allow !== undefined && p.tool === "<tools/list>" && Array.isArray(result.tools);
+        const filtered = allow !== undefined && p.list === true && Array.isArray(result.tools);
         const failed = result.isError === true || m.error !== undefined;
         const sc = result.structuredContent as Json | undefined;
         const text = JSON.stringify(result.content ?? "");
@@ -224,7 +228,7 @@ function main(): void {
           tool: p.tool,
           via: p.via,
           toolCount: Array.isArray(result.tools) ? result.tools.length : undefined,
-          toolNames: listed ? (result.tools as Json[]).map((t) => String(t.name)) : undefined,
+          toolNames: filtered ? (result.tools as Json[]).map((t) => String(t.name)) : undefined,
           args: p.args,
           ms: Date.now() - p.sent,
           isError: failed,
