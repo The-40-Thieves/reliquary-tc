@@ -276,7 +276,11 @@ describe("token path (CLI-minted)", () => {
     }));
     expect(res.isError).toBeFalsy();
     expect(effect.applied).toBe(1);
-    expect(codes(db)).toEqual(["hitl_accept token:direct:tok-client"]);
+    // the first, tokenless call was refused with no prompt: its own row (hitl-evidence.ts)
+    expect(codes(db)).toEqual([
+      "hitl_refused delivery_unsupported:direct:legacy:tok-client",
+      "hitl_accept token:direct:tok-client",
+    ]);
     // the mint itself is audited separately, untouched by this telemetry
     expect(
       (
@@ -293,7 +297,10 @@ describe("token path (CLI-minted)", () => {
       arguments: { path: SECRET_PATH, overwriteNonEmpty: true, ...(t ? { elicit_token: t } : {}) },
     }));
     expect(effect.applied).toBe(1);
-    expect(codes(db)).toEqual(["hitl_accept token:direct:tok-client"]);
+    expect(codes(db)).toEqual([
+      "hitl_refused delivery_unsupported:direct:legacy:tok-client",
+      "hitl_accept token:direct:tok-client",
+    ]);
   });
 
   it("through call_capability: route is facade", async () => {
@@ -308,10 +315,13 @@ describe("token path (CLI-minted)", () => {
       "triad",
     );
     expect(effect.applied).toBe(1);
-    expect(codes(db)).toEqual(["hitl_accept token:facade:tok-client"]);
+    expect(codes(db)).toEqual([
+      "hitl_refused delivery_unsupported:facade:legacy:tok-client",
+      "hitl_accept token:facade:tok-client",
+    ]);
   });
 
-  it("an unredeemed/refused call records nothing", async () => {
+  it("an unredeemed/refused call records the refusal and no outcome", async () => {
     const { server, ct, db, effect } = await bootStdio({ shim: false });
     const client = new Client({ name: "tok-client", version: "1" });
     await client.connect(ct);
@@ -321,7 +331,7 @@ describe("token path (CLI-minted)", () => {
     });
     expect(res.isError).toBe(true);
     expect(effect.applied).toBe(0);
-    expect(hitlRows(db)).toEqual([]);
+    expect(codes(db)).toEqual(["hitl_refused delivery_unsupported:direct:legacy:tok-client"]);
     await client.close();
     await server.close();
   });
