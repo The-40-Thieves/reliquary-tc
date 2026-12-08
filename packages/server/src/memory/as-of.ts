@@ -103,6 +103,35 @@ function rangeInZone(
   return { start: toInstant(wall.start), end: toInstant(wall.end) };
 }
 
+// The parser searches free text, so it reads the part of a phrase it knows and skips the rest:
+// "before last month" loses its "before", "March 1999" becomes March of this year. Here the whole
+// phrase must be one of the forms the parser reads in full, or the call is refused.
+const MONTH =
+  /^(?:january|february|march|april|may|june|july|august|september|october|november|december)$/;
+const YEAR = /^20\d{2}$/;
+const ISO_DAY = /^20\d{2}-\d{2}-\d{2}$/;
+const CLOSED_PREP = /^(?:in|during|on|around|before)$/;
+const PART_OF_MONTH = /^(?:early|mid|late)$/;
+const RELATIVE =
+  /^(?:today|yesterday|this week|last week|this month|last month|last year|\d{1,3} (?:day|week|month)s? ago)$/;
+
+function monthAndYear(words: readonly string[]): boolean {
+  const [month = "", year] = words;
+  return words.length <= 2 && MONTH.test(month) && (year === undefined || YEAR.test(year));
+}
+
+/** Whether the parser reads all of `text` (lower case, single spaces), not just a part of it. */
+function readInFull(text: string): boolean {
+  if (RELATIVE.test(text)) return true;
+  const words = text.replace(/^(early|mid|late)-/, "$1 ").split(" ");
+  const [first = ""] = words;
+  if (PART_OF_MONTH.test(first)) return monthAndYear(words.slice(1));
+  const rest = CLOSED_PREP.test(first) ? words.slice(1) : words;
+  const [only = ""] = rest;
+  if (rest.length === 1 && (ISO_DAY.test(only) || YEAR.test(only))) return true;
+  return monthAndYear(rest);
+}
+
 /**
  * explicit `timezone` > the config default (`tools.defaults.timezone`) > UTC. A number is returned
  * as given. A phrase that is open-ended or not recognised is refused, never read as "now".
@@ -127,7 +156,8 @@ export function resolveAsOf(
       `as_of names an open-ended range, which has no end to read at; use a closed phrase (${EXAMPLES}) or epoch milliseconds`,
       { as_of: given, reason: "open_ended" },
     );
-  const range = rangeInZone(given.trim(), nowMs, zone);
+  const phrase = given.toLowerCase().trim().replace(/\s+/g, " ");
+  const range = readInFull(phrase) ? rangeInZone(phrase, nowMs, zone) : null;
   if (!range)
     throw err.invalidInput(
       `as_of is not a recognised time phrase; examples: ${EXAMPLES}, or epoch milliseconds`,

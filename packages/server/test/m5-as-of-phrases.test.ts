@@ -115,7 +115,9 @@ describe("resolveAsOf: phrase to instant", () => {
         code: "invalid_input",
         reason: "unparseable",
       });
-    expect(resolveAsOf({ as_of: "  Before   March 2026 " }, NOW).asOf).toBe(Date.UTC(2026, 2, 1) - 1);
+    expect(resolveAsOf({ as_of: "  Before   March 2026 " }, NOW).asOf).toBe(
+      Date.UTC(2026, 2, 1) - 1,
+    );
     expect(resolveAsOf({ as_of: "late May" }, NOW).asOf).toBe(Date.UTC(2026, 5, 1) - 1);
     expect(resolveAsOf({ as_of: "last year" }, NOW).asOf).toBe(Date.UTC(2026, 0, 1) - 1);
     expect(resolveAsOf({ as_of: "2 weeks ago" }, NOW).resolved).toBeDefined();
