@@ -13,6 +13,8 @@ const LEASE_REFUSAL = "fatal: managed review deployment: ownership lease unavail
 const ok = (stdout = "") => ({ status: 0, stdout, stderr: "" });
 const fail = (status, stderr = "") => ({ status, stdout: "", stderr });
 const probe = (status, body = "") => ok(JSON.stringify({ status, body }));
+// Output the test does not read.
+const quiet = () => undefined;
 
 const HAPPY = {
   "image-inspect": ok(
@@ -68,7 +70,7 @@ function smoke(overrides, options = {}) {
     sleep: (ms) => {
       clock += ms;
     },
-    log: () => {},
+    log: quiet,
     timeoutMs: 5000,
     ...options,
   });
@@ -209,7 +211,7 @@ const FAILURES = [
   ["health-200", "probe-health", probe(503, "starting")],
   ["health-200", "service-state", ok("exited\n")],
   ["mcp-unauthenticated-401", "probe-mcp", probe(200, "{}")],
-  ["review-inbox-no-session-404", "probe-review", probe(200, "<html>")],
+  ["review-inbox-no-session-404", "probe-review", probe(200, "a page")],
   ["second-instance-refused", "second-instance", ok("ready\n")],
   ["second-instance-refused", "second-instance", fail(1, "fatal: some other startup error\n")],
   ["second-instance-refused", "second-instance", timedOut],
@@ -345,7 +347,7 @@ test("main prints exactly one JSON object on stdout and exits by the result", ()
     const code = main([IMAGE, "--timeout-ms", "3000"], {
       run: fakeRunner(overrides).run,
       write: (text) => out.push(text),
-      log: () => {},
+      log: quiet,
       now: () => clock,
       sleep: (ms) => {
         clock += ms;
@@ -366,7 +368,7 @@ test("main prints exactly one JSON object on stdout and exits by the result", ()
 test("main exits 2 on a usage error without touching Docker", () => {
   const runner = fakeRunner();
   const logged = [];
-  const code = main([], { run: runner.run, write: () => {}, log: (line) => logged.push(line) });
+  const code = main([], { run: runner.run, write: quiet, log: (line) => logged.push(line) });
   assert.equal(code, 2);
   assert.equal(runner.calls.length, 0);
   assert.match(logged.join(""), /usage/);

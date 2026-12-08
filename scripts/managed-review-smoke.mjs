@@ -33,8 +33,7 @@ const EXAMPLE_CONFIG = fileURLToPath(
   new URL("../deploy/config/managed-review.example.json", import.meta.url),
 );
 const PREFLIGHT = fileURLToPath(new URL("./managed-vault-deployment.mjs", import.meta.url));
-const USAGE =
-  "usage: managed-review-smoke.mjs <image> [--revision <sha>] [--port N] [--timeout-ms N]";
+const USAGE = "usage: managed-review-smoke.mjs IMAGE [--revision SHA] [--port N] [--timeout-ms N]";
 
 const SERVICE = "reliquary-tc";
 const CONFIG_IN_CONTAINER = "/config/reliquary-tc.config.json";

@@ -152,7 +152,7 @@ const defaultIo = {
   error: (line) => console.error(line),
 };
 
-const USAGE = "Usage: node scripts/managed-vault-deployment.mjs <running-container> [--json]";
+const USAGE = "Usage: node scripts/managed-vault-deployment.mjs RUNNING_CONTAINER [--json]";
 
 /** Exit code and output lines for one inspection outcome; `problems` is undefined when it threw. */
 function report(problems, json) {
