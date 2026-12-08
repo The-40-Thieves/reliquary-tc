@@ -9,8 +9,10 @@ import { describe, expect, it } from "vitest";
 import { NoteNames } from "../src/conventions/naming";
 import { looseNameKey } from "../src/conventions/near-names";
 import { parseConventionsLayer } from "../src/conventions/parse";
+import { registerM6Tools } from "../src/tools/m6";
 import { CHECKED, confirmedCall, expectClean, withVault } from "./conventions-helpers";
 import type { TestVault, TestVaultOptions } from "./m1-helpers";
+import { makeM6Vault } from "./m6-helpers";
 
 const CODE = "filename_near_duplicate";
 const HELD = "Notes/Project Plan.md";
@@ -27,16 +29,15 @@ interface Flag {
   message: string;
   values?: string[];
 }
-const flagsOf = (r: ToolResult): Flag[] => {
-  if (!r.ok) throw new Error(`expected ok, got ${r.error.code}: ${r.error.message}`);
-  return (r.data as { conventions?: { warnings?: Flag[] } }).conventions?.warnings ?? [];
-};
+/** The convention warnings a successful write carries; a refused write fails the test. */
+function flagsOf(r: ToolResult): Flag[] {
+  expect(r.ok ? "ok" : `${r.error.code}: ${r.error.message}`).toBe("ok");
+  const data = (r.ok ? r.data : {}) as { conventions?: { warnings?: Flag[] } };
+  return data.conventions?.warnings ?? [];
+}
 const codesOf = (r: ToolResult): string[] => flagsOf(r).map((f) => f.code);
-const vault = (
-  files: Record<string, string>,
-  body: (v: TestVault) => Promise<void>,
-  opts: TestVaultOptions = {},
-) => withVault({ ...CHECKED, ...opts, files }, body);
+type Body = (v: TestVault) => Promise<void>;
+const vault = (files: Record<string, string>, body: Body) => withVault({ ...CHECKED, files }, body);
 const create = (v: TestVault, path: string) =>
   v.call("write_note", { vault: "test", mode: "create", path, content: "new\n" });
 /** The vault every write scenario starts from: the rule on Strict/, and one note held elsewhere. */
@@ -309,5 +310,32 @@ describe("the key closely matching names share", () => {
     expect(names.near(new Set(["a/Road Map.md"]))("c/road-map.md")).toEqual(["0/ROADMAP.md"]);
     // The same name as written is not a near duplicate, wherever it is.
     expect(near("z/Road Map.md")).toEqual(["0/ROADMAP.md"]);
+  });
+});
+
+describe("bulk_create_notes under the rule", () => {
+  it("judges each created item against the vault and the batch's other items", async () => {
+    const v = makeM6Vault({
+      conventions: true,
+      files: TREE,
+      register: (reg, deps) => {
+        const toolSurface = () => ({ config: reg.visibilityConfig(), tools: reg.list() });
+        registerM6Tools(reg, { ...deps, toolSurface });
+      },
+    });
+    try {
+      const items = ["Strict/road map.md", "Strict/road-map.md", "Strict/project_plan.md"];
+      const r = await v.callConfirmed("bulk_create_notes", {
+        vault: "test",
+        items: items.map((path) => ({ path, content: "x\n" })),
+      });
+      expect(flagsOf(r).map((f) => [f.path, f.values])).toEqual([
+        ["Strict/road map.md", ["Strict/road-map.md"]],
+        ["Strict/road-map.md", ["Strict/road map.md"]],
+        ["Strict/project_plan.md", [HELD]],
+      ]);
+    } finally {
+      v.cleanup();
+    }
   });
 });
