@@ -1,11 +1,15 @@
 import type { Context, Hono } from "hono";
-import { escapeHtml } from "../auth/as-pages";
 import type { ReviewCallerIdentity } from "../auth/as-review-identity";
 import type { AsBrowser } from "../auth/as-session";
-import { REVIEW_DECISION_JS } from "../auth/review-decision-asset";
-import { REVIEW_CSS, REVIEW_JS_PATH, REVIEW_RESPONSE_HEADERS } from "../auth/review-page";
+import {
+  REVIEW_CSS,
+  REVIEW_JS_PATH,
+  REVIEW_RESPONSE_HEADERS,
+  renderReviewInboxPage,
+} from "../auth/review-page";
 import type { PendingReviewStore } from "../auth/review-pending";
 import { presentAuthenticatedReview } from "../auth/review-presentation";
+import { REVIEW_PAGE_JS } from "../auth/review-time-asset";
 import { readBoundedBody } from "./bounded-body";
 import { createReviewDecisionAdapter, ReviewDecisionBudget } from "./review-decision";
 import { createReviewIngress } from "./review-ingress";
@@ -42,7 +46,7 @@ export function mountPrivateReviewRoutes(
     return c.body(text);
   };
   app.get("/oauth/review.css", (c) => asset(c, REVIEW_CSS, "text/css; charset=utf-8"));
-  app.get(REVIEW_JS_PATH, (c) => asset(c, REVIEW_DECISION_JS, "text/javascript; charset=utf-8"));
+  app.get(REVIEW_JS_PATH, (c) => asset(c, REVIEW_PAGE_JS, "text/javascript; charset=utf-8"));
   if (requesterOf) {
     app.get(`${BASE}/status`, async (c) => {
       headers(c);
@@ -70,23 +74,15 @@ export function mountPrivateReviewRoutes(
       if (!release) return c.text("Review temporarily unavailable", 429);
       try {
         const rows = reviews.listForSession(session, browser.now());
-        const forms = rows.map((row) => {
-          const csrf = browser.formToken(c, `review-present:${row.reviewId}`, session);
-          return `<form method="post" action="${BASE}/present">
-<input type="hidden" name="review" value="${escapeHtml(row.reviewId)}">
-<input type="hidden" name="csrf" value="${escapeHtml(csrf)}">
-<button type="submit">Review ${escapeHtml(row.vaultId)} / ${escapeHtml(row.path)}</button>
-</form>`;
-        });
+        const items = rows.map((row) => ({
+          ...row,
+          csrf: browser.formToken(c, `review-present:${row.reviewId}`, session),
+        }));
         c.header(
           "content-security-policy",
           "default-src 'none'; style-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
         );
-        return c.html(`<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Pending reviews</title><link rel="stylesheet" href="/oauth/review.css"></head>
-<body><main><h1>Pending reviews</h1><p>Choose a comparison to inspect. Opening a review does not approve it.</p>
-${forms.join("") || "<p>No pending reviews available.</p>"}</main></body></html>`);
+        return c.html(renderReviewInboxPage(items));
       } finally {
         release();
       }
