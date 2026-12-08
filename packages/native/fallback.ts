@@ -111,3 +111,12 @@ export function rougeLLcs(a: Int32Array, b: Int32Array): number {
   }
   return prev[n] as number;
 }
+
+/** No placeholder, for every path. Node's `fs.Stats` carries neither `st_flags` (macOS
+ *  `SF_DATALESS`) nor the Windows file attributes, so pure JS has no metadata to read the state
+ *  from, and the alternatives (a block-count guess, opening the file) are worse than not knowing:
+ *  the first is wrong for small local files and the second is the download itself. No file is
+ *  touched. Mirrors the Rust `cloud_placeholders` on a platform with no such state. */
+export function cloudPlaceholders(paths: string[]): boolean[] {
+  return paths.map(() => false);
+}
