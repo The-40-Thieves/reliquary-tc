@@ -354,9 +354,16 @@ describe.each(["legacy", "modular"] as const)("vault lifecycle over HTTP (%s)", 
         // An external editor bypasses tools; only the real watcher can observe this post-boot change.
         writeFileSync(join(vault, MOVED_PATH), note("watcherneedle"), "utf8");
         await indexed("watcherneedle", MOVED_PATH);
-        expect(prepared.mock.calls.length).toBe(
-          preparationsBeforeEdit + (mode === "modular" ? 1 : 0),
-        );
+        if (mode === "modular") {
+          // One preparation per watcher flush, not per write: a late second event for the same
+          // write adds a call that finds the note unchanged. Exactly one may do real work.
+          const sinceEdit = await Promise.all(
+            prepared.mock.results.slice(preparationsBeforeEdit).map((result) => result.value),
+          );
+          expect(sinceEdit.filter((result) => result.plan !== null)).toHaveLength(1);
+        } else {
+          expect(prepared.mock.calls.length).toBe(preparationsBeforeEdit);
+        }
         expect(await search("orchardneedle")).toEqual([]);
         await confirmedCall(port, jwt, "delete_note", { vault: VAULT, path: MOVED_PATH }, () => {
           expect(existsSync(join(vault, MOVED_PATH))).toBe(true);
