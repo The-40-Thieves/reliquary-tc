@@ -8,6 +8,7 @@
 // The two authored_by fields never appear together, and no model is ever written under a name that
 // reads as fact. All three live inside the one reserved stamp key, so they cannot collide with a
 // key a person uses in their own frontmatter.
+import { createHash } from "node:crypto";
 import type { CallerContext } from "../mcp/registry/types";
 import { verifiedPrincipalOf } from "./recorder";
 
@@ -37,6 +38,20 @@ export function oneLine(v: string | undefined, max = 200): string | undefined {
   return t.length > 0 ? t.slice(0, max) : undefined;
 }
 
+/**
+ * The form of a verified principal that is stamped as `authored_by` and compared by the one-author
+ * guard. A principal that fits one line unchanged is itself. One that `oneLine` would shorten or
+ * alter keeps a readable prefix and gains a digest of the whole value, so two principals that differ
+ * only past the cut never compare equal.
+ */
+export function authorIdentity(principal: string | undefined): string | undefined {
+  if (principal === undefined || principal.length === 0) return undefined;
+  const shown = oneLine(principal);
+  if (shown === principal) return shown;
+  const digest = createHash("sha256").update(principal).digest("hex").slice(0, 32);
+  return `${oneLine(principal, 120) ?? ""} sha256:${digest}`.trim();
+}
+
 /** The caller facts the attribution fields read. */
 export type AttributionCaller = Pick<
   CallerContext,
@@ -44,7 +59,7 @@ export type AttributionCaller = Pick<
 >;
 
 export function attributionFields(ctx: AttributionCaller): Record<string, string> {
-  const verified = oneLine(verifiedPrincipalOf(ctx));
+  const verified = authorIdentity(verifiedPrincipalOf(ctx));
   const label = verified === undefined ? oneLine(ctx.caller ?? undefined) : undefined;
   const model = oneLine(ctx.claimedProvenance?.model);
   return {

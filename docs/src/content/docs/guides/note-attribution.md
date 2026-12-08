@@ -97,7 +97,12 @@ claim, and one agent's model string changes from version to version.
 - The check runs just before the write. If two agents create the same new path at the same
   moment, the guard does not see a collision. `writes.requireCas` closes that case for
   `write_note`.
-- A note larger than 1 MiB is not read for a stamp.
+- The stamp is looked for in the first 1 MiB of a note. A larger note is still guarded as long as
+  its frontmatter ends within that part. If it does not, or the note is larger than 64 MiB, the
+  author cannot be checked and every verified caller is refused, the author included.
+- A principal longer than 200 characters, or one holding control characters, is stamped as a
+  shortened form followed by `sha256:` and a digest of the whole value, so two long principals
+  that start the same are still told apart.
 - The stamp is a label in the note. An agent that may edit a note may also edit its stamp, so an
   agent can change the stamp on its own notes and on unstamped notes. That can make the server
   refuse more calls. It can never make the server allow a call the guard would have refused. To

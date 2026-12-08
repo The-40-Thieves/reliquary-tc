@@ -18,27 +18,41 @@ import { parseNoteLenient } from "../vault/frontmatter";
 import { readNoteBounded } from "../vault/notes-io";
 import { normalizeVaultPath, resolveVaultPath } from "../vault/paths";
 import { isNotePath } from "../vault/write-gate";
-import { oneLine, stampedAuthor } from "./attribution";
+import { authorIdentity, stampedAuthor } from "./attribution";
 import { verifiedPrincipalOf } from "./recorder";
 import type { StampConfig } from "./stamp";
 
 /** Notes checked per call; a bulk call naming more is checked up to here. */
 export const MAX_GUARDED_NOTES = 500;
-/** A note larger than this is not parsed for a stamp (and so is not guarded). */
-export const MAX_GUARDED_NOTE_BYTES = 1024 * 1024;
+/** A note larger than this is not read for its stamp; the guard refuses to change it. */
+export const MAX_GUARDED_NOTE_BYTES = 64 * 1024 * 1024;
+/** The stamp is looked for in this much of the start of a note, where frontmatter lives. */
+export const STAMP_HEAD_CHARS = 1024 * 1024;
+
+/** The note's author could not be established, so a verified caller may not change it. */
+const UNVERIFIABLE = Symbol("unverifiable author");
 
 /** The frontmatter's own value under `key` (never an inherited one). */
 function stampValue(frontmatter: Record<string, unknown> | null | undefined, key: string): unknown {
   return Object.entries(frontmatter ?? {}).find(([name]) => name === key)?.[1];
 }
 
-/** The verified author stamped on the note at `rel`, or undefined: no note, no stamp, unreadable. */
-function authorOnDisk(root: string, rel: string, key: string): string | undefined {
+/** The verified author stamped on the note at `rel`; undefined for no note, no stamp or an
+ *  unreadable file; UNVERIFIABLE when the note is too large to read, or its frontmatter does not
+ *  end within the part the stamp is looked for in. */
+function authorOnDisk(
+  root: string,
+  rel: string,
+  key: string,
+): string | typeof UNVERIFIABLE | undefined {
   try {
     const { raw } = readNoteBounded(resolveVaultPath(root, rel), MAX_GUARDED_NOTE_BYTES);
-    return raw === null
-      ? undefined
-      : stampedAuthor(stampValue(parseNoteLenient(raw, rel).frontmatter, key));
+    if (raw === null) return UNVERIFIABLE;
+    const head = raw.slice(0, STAMP_HEAD_CHARS);
+    const frontmatter = parseNoteLenient(head, rel).frontmatter;
+    const cut = raw.length > head.length;
+    if (cut && frontmatter === null && head.trimStart().startsWith("---")) return UNVERIFIABLE;
+    return stampedAuthor(stampValue(frontmatter, key));
   } catch {
     return undefined;
   }
@@ -81,10 +95,15 @@ export function assertOneAuthor(
   root: string | undefined,
   frontmatterKey: string,
 ): void {
-  const me = oneLine(verifiedPrincipalOf(ctx));
+  const me = authorIdentity(verifiedPrincipalOf(ctx));
   if (me === undefined || root === undefined) return;
   for (const rel of changedNotes(def, input, ctx, root)) {
     const author = authorOnDisk(root, rel, frontmatterKey);
+    if (author === UNVERIFIABLE)
+      throw err.authorCollision(
+        "this note is too large for its author stamp to be checked; nothing was written",
+        { path: rel },
+      );
     if (author !== undefined && author !== me)
       throw err.authorCollision(
         "this note is stamped as authored by a different verified principal; nothing was written",
