@@ -52,6 +52,11 @@ A single-use `elicit_token` (or a transport-verified confirmation) is required o
 | `permanent` | `boolean` | yes | — |
 | `trashed_to` | `string \| null` | yes | — |
 | `prev_hash` | `string \| null` | yes | — |
+| `conventions` | `object` |  | — |
+| `conventions.warnings` | `object[]` |  | — |
+| `conventions.warnings_omitted` | `integer` |  | range ≥ -9007199254740991 |
+| `conventions.file_warnings` | `object[]` |  | — |
+| `conventions.file_warnings_omitted` | `integer` |  | range ≥ -9007199254740991 |
 
 ## Related tools {#related-tools}
 

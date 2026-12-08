@@ -5,10 +5,11 @@ description: Set folder rules in SCHEMA.md, choose which violations block a writ
 
 A folder can declare rules for the notes in it: which frontmatter properties are required, which values
 and tags are allowed, how files are named, which note types and file types belong there, how notes link
-to each other, whether an edit must prove the note was read first, and how serious each violation is.
+to each other, whether an edit must prove the note was read first, whether notes are archived instead of
+deleted, and how serious each violation is.
 The rules live in a `SCHEMA.md` file.
-A rule set marked `block` refuses a write that would add a violation. Every other violation is reported
-as a warning on the write's result.
+A rule set marked `block` refuses a write that would add a violation, and refuses a delete where notes
+are archived instead. Every other violation is reported as a warning on the call's result.
 
 <Note>
 Severity is an integrity aid for a well-behaved vault. It is not a security boundary: any caller who can
@@ -245,6 +246,49 @@ the note's content. `SCHEMA.md` itself is never judged.
 
 `lint_wiki` reports nothing for this rule: it is about a call, and the sweep sees notes at rest.
 
+### Archive instead of delete {#archive-instead-of-delete}
+
+Use `conventions.deletes` to say that the notes in a folder are archived, not deleted (GH #1331): {/* config-path:ignore */}
+
+```yaml
+conventions:
+  version: 1
+  deletes:
+    archive_to: Archive/projects
+    severity: block
+```
+
+| Key | What it does |
+| --- | --- |
+| `archive_to` | The folder a note is moved to instead of being deleted. The path is relative to the vault root, not to the folder of the `SCHEMA.md`. A delete of a note under the layer breaks the rule (`delete_not_archived`). A folder whose name the server would refuse to create (a `:`, a trailing dot or space, a reserved Windows name, a character that cannot live in a wikilink) is ignored with a warning. |
+| `severity` | `warn` or `block`, or a map with `archive_to` and `"*"`. Defaults to `warn`. |
+
+A child layer turns the rule off with `archive_to: false` or `null`.
+
+The rule judges `delete_note` and `delete_active_file`, for a trash delete and a permanent one alike.
+No tool deletes notes in bulk, so those two are every delete there is.
+
+- **At `block` the delete is refused with `convention_blocked` before any confirmation is asked for.**
+  Nobody is asked to approve a delete that would then be refused. The message and the violation name the
+  move to make: `move_note` from the note to the same file name in the archive folder. Nothing is moved
+  for you, and the delete tools do nothing they did not do before.
+- **At `warn` the delete goes ahead as it always did**: it asks for confirmation, and the result of the
+  confirmed delete carries the warning with the same move in it.
+- **The rule does not replace the confirmation and cannot be waived by the caller.** A delete that the
+  rule allows still needs the human confirmation every delete needs. To delete a note the rule covers,
+  change the layer.
+- **A note already inside the archive folder is not judged**, so the archive itself can be pruned, with
+  confirmation, when the layer that sets the rule also covers it.
+- **Only a caller who may delete the note gets a verdict.** A caller whose ACL does not allow the delete
+  is refused by the ACL as before and learns nothing about the rule. A layer the caller cannot read is
+  not applied, as for every other rule.
+
+The rule reads nothing of the note and does not ask whether it exists, so a refusal says only what the
+layer itself says. `SCHEMA.md` itself is never judged. The move is an ordinary `move_note`: it is judged
+against the archive folder's own rules, and it rewrites the links that point at the note.
+
+`lint_wiki` reports nothing for this rule: it is about a call, and the sweep sees notes at rest.
+
 ### Worked example: a child folder relaxes its parent {#worked-example-a-child-folder-relaxes-its-parent}
 
 The vault root `SCHEMA.md` sets the rules for the whole vault:
@@ -324,6 +368,8 @@ its value; the note's type is not part of the identity. So:
   whose `block` rule its source folder did not have.
 - **A missing `prev_hash` is a violation of the call, not of the note.** No note has it before the write, so
   under `edits.require_prev_hash` at `block` every edit of an existing note without a hash adds it and is refused. {/* config-path:ignore */}
+- **A delete where notes are archived is a violation of the call too.** Under `deletes.archive_to` at `block` {/* config-path:ignore */}
+  every delete of a note the rule covers is refused, whatever the note holds.
 
 ### Moves and copies {#moves-and-copies}
 
@@ -358,17 +404,22 @@ notes, and those notes are not judged. The moved note itself is judged.
 
 ### Never gated {#never-gated}
 
-These never refuse a write: `rewrite_link`, `prune_hub_links`, `move_attachment`, the delete tools, memory and reflect
-notes, and writes made outside a tool call, such as background sweeps and the command line. A write is checked only
-when its tool declares the `conventions` field in its output. `rewrite_link`, `prune_hub_links`, `move_attachment`
-and `delete_note` do not.
+These never refuse a write: `rewrite_link`, `prune_hub_links`, `move_attachment`, `delete_attachment`, memory and
+reflect notes, and writes made outside a tool call, such as background sweeps and the command line. A write is checked
+only when its tool declares the `conventions` field in its output. `rewrite_link`, `prune_hub_links`,
+`move_attachment` and `delete_attachment` do not.
+
+`delete_note` and `delete_active_file` are judged by one rule only, [archive instead of delete](#archive-instead-of-delete).
+No other rule looks at a delete, and in a folder without that rule they behave as they did before it existed.
 
 Writes that are checked include `write_note`, `append_note`, `patch_note`, `move_note`, `copy_note`,
 `update_frontmatter`, `add_tag`, `remove_tag`, `commit_wiki_page` and the periodic-note and template tools.
 
 ## The `convention_blocked` error {#the-conventionblocked-error}
 
-A refused write returns the error code `convention_blocked`. Nothing is written.
+A refused write returns the error code `convention_blocked`. Nothing is written. A delete refused by
+[archive instead of delete](#archive-instead-of-delete) returns the same code: nothing is deleted, and its
+recovery path is the `move_note` its message names.
 
 - `retryable` is `false`. Resending the same content is refused again.
 - `details` has `path`, `violations` (each with its property, code, allowed values and source layer, capped at the

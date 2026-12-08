@@ -57,6 +57,7 @@ No human confirmation is required to call this tool.
 | `effective.placement` | `object` |  | — |
 | `effective.links` | `object` |  | — |
 | `effective.edits` | `object` |  | — |
+| `effective.deletes` | `object` |  | — |
 | `effective.searchable` | `object` |  | — |
 | `effective.type_key` | `object` |  | — |
 | `effective.types` | `Record<string, object>` | yes | — |

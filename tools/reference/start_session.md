@@ -56,6 +56,7 @@ No human confirmation is required to call this tool.
 | `conventions.placement` | `object` |  | — |
 | `conventions.links` | `object` |  | — |
 | `conventions.edits` | `object` |  | — |
+| `conventions.deletes` | `object` |  | — |
 | `conventions.searchable` | `object` |  | — |
 | `conventions.type_key` | `object` |  | — |
 | `conventions.types` | `Record<string, object>` | with parent | — |
