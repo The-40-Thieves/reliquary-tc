@@ -30,12 +30,12 @@ export function managedReviewSwitches(
   }));
   const anyVault = vaults.some((vault) => vault.key);
   const missing: string[] = [];
-  if (marker === "set" || deploymentKey || anyVault) {
+  if (marker !== "unset" || deploymentKey || anyVault) {
     if (marker !== "set") missing.push(MARKER);
     if (!deploymentKey) missing.push(ROOT_KEY);
     if (!anyVault) missing.push(VAULT_KEY);
   }
-  const off = marker !== "set" && !deploymentKey && !anyVault;
+  const off = marker === "unset" && !deploymentKey && !anyVault;
   const state = off ? "off" : missing.length > 0 ? "partial" : "on";
   return { marker, deploymentKey, vaults, state, missing };
 }

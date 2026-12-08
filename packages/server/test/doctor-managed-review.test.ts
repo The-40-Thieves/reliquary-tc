@@ -54,6 +54,14 @@ describe("doctor managed review check", () => {
     },
   );
 
+  it("reports an invalid marker even when no config key is set", () => {
+    const ordinary = ServerConfigSchema.parse({ vaults: [{ id: "ordinary", path: "." }] });
+    const result = check(ordinary, "yes");
+    expect(result.status).toBe("warning");
+    expect(result.details).toMatchObject({ marker: "invalid" });
+    expect((result.issues ?? []).join(" ")).toContain("the deployment marker");
+  });
+
   it("is ok when all three switches are set and the template is complete", () => {
     const result = check(enable(template(), true, true), "1");
     expect(result.status).toBe("ok");
