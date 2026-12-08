@@ -295,4 +295,17 @@ describe("find_orphans first-seen ledger bounds", () => {
     expect(ledgers(v, "gone")).toBe(0);
     expect(ledgers(v, "alice")).toBe(1);
   });
+
+  it("takes the write lock before its first read, so another writer cannot fail the call", async () => {
+    const v = make();
+    const begins: string[] = [];
+    const exec = v.db.exec.bind(v.db);
+    v.db.exec = ((sql: string) => {
+      if (sql.startsWith("BEGIN")) begins.push(sql);
+      return exec(sql);
+    }) as typeof v.db.exec;
+    await scan(v, T0);
+    expect(begins).toContain("BEGIN IMMEDIATE");
+    expect(begins).not.toContain("BEGIN");
+  });
 });
