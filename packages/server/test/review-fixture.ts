@@ -41,6 +41,7 @@ export function preparedReviewFixture(
     designationId,
     operatorSub,
     operationFingerprint: "0".repeat(64),
+    policyRedactions: 0,
     effect,
   };
 }

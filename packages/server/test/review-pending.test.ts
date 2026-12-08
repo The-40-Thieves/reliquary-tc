@@ -1,5 +1,7 @@
 import { expect, it, vi } from "vitest";
+import { createSession, lookupSession } from "../src/auth/as-operator-store";
 import { PendingReviewStore } from "../src/auth/review-pending";
+import { copyPrepared } from "../src/auth/review-prepared";
 import { provisionOauthDb } from "../src/db/provision";
 import { openMemoryDb } from "./helpers";
 
@@ -36,8 +38,19 @@ function prepared(callerSub = "requester", vault = "main", rel = "agenda.md") {
     designationId: "designation",
     operatorSub: "operator",
     operationFingerprint: "0".repeat(64),
+    policyRedactions: 0,
     effect: { vaultId: vault, root: "/data/vault", rel, before: "Before\n", after: "After\n" },
   };
+}
+
+/** A current browser session of the account the fixture reviews name as operator. */
+function operatorSession(db: ReturnType<typeof openMemoryDb>) {
+  db.prepare(
+    "INSERT INTO users (sub, username, password_hash, created_at) VALUES ('operator', 'operator', 'fixture', ?)",
+  ).run(NOW);
+  const session = lookupSession(db, createSession(db, "operator", NOW), NOW);
+  if (!session) throw new Error("fixture session unavailable");
+  return session;
 }
 
 function admitted(store: PendingReviewStore, data = prepared()) {
@@ -403,6 +416,44 @@ it("invalidates pending comparisons for a changed note without disturbing unrela
       "expired",
       "expired",
       "expired",
+    ]);
+  } finally {
+    db.close();
+  }
+});
+
+it.each([-1, 1.5, Number.NaN, 2 ** 53, "2", undefined])(
+  "refuses a prepared review whose policy redaction count is %s",
+  (count) => {
+    const { db, store } = pendingFixture();
+    try {
+      const bad = { ...prepared(), policyRedactions: count as number };
+      expect(copyPrepared(bad)).toBeUndefined();
+      expect(store.add(bad, NOW)).toBeUndefined();
+      expect(auditEvents(db)).toEqual([]);
+    } finally {
+      db.close();
+    }
+  },
+);
+
+it("keeps the policy redaction count of a prepared review and shows it with the comparison", () => {
+  const { db, store } = pendingFixture();
+  try {
+    const copy = copyPrepared({ ...prepared(), policyRedactions: 3 });
+    expect(copy?.policyRedactions).toBe(3);
+    expect(Object.isFrozen(copy)).toBe(true);
+    const session = operatorSession(db);
+    const id = store.add({ ...prepared(), policyRedactions: 3 }, NOW);
+    expect(store.present(id ?? "", session, NOW)).toMatchObject({ policyRedactions: 3 });
+    expect(store.listForSession(session, NOW)).toEqual([
+      {
+        reviewId: id,
+        createdAt: NOW,
+        expiresAt: NOW + LIFETIME,
+        vaultId: "main",
+        path: "agenda.md",
+      },
     ]);
   } finally {
     db.close();

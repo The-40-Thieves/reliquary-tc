@@ -61,6 +61,7 @@ function preparedFixture(operatorSub: string, callerSub: string) {
     currentCaller: () => caller,
     reviewerIsCurrent: () => true,
     operationFingerprint: "0".repeat(64),
+    policyRedactions: 0,
     designationId: "designation",
     operatorSub,
     effect: {
