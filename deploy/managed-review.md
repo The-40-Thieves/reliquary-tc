@@ -121,6 +121,40 @@ The container preflight does not audit the application configuration,
 process lifecycle or those code paths. This checklist is not automated
 activation approval.
 
+## Configuration diagnostics
+
+Three switches must all be set before a vault offers managed review: the
+`RELIQUARY_TC_MANAGED_REVIEW_DEPLOYMENT=1` marker, the root
+`managedReview.enabled` key, and `managedReview.enabled` on the vault. With
+any of them missing the feature is off and the service runs as before. When
+at least one is set and another is missing, startup prints one line on
+standard error naming the missing ones. A deployment that sets none prints
+nothing.
+
+A marked service also prints a line for each of these. None refuses startup:
+
+- `transports.http.allowedHosts` does not include the issuer host. Requests
+  for the review pages and the MCP endpoint under that name are then refused.
+- `transports.http.trustedProxies` is empty or still the template placeholder
+  `192.0.2.1`, a reserved documentation address. Replace it with the address
+  the reverse proxy's connections arrive from as the service sees it. For the
+  loopback-published port of this template that is normally the gateway
+  address of the Compose project's network, not `127.0.0.1`. Without it,
+  every browser and client behind the proxy shares one per-source request
+  budget. List only a proxy you control.
+- `writes.requireCas` is off. The hardened profile turns it on, so this
+  appears only when the configuration turns it off. Leaving it on is
+  recommended, not required.
+
+`reliquary-tc doctor` reports the same findings as the `managedReview.config`
+check, and adds whether the marked service would refuse the configuration.
+The marked deployment still refuses `doctor`, because some of its probes
+open the cache database for writing. Run it from the host, without the
+marker, against the same configuration file: it then reports the marker as
+missing and notes that it read its own environment, not the service's. The
+lines and the check name configuration keys and vault ids only, never a
+configured value.
+
 ## Administrative preflight
 
 With the intended service running, from this repository run:
