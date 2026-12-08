@@ -99,7 +99,17 @@ const SKIPPED_KEYS = new Set([
   "typeAnnotation",
   "parentRef",
 ]);
-const WRITE_OPEN_CONSTANTS = ["O_WRONLY", "O_RDWR", "O_CREAT", "O_APPEND", "O_TRUNC", "O_EXCL"];
+// The node:fs open flags that cannot create or change a file. A closed list on purpose: any other
+// name, including a local one such as `O_WRITE`, is unknown and the open is counted.
+const READ_ONLY_OPEN_CONSTANTS = new Set([
+  "O_RDONLY",
+  "O_NOFOLLOW",
+  "O_NONBLOCK",
+  "O_DIRECTORY",
+  "O_NOCTTY",
+  "O_NOATIME",
+  "O_SYMLINK",
+]);
 
 const ns = (module) => ({ kind: "ns", module });
 const fn = (api) => ({ kind: "fn", api });
@@ -247,9 +257,10 @@ function flagConstant(node) {
 }
 
 /**
- * True only when EVERY operand is the number 0 or a named O_ constant that cannot write, joined
- * by `|` or a logical operator. One operand the scan cannot name (a variable, a call, a computed
- * member, any other arithmetic) makes the whole expression unknown, so the open is counted.
+ * True only when EVERY operand is the number 0 or one of READ_ONLY_OPEN_CONSTANTS, joined by `|`
+ * or a logical operator. One operand outside that list (a variable, a call, a computed member,
+ * any other arithmetic) makes the whole expression unknown, so the open is counted. The match is
+ * by name: a local binding that reuses a listed name for a write flag is not detected.
  */
 function readOnlyFlags(flagArg) {
   const node = unwrap(flagArg);
@@ -262,7 +273,7 @@ function readOnlyFlags(flagArg) {
     (node.type === "BinaryExpression" && node.operator === "|");
   if (joins) return readOnlyFlags(node.left) && readOnlyFlags(node.right);
   const name = flagConstant(node);
-  return name?.startsWith("O_") === true && !WRITE_OPEN_CONSTANTS.includes(name);
+  return name !== undefined && READ_ONLY_OPEN_CONSTANTS.has(name);
 }
 
 /** "read" only when the flags are provably read-only; anything unclear is "write". */
