@@ -30,6 +30,9 @@ export class ManagedReviewMetrics {
   private readonly invalidations: Counter<string>;
   private readonly admissions: Counter<string>;
   private readonly linkPrompts: Counter<string>;
+  /** Held so the two collected gauges are owned by this object, not built and dropped. */
+  readonly openReviews: Gauge<string>;
+  readonly serviceState: Gauge<string>;
   private readonly open = new Map<OpenState, number>([
     ["undecided", 0],
     ["approved", 0],
@@ -65,7 +68,7 @@ export class ManagedReviewMetrics {
     // Arrow functions: `this` inside collect() is the gauge.
     const service = (): boolean | undefined => this.serviceOpen?.();
     const open = this.open;
-    new Gauge({
+    this.openReviews = new Gauge({
       name: "reliquary_tc_managed_review_open",
       help: "Managed reviews not yet ended in this process, by state: undecided (waiting for the reviewer), approved (waiting for the caller to resend), executing (the write is running). No samples unless the review service was started.",
       labelNames: ["state"],
@@ -77,7 +80,7 @@ export class ManagedReviewMetrics {
       },
     });
     // Labelled, so the family has no sample at all until a service is bound.
-    new Gauge({
+    this.serviceState = new Gauge({
       name: "reliquary_tc_managed_review_service_state",
       help: "The managed review service's state (open, closed): 1 on the current one, 0 on the other. open accepts and decides reviews; closed (shutdown, lost write ownership, or an unavailable audit log) does not reopen without a restart. No samples unless the review service was started.",
       labelNames: ["state"],
