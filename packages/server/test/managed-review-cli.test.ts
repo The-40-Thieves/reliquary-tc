@@ -6,14 +6,14 @@ import { runBunSync } from "./spawn-cli";
 import { stallTimeout } from "./stall-timeouts";
 
 describe("dedicated managed deployment CLI", () => {
-  it.each(["serve", "auth", "version", "help", "error"] as const)(
+  it.each(["serve", "auth", "doctor", "version", "help", "error"] as const)(
     "permits %s for the dedicated service and its administrator",
     (kind) => {
       expect(() => assertManagedReviewCliCommand(kind, "1")).not.toThrow();
     },
   );
 
-  it.each(["index", "reflect", "memory-import", "rerun", "setup", "git-sync", "doctor"] as const)(
+  it.each(["index", "reflect", "memory-import", "rerun", "setup", "git-sync"] as const)(
     "excludes independent %s entrypoints",
     (kind) => {
       expect(() => assertManagedReviewCliCommand(kind, "1")).toThrow(
@@ -28,7 +28,7 @@ describe("dedicated managed deployment CLI", () => {
   }, () => {
     const home = createIsolatedHome("managed-review-cli-");
     try {
-      const run = runBunSync(["src/cli.ts", "doctor"], {
+      const run = runBunSync(["src/cli.ts", "index"], {
         cwd: resolve(import.meta.dirname, ".."),
         env: {
           ...home.env,
