@@ -89,7 +89,7 @@ const FUNCTION_TYPES = new Set([
   "FunctionExpression",
   "ArrowFunctionExpression",
 ]);
-const FEATURE_TEST_PARENTS = new Set(["UnaryExpression", "BinaryExpression", "LogicalExpression"]);
+const FEATURE_TEST_PARENTS = new Set(["UnaryExpression", "BinaryExpression"]);
 const SKIPPED_KEYS = new Set([
   "type",
   "start",
@@ -385,6 +385,11 @@ function walkMember(node, state) {
   if (node.computed) walk(node.property, node, state);
 }
 
+/**
+ * True when the node is only asked whether it exists. Under `&&`, `||` or `??` that holds for the
+ * left side of `&&`; any other operand can be the value of the expression, so it is a test only
+ * when the whole expression is one.
+ */
 function isFeatureTest(node) {
   let child = node;
   let up = node.parentRef;
@@ -394,6 +399,8 @@ function isFeatureTest(node) {
   }
   if (!up) return false;
   if (FEATURE_TEST_PARENTS.has(up.type)) return true;
+  if (up.type === "LogicalExpression")
+    return (up.operator === "&&" && up.left === child) || isFeatureTest(up);
   return (up.type === "IfStatement" || up.type === "ConditionalExpression") && up.test === child;
 }
 
