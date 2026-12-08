@@ -216,12 +216,15 @@ function bindImport(decl, scope) {
  * go first wherever they sit in the file, so an alias declared above its import still resolves.
  */
 function predeclare(statements, scope) {
-  const unwrapped = statements
-    .map((raw) => (raw?.declaration && raw.type?.startsWith("Export") ? raw.declaration : raw))
-    .filter(isNode);
-  for (const stmt of unwrapped) if (stmt.type === "ImportDeclaration") bindImport(stmt, scope);
-  for (const stmt of unwrapped) {
-    if (stmt.type === "ImportDeclaration") continue;
+  const declared = (raw) =>
+    raw?.declaration && raw.type?.startsWith("Export") ? raw.declaration : raw;
+  for (const raw of statements) {
+    const stmt = declared(raw);
+    if (isNode(stmt) && stmt.type === "ImportDeclaration") bindImport(stmt, scope);
+  }
+  for (const raw of statements) {
+    const stmt = declared(raw);
+    if (!isNode(stmt) || stmt.type === "ImportDeclaration") continue;
     if (stmt.type === "VariableDeclaration")
       for (const d of stmt.declarations) bindPattern(d.id, resolve(d.init, scope), scope);
     else if (stmt.id?.type === "Identifier") scope.names.set(stmt.id.name, null);
