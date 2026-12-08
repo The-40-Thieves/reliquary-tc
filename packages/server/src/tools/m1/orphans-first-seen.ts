@@ -103,12 +103,15 @@ interface Partition {
 
 const iso = (ms: number): string => new Date(ms).toISOString();
 
+/** Code-unit order, never the locale's: the query key must be the same on every machine. */
+const byCodeUnit = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
 function queryKeyOf(q: OrphanQuery): string {
   const shape = [
     q.folder ?? "",
     q.require_no_outgoing,
-    [...(q.exclude ?? [])].sort(),
-    [...(q.ignore_link_sources ?? [])].sort(),
+    [...(q.exclude ?? [])].sort(byCodeUnit),
+    [...(q.ignore_link_sources ?? [])].sort(byCodeUnit),
   ];
   return createHash("sha256").update(JSON.stringify(shape)).digest("hex").slice(0, 32);
 }
