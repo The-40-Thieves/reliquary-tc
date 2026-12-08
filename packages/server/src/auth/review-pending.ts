@@ -1,5 +1,4 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { isAbsolute, relative, resolve, sep } from "node:path";
 import type { Database } from "../db/types";
 import { inspectNoteReviewText } from "../vault/review-text";
 import { type SessionGuard, sessionIsCurrent } from "./as-operator-store";
@@ -14,6 +13,18 @@ import {
   reviewAuditIsRequested,
 } from "./review-audit";
 import {
+  boundSessionOf,
+  enabledUsername,
+  onlyReview as only,
+  pendingInboxRow,
+  type ReviewChallenge,
+  type ReviewPasskeyOptions,
+  reviewChallengeOf,
+  sameSession,
+  type VerifiedAssertion,
+} from "./review-challenge";
+import { DecidedReviews } from "./review-decided";
+import {
   type ApprovedReview,
   EXECUTION_WINDOW_MS,
   type ExecutionClaim,
@@ -25,12 +36,12 @@ import {
   type ReviewAdmission,
   reviewComparisonKey,
   reviewIsCurrent,
+  reviewNoteIsUnder,
   samePendingComparison,
   sameReviewCaller,
 } from "./review-match";
 import {
   advanceReviewCredentialCounter,
-  type ReviewPasskeyBinding,
   verifyReviewPasskeyAssertion,
 } from "./review-passkey-assertion";
 import { createReviewPasskeyOptions } from "./review-passkey-options";
@@ -40,36 +51,6 @@ import { TerminalReviewStatuses } from "./review-terminal-status";
 const MAX_PENDING = 50;
 const REVIEW_LIFETIME_MS = 15 * 60_000;
 const DECLINE_COOLDOWN_MS = 2 * 60_000;
-
-interface ReviewChallenge extends ReviewPasskeyBinding {
-  readonly choice: "approve" | "decline";
-}
-
-type ReviewPasskeyOptions = NonNullable<Awaited<ReturnType<typeof createReviewPasskeyOptions>>>;
-
-type VerifiedAssertion = NonNullable<Awaited<ReturnType<typeof verifyReviewPasskeyAssertion>>>;
-
-function challengeOf(
-  guard: Readonly<SessionGuard>,
-  choice: "approve" | "decline",
-  party: ReviewChallenge["rp"],
-  generated: ReviewPasskeyOptions,
-): ReviewChallenge {
-  return Object.freeze({
-    challenge: generated.options.challenge,
-    session: guard,
-    choice,
-    rp: party,
-    credentialIds: Object.freeze(generated.options.allowCredentials?.map((c) => c.id) ?? []),
-    expiresAt: generated.expiresAt,
-  });
-}
-
-function sameSession(a: Readonly<SessionGuard>, b: Readonly<SessionGuard>): boolean {
-  return a.idHash === b.idHash && a.sub === b.sub && a.credentialGen === b.credentialGen;
-}
-
-const only = (reviewId: string) => (review: PendingReview) => review.reviewId === reviewId;
 
 /** Private pending lifecycle. Does not authenticate browser requests,
  * render content or authorize execution. */
@@ -88,6 +69,7 @@ export class PendingReviewStore {
   readonly #declineKey = randomBytes(32);
   readonly #terminal: TerminalReviewStatuses;
   readonly #executions: ReviewExecutions;
+  readonly #decided = new DecidedReviews();
   // Keep only bounded admission metadata through the original review window.
   #admissions: ReviewAdmission[] = [];
   #lastNow = 0;
@@ -164,12 +146,17 @@ export class PendingReviewStore {
         .filter(
           (review) => review.prepared.operatorSub === session.sub && this.#isRequested(review),
         )
-        .map(({ reviewId, expiresAt, prepared }) => ({
-          reviewId,
-          expiresAt,
-          vaultId: prepared.effect.vaultId,
-          path: prepared.effect.rel,
-        }));
+        .map(pendingInboxRow);
+    } catch {
+      return [];
+    }
+  }
+
+  /** The session operator's own recent decisions and their outcome: no content, no handle. */
+  decidedForSession(session: Readonly<SessionGuard>, now: number) {
+    if (this.#closed) return [];
+    try {
+      return this.#decided.listForSession(this.db, session, this.#clock(now));
     } catch {
       return [];
     }
@@ -198,20 +185,14 @@ export class PendingReviewStore {
       const before = inspectNoteReviewText(Buffer.from(effect.before, "utf8"));
       const after = inspectNoteReviewText(Buffer.from(effect.after, "utf8"));
       if (before.kind !== "text" || after.kind !== "text") return undefined;
-      this.#sessions.set(
-        reviewId,
-        Object.freeze({
-          idHash: session.idHash,
-          sub: session.sub,
-          credentialGen: session.credentialGen,
-        }),
-      );
+      this.#sessions.set(reviewId, boundSessionOf(session));
       return {
         vaultId: effect.vaultId,
         path: effect.rel,
         before,
         after,
         expiresAt: review.expiresAt,
+        policyRedactions: review.prepared.policyRedactions,
       };
     } catch {
       return undefined;
@@ -258,14 +239,8 @@ export class PendingReviewStore {
         !sessionIsCurrent(this.db, session, now)
       )
         return undefined;
-      const nameOf = (sub: string) => {
-        const row = this.db
-          .prepare("SELECT username FROM users WHERE sub = ? AND disabled_at IS NULL")
-          .get(sub) as { username: string } | undefined;
-        return row?.username;
-      };
-      const requester = nameOf(review.prepared.caller.callerSub);
-      const operator = nameOf(session.sub);
+      const requester = enabledUsername(this.db, review.prepared.caller.callerSub);
+      const operator = enabledUsername(this.db, session.sub);
       if (!requester || !operator) return undefined;
       const comparison = this.present(reviewId, session, now);
       if (!comparison) return undefined;
@@ -348,7 +323,7 @@ export class PendingReviewStore {
         const current = this.#at(now(), only(reviewId));
         if (!this.#ceremonyStillCurrent(reviewId, review, guard, generated, current))
           return undefined;
-        this.#challenges.set(reviewId, challengeOf(guard, choice, party, generated));
+        this.#challenges.set(reviewId, reviewChallengeOf(guard, choice, party, generated));
         return { ...generated.options, timeout: generated.expiresAt - current };
       } finally {
         this.#ceremonyInFlight.delete(reviewId);
@@ -442,6 +417,7 @@ export class PendingReviewStore {
       this.#remove(current, "invalidated", (pending) => pending === review);
       return false;
     }
+    this.#decided.record(review, choice === "approve" ? "approved" : "declined", current);
     if (choice === "approve") {
       this.#approved.set(
         reviewId,
@@ -554,16 +530,9 @@ export class PendingReviewStore {
 
   /** Writer targets are resolved by the storage layer, not supplied by a review client. */
   invalidateWritePaths(root: string, paths: readonly string[], now: number): number {
-    return this.#invalidateMatching(now, ({ prepared: { effect } }) => {
-      if (effect.root !== root) return false;
-      const note = resolve(root, effect.rel);
-      return paths.some((path) => {
-        const delta = relative(path, note);
-        return (
-          delta === "" || (!isAbsolute(delta) && delta !== ".." && !delta.startsWith(`..${sep}`))
-        );
-      });
-    });
+    return this.#invalidateMatching(now, ({ prepared }) =>
+      reviewNoteIsUnder(prepared.effect, root, paths),
+    );
   }
 
   #invalidateMatching(now: number, matches: (review: PendingReview) => boolean): number {
@@ -575,6 +544,7 @@ export class PendingReviewStore {
     this.#admissions = [];
     this.#declines.clear();
     this.#declineKey.fill(0);
+    this.#decided.clear();
     this.#terminal.close();
     const at = Number.isSafeInteger(now) && now >= 0 ? now : this.#lastNow;
     // An execution still open ends as uncertain, never as a reusable approval.

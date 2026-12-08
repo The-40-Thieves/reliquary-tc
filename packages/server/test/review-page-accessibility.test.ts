@@ -7,14 +7,10 @@ import {
 } from "../src/auth/review-page";
 import { inspectNoteReviewText } from "../src/vault/review-text";
 import { auditReviewHtml, tabOrder, tagsOf, textOf } from "./review-a11y-audit";
+import { DECISION_BINDING as BINDING } from "./review-fixture";
 
 const EXPIRES = 1_800_000_000_000;
 const NOW = EXPIRES - 14 * 60_000 - 20_000;
-const BINDING = {
-  reviewId: "00000000-0000-4000-8000-000000000000",
-  approve: { options: "a".repeat(43), finish: "b".repeat(43) },
-  decline: { options: "c".repeat(43), finish: "d".repeat(43) },
-};
 const HOSTILE = '</pre><script>alert(1)</script><img src=x onerror=alert(2)><a href="#x">x</a>';
 
 function input(before: string, after: string, path = "notes/agenda.md", policyRedactions = 0) {

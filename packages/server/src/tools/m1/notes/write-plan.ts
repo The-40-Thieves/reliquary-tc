@@ -324,6 +324,7 @@ function captureReviewPreparation(
     designationId: designation.id,
     operatorSub: designation.operatorSub,
     operationFingerprint: plan.operationFingerprint,
+    policyRedactions: scan.redactions,
     effect,
   });
 }

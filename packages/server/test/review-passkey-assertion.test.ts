@@ -307,7 +307,13 @@ async function expectDecision(
   for (let i = 0; i < 5; i++) expect((await request("options", {})).status).toBe(404);
   expect((await request("options", {})).status).toBe(429);
   const remaining = await app.request(`${rp.origin}/oauth/review`, { headers });
-  expect(await remaining.text()).not.toContain("agenda.md");
+  // The decided review is named once, as text under "Recently decided", and is not offered again.
+  const inbox = await remaining.text();
+  expect(inbox).toContain("No pending reviews available.");
+  for (const offered of ["<form", "<button", "<input", "<a ", "Review main / agenda.md", reviewId])
+    expect(inbox).not.toContain(offered);
+  expect(inbox.split("agenda.md").length - 1).toBe(1);
+  expect(inbox.indexOf("agenda.md")).toBeGreaterThan(inbox.indexOf("Recently decided"));
 }
 
 it.each(["approve", "decline"] as const)(

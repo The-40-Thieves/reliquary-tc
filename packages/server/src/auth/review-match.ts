@@ -1,4 +1,5 @@
 import { createHmac } from "node:crypto";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import { managedReviewBaselineMatches } from "../vault/review-baseline";
 import type { ReviewCallerIdentity } from "./as-review-identity";
 import type { PreparedWriteNoteReview } from "./review-prepared";
@@ -72,6 +73,20 @@ export function samePendingComparison(
     a.effect.before === b.effect.before &&
     a.effect.after === b.effect.after
   );
+}
+
+/** Whether the reviewed note is one of `paths` or lies under one of them, in the same root. */
+export function reviewNoteIsUnder(
+  effect: PreparedWriteNoteReview["effect"],
+  root: string,
+  paths: readonly string[],
+): boolean {
+  if (effect.root !== root) return false;
+  const note = resolve(root, effect.rel);
+  return paths.some((path) => {
+    const delta = relative(path, note);
+    return delta === "" || (!isAbsolute(delta) && delta !== ".." && !delta.startsWith(`..${sep}`));
+  });
 }
 
 export function reviewComparisonKey(key: Buffer, prepared: PreparedWriteNoteReview): string {

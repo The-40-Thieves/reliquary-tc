@@ -7,6 +7,7 @@ import {
   renderReviewPage,
 } from "../src/auth/review-page";
 import { inspectNoteReviewText } from "../src/vault/review-text";
+import { DECISION_BINDING as BINDING } from "./review-fixture";
 
 const NOW = 1_800_000_000_000 - 600_000;
 
@@ -104,11 +105,6 @@ it("renders deliberate, initially disabled decision controls after the compariso
   expect(REVIEW_DECISION_HEADERS["content-security-policy"]).toContain("form-action 'none'");
 });
 
-const BINDING = {
-  reviewId: "00000000-0000-4000-8000-000000000000",
-  approve: { options: "a".repeat(43), finish: "b".repeat(43) },
-  decline: { options: "c".repeat(43), finish: "d".repeat(43) },
-};
 const POLICY_LEAD = "Server policy changed this proposal before it reached you:";
 const POLICY_TAIL = "The proposed version below is exactly what would be written.";
 
