@@ -38,6 +38,7 @@ import { vaultSyncWebhookFromEnv } from "../transports/vault-sync-webhook";
 import type { VaultRegistry } from "../vault/registry";
 import { DEFAULT_TRACE_FOLDER } from "../workspace/sessions";
 import type { ManagedReviewAdmission } from "./managed-review-admission";
+import { managedReviewKeysOn } from "./managed-review-enabled";
 import { startManagedReviewLifecycle } from "./managed-review-lifecycle";
 import { createManagedReviewPolicyResolver } from "./managed-review-policy";
 
@@ -226,6 +227,9 @@ export async function wireTransports(deps: TransportWiringDeps): Promise<Transpo
         managedReviews = startManagedReviewLifecycle(
           store.db,
           deps.vaultRegistry.resolve(deps.firstVaultId).root,
+          undefined,
+          // Observed only where review is switched on, so an ordinary server exposes no series.
+          managedReviewKeysOn(config, deps.firstVaultId) ? deps.metrics.managedReview : undefined,
         );
       }
       // Every boot while the reset variable is set (claimed or not): the warning, never the token.

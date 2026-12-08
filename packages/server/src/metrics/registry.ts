@@ -14,8 +14,14 @@ import type { StageMetric } from "../search/graph_search_stages/instrumentation"
 import type { RerankOutcome } from "../search/rerank";
 import { registerEmbedderHostRestarts } from "./embedder-host-counters";
 import { FamilyRevocationCounters } from "./family-revocation-counters";
+import {
+  RESPONSE_BYTE_BUCKETS,
+  RETRIEVAL_STAGE_BUCKETS,
+  SQL_LOCK_WAIT_BUCKETS,
+} from "./histogram-buckets";
 import { withLegacyMetricNames } from "./legacy-names";
 import { MaintenanceCounters } from "./maintenance-counters";
+import { ManagedReviewMetrics } from "./managed-review-metrics";
 import { registerMemoryMetrics } from "./process-memory";
 import { ProvenanceCounters } from "./provenance-counters";
 import type { ToolCallObserver, ToolCallStatus } from "./tool-call-observer";
@@ -74,20 +80,6 @@ export interface GaugeSources {
 
 export type { ToolCallObserver, ToolCallStatus } from "./tool-call-observer";
 
-// Log-spaced byte buckets from G2.4 (1k, 10k, 100k, 1M, 10M).
-const RESPONSE_BYTE_BUCKETS = [1_000, 10_000, 100_000, 1_000_000, 10_000_000];
-
-// THE-585 (#5): lock-wait buckets, in seconds. Buckets straddle the configured `busy_timeout`
-// (5s) with a second boundary above it (10s) — a timed-out acquisition always measures slightly
-// OVER the timeout, so without that second boundary every timeout would collapse into +Inf. The
-// 5..10s band is where timeouts land. See docs/design/metrics-registry.md.
-const SQL_LOCK_WAIT_BUCKETS = [0.001, 0.01, 0.1, 0.5, 1, 5, 10];
-
-// THE-585 (#6): retrieval stages are sub-millisecond to low-tens-of-ms individually, so the
-// default Prometheus client buckets (which start at 5ms) would put almost every stage in the first
-// bucket and report nothing useful. Log-spaced from 0.5ms.
-const RETRIEVAL_STAGE_BUCKETS = [0.0005, 0.002, 0.01, 0.05, 0.25, 1];
-
 export class MetricsRecorder {
   readonly registry: Registry;
 
@@ -103,6 +95,8 @@ export class MetricsRecorder {
   private readonly authRejections: Counter<string>;
   /** GH #1477: OAuth family revocations by reason; the AS route sink increments it directly. */
   readonly familyRevocations: FamilyRevocationCounters;
+  /** Managed review events, read by the review service wiring. Operator exposition only. */
+  readonly managedReview: ManagedReviewMetrics;
   private readonly auditWriteFailed: Counter<string>;
   // THE-667: the idempotency-claim RELEASE on a rejected dispatch. Sibling of auditWriteFailed
   // above, and for the same reason — the write is deliberately best-effort, so a failure has no
@@ -330,6 +324,7 @@ export class MetricsRecorder {
       registers,
     });
     this.familyRevocations = new FamilyRevocationCounters(registers);
+    this.managedReview = new ManagedReviewMetrics(registers);
     this.morgianaDropped = new Counter({
       name: "reliquary_tc_morgiana_emit_dropped_total",
       help: "MORGIANA events dropped, by vault and reason.",
