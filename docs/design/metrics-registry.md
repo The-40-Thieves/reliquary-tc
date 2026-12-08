@@ -57,6 +57,31 @@ which client_id, how many access tokens died) is the `auth_family_revoked` row i
 and the row never holds a token or a hash. Operator grant revocations are not counted here — they
 already audit as `auth_grant_revoked` / `auth_credentials_reset`.
 
+## managedReview — reliquary_tc_managed_review_*
+
+Six families in `src/metrics/managed-review-metrics.ts`, for the operator of a deployment with
+managed review switched on. They have no samples anywhere else: the review service wiring hands
+the recorder to the review lifecycle only when the deployment marker and both config keys are set.
+
+- `events_total{event}`: one per committed review audit event, counted by an observer the audit
+  module calls after its transaction commits (`observeReviewAudit`). The audit is the one place
+  every transition passes, so the pending store is not instrumented.
+- `invalidations_total{cause}`: the lifecycle names why it is calling the store
+  (`startup_recovery`, `service_close`, `vault_write`, `sweep`); anything else is `request`.
+- `admissions_total{outcome}`: what happened to a refused `write_note` offered for review
+  (`created`, `coalesced`, `not_admitted`, `not_eligible`, `budget`).
+- `link_prompts_total{outcome}`: `sent` or `withheld`.
+- `open{state}` and `service_state{state}`: gauges read at scrape time. `open` is kept from the
+  event stream; it starts at zero because startup recovery ends every history the previous process
+  left open.
+
+Labels are closed categories only. There is no `vault` label and nothing derived from a note,
+account, client, designation or review id. The families are on the Prometheus exposition only,
+which requires an unbound `admin:metrics` token; `get_metrics` reads `event_log` and the rate
+limiter, never the recorder, so no MCP caller sees them. Counting is observation: each call into
+the recorder is made after the decision it reports and inside a guard, so a failure there cannot
+change or fail a review.
+
 ## vecRebuild counter — reliquary_tc_vec_rebuild_total
 
 `ensureVecChunks` DROPs and rebuilds `vec_chunks` — a full re-embed of every vault sharing the

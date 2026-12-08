@@ -15,6 +15,8 @@ on:
       - "packages/embedder-local/**"
       - "deploy/**"
       - "scripts/docker-boot-smoke.mjs"
+      - "scripts/managed-review-smoke.mjs"
+      - "scripts/managed-vault-deployment.mjs"
       - "scripts/write-image-license-file.mjs"
       - "scripts/lib/**"
       - "scripts/third-party-license-texts/**"
@@ -120,6 +122,16 @@ jobs:
       # a laptop push must reach read_note, and write_note must land on the repository as a commit.
       - name: smoke — the -git image syncs the vault both ways over MCP and a bare repository
         run: node scripts/docker-boot-smoke.mjs reliquary-tc:ci-git --mode git
+      # Hand the exact image the smokes above passed to the managed-review-smoke job, so that job
+      # checks the image built from this commit and not a second build of it.
+      - name: save the image for the managed review smoke
+        run: docker save --output "$RUNNER_TEMP/reliquary-tc-ci.tar" reliquary-tc:ci
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reliquary-tc-ci-image
+          path: ${{ runner.temp }}/reliquary-tc-ci.tar
+          if-no-files-found: error
+          retention-days: 1
       # The image is already built and loaded above; scanning it here costs one extra step and
       # closes a real gap — cargo-audit/bun-audit/osv-scanner all read LOCKFILES, so none of them
       # sees the OS packages the base image ships. A vulnerable libssl in the runtime layer was
@@ -137,3 +149,45 @@ jobs:
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: '1'
+
+  # Managed review ships switched off. This job starts its Linux deployment template
+  # (deploy/compose.managed-review.yml: uid 1000, read-only root, three named volumes) against the
+  # image built above and checks what was only ever observed in manual runs: the administrative
+  # preflight, health 200, unauthenticated MCP 401, the review inbox 404 without a session, refusal
+  # of a second marked instance, `auth as` provisioning and a clean stop. The script signs nobody in
+  # and approves nothing, removes everything it created, and prints one JSON result record. A person
+  # can run the same script against a release candidate image.
+  managed-review-smoke:
+    needs: docker-build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Toolchain only: the script imports nothing outside node's standard library and scripts/lib.
+      - uses: ./.github/actions/setup-repo
+        with:
+          install-mode: none
+          cache: 'false'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: reliquary-tc-ci-image
+          path: ${{ runner.temp }}
+      - name: load the image built from this commit
+        run: docker load --input "$RUNNER_TEMP/reliquary-tc-ci.tar"
+      # No pipe: the script's exit status decides the step, and the record is printed either way.
+      - name: smoke the managed review deployment template (start, second instance refused, clean stop)
+        env:
+          REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          status=0
+          node scripts/managed-review-smoke.mjs reliquary-tc:ci --revision "$REVISION" \
+            > "$RUNNER_TEMP/managed-review-smoke.json" || status=$?
+          cat "$RUNNER_TEMP/managed-review-smoke.json"
+          exit "$status"
+      - name: keep the result record
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: managed-review-smoke-record
+          path: ${{ runner.temp }}/managed-review-smoke.json
+          if-no-files-found: warn
+          retention-days: 14

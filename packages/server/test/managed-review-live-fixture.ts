@@ -123,7 +123,11 @@ export function baseParts(cfg: Parsed) {
 }
 
 /** Register the M1 tools exactly as the server does; the result is what it hands the transports. */
-export function wireTools(base: Base, marker: string | undefined): Admission | undefined {
+export function wireTools(
+  base: Base,
+  marker: string | undefined,
+  metrics?: MetricsRecorder,
+): Admission | undefined {
   const deps = {
     registry: base.registry,
     config: base.cfg,
@@ -136,6 +140,7 @@ export function wireTools(base: Base, marker: string | undefined): Admission | u
     experientialOpen: false,
     memoryDefense: base.memoryDefense,
     managedReviewMode: marker,
+    ...(metrics ? { metrics } : {}),
   };
   return wireM1Tools(deps as unknown as M1WiringDeps);
 }
@@ -144,6 +149,7 @@ export async function wireReviewTransports(
   base: Base,
   sw: Switch,
   admission: Admission | undefined,
+  metrics = new MetricsRecorder(),
 ) {
   const deps = {
     config: base.cfg,
@@ -157,7 +163,7 @@ export async function wireReviewTransports(
     acl: base.acl,
     memoryDefenseForM1: base.memoryDefense,
     jobQueue: {},
-    metrics: new MetricsRecorder(),
+    metrics,
   };
   const wiring = await wireTransports(deps as unknown as Parameters<typeof wireTransports>[0]);
   cleanups.push(() => wiring.close());
@@ -194,13 +200,13 @@ export async function seedReviewer(cfg: Parsed) {
 }
 
 /** Both production wiring functions around one registry, as the composition root calls them. */
-export async function wired(sw: Switch) {
+export async function wired(sw: Switch, metrics = new MetricsRecorder()) {
   const cfg = reviewConfig(sw);
   const reviewer = await seedReviewer(cfg);
   const base = baseParts(cfg);
-  const admission = wireTools(base, sw.marker);
-  const wiring = await wireReviewTransports(base, sw, admission);
-  return { ...base, ...reviewer, wiring, admission, sub: reviewer.user.sub };
+  const admission = wireTools(base, sw.marker, metrics);
+  const wiring = await wireReviewTransports(base, sw, admission, metrics);
+  return { ...base, ...reviewer, wiring, admission, metrics, sub: reviewer.user.sub };
 }
 
 export function callerCtx(

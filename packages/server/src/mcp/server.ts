@@ -14,6 +14,7 @@ import { err, type ToolResult } from "@the-40-thieves/reliquary-tc-shared";
 import type { ElicitCodec } from "../elicit-request-state";
 import { noteApprovalRefusal, promptCaps, withLinkEvidence } from "../hitl-evidence";
 import { recordHitlAnswer } from "../hitl-telemetry";
+import type { ManagedReviewMetrics } from "../metrics/managed-review-metrics";
 import { extractTraceCarrier } from "../otel/propagation";
 import type { JobQueue } from "../scheduler/job-queue";
 import type { ResponseFormat } from "../util/response-format";
@@ -162,6 +163,8 @@ export interface McpServerOptions {
   facadeMode?: FacadeMode | "auto";
   /** Only consulted when `facadeMode` is "auto"; merged over facade-auto.ts's built-in table. */
   autoClients?: Readonly<Record<string, FacadeMode>>;
+  /** Told when a review link prompt is sent or withheld. Observation only; a throw is dropped. */
+  onReviewLinkPrompt?: ManagedReviewMetrics["linkPrompt"];
   /** `toolFacade.explainAutoMode`: record + log why "auto" chose what it chose (observability only). */
   explainAutoMode?: boolean;
   /** `toolFacade.outputSchema`: "omit" drops `outputSchema` from every tool tools/list advertises
@@ -522,7 +525,13 @@ export function createMcpServer(opts: McpServerOptions): Server {
     const result = await opts.registry.dispatch(name, args, ctx);
     if (!result.ok) {
       // A caller whose own request is pending review gets the review link, never the form too.
-      const link = reviewLinkResult(result.error, ctx, confirmation, unavailable);
+      const link = reviewLinkResult(
+        result.error,
+        ctx,
+        confirmation,
+        unavailable,
+        opts.onReviewLinkPrompt,
+      );
       if (link !== undefined)
         return withLinkEvidence(ctx, name, result.error, link, { caps, unavailable });
       // THE-583 + THE-1106: offered only when the SDK will ACTUALLY deliver it — offerInputRequired.
