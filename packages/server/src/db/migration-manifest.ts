@@ -128,6 +128,9 @@ export const CACHE_MIGRATION_FILES = [
   // reconcile outcome that a follower's server_health / get_index_status report (runtime/reconcile-state.ts).
   "20261028_001_reconcile_state.sql",
   "20261129_001_chunks_context_header.sql",
+  // GH #1333: find_orphans' per-caller first-seen ledger. CACHE chain: it is keyed by vault and
+  // read beside the scan, on the handle every tool call already holds. See the migration header.
+  "20261208_001_orphan_first_seen.sql",
 ] as const;
 
 /**

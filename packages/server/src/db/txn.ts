@@ -219,7 +219,10 @@ export type WriteTxnLabel =
   | "task_verdict"
   // The write-provenance append: read the vault's chain head, insert the next signed row, move the
   // head. One transaction so two writers (server + CLI) cannot fork the chain.
-  | "provenance_append";
+  | "provenance_append"
+  // find_orphans' per-caller first-seen ledger: read the last run, upsert the scan, prune. A write
+  // issued from a read tool, so it takes the lock before its first read.
+  | "orphan_first_seen";
 
 /** Busy-class outcomes, split because they mean different things operationally: `busy` is
  *  contention that outlived `busy_timeout` (tune the timeout, or reduce writer overlap), while

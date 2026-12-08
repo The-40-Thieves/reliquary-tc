@@ -30,6 +30,7 @@ const VAULT_SCOPED = [
   "note_summaries",
   "note_write_fence",
   "notes",
+  "orphan_first_seen",
   "snapshot_blobs",
   "syntheses",
   "vault_context_watermark",

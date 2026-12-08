@@ -57,6 +57,7 @@ export const CACHE_VAULT_ID_TABLES: readonly string[] = [
   "note_summaries",
   "note_write_fence",
   "notes",
+  "orphan_first_seen",
   "snapshot_blobs",
   "syntheses",
   "vault_context_watermark",
