@@ -93,6 +93,13 @@ it("counts what a closing service invalidates, and reports the service closed", 
   expect(await sampleOf(h, 'service_state{state="closed"}')).toBe(1);
 });
 
+it("reports the service closed when the review store closes by itself", async () => {
+  const h = await wired(ON);
+  h.wiring.managedReviews?.close(Date.now());
+  expect(await sampleOf(h, 'service_state{state="open"}')).toBe(0);
+  expect(await sampleOf(h, 'service_state{state="closed"}')).toBe(1);
+});
+
 it("names the cleanup sweep as the cause when it ends an approved review", async () => {
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   const h = await wired(ON);
