@@ -2,10 +2,17 @@
 
 The first browser-approval release targets an isolated Linux container with a
 dedicated writable vault. The deployment template and administrative preflight
-below do **not** enable browser approval. Ordinary native MCP confirmation and
-CLI confirmation remain unchanged. The marked runtime composes the existing
-authenticated review inbox, but does not admit live operations or execute
-browser decisions.
+below do **not** enable browser approval by themselves. Ordinary native MCP
+confirmation and CLI confirmation remain unchanged.
+
+The marked runtime admits a refused `write_note` overwrite for review and runs
+an approved one only when both `managedReview.enabled` keys are also set, at
+the root and on the vault. Both are off by default, and the implementation has
+not been independently reviewed. Setup, the reviewer's and the caller's view,
+limits and the read-only operator commands are on the
+[Managed review](https://docs.the40thieves.dev/reliquary-tc/deployment/managed-review)
+page. Templates for the acceptance evidence that is still missing are in
+[`managed-review-evidence.md`](managed-review-evidence.md).
 
 ## Isolation contract
 
@@ -94,7 +101,7 @@ requirements again before starting it after any change. A container setting does
 not prove that uncoordinated writes are impossible; in-process write paths and
 the reviewed operation must still be coordinated and validated.
 
-### Before enabling a future review service
+### Before enabling the review service
 
 The exact replacement check and write run synchronously inside the server.
 Independent processes are outside that synchronization boundary. The
