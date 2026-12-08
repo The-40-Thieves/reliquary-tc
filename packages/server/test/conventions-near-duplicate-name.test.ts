@@ -125,7 +125,7 @@ describe("what counts as a closely matching name", () => {
     "Project.Plan.md",
     "(Project) Plan.md",
   ];
-  const DIFFERENT = ["Project Plans.md", "Project Plan 2.md", "Plan Project.md", "Projet Plan.md"];
+  const DIFFERENT = ["Project Plans.md", "Project Plan 2.md", "Plan Project.md", "Project Pan.md"];
 
   it.each(NEAR)("creating Strict/%s warns and names the note that is there", async (name) => {
     await vault(TREE, async (v) => {
