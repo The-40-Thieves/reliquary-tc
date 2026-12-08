@@ -19,6 +19,8 @@ services:
       RELIQUARY_TC_NO_AUTO_SETUP: "1"
       RELIQUARY_TC_MANAGED_REVIEW_DEPLOYMENT: "1"
       PORT: "8765"
+    # A reverse proxy on the host reaches this port. List the address its
+    # connections arrive from in transports.http.trustedProxies.
     ports:
       - "127.0.0.1:${PORT:-8765}:8765"
     tmpfs:
