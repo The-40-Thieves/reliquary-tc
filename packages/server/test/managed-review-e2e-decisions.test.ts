@@ -99,20 +99,15 @@ it("starts one execution, and at most one write, for an approved call resent at 
     expect(later.refused).toBe(true);
   }));
 
-// Windows only: a second request's provenance digest holds the note open while the first one's
-// rename runs, the rename fails with EPERM, and the approval is spent with nothing written.
-it.skipIf(process.platform === "win32")(
-  "writes the reviewed change exactly once for an approved call resent at once",
-  () =>
-    on(async (server) => {
-      const { replies, events, written, text } = await resentTogether(server);
-      expect(written).toHaveLength(1);
-      expect(events).toEqual(WRITTEN);
-      expect(text).toBe(AFTER);
-      const lost = replies.filter((reply) => reply.refused).map((reply) => reply.text);
-      for (const refusal of lost) expect(refusal).toContain("Error [concurrent_modification]");
-    }),
-);
+it("writes the reviewed change exactly once for an approved call resent at once", () =>
+  on(async (server) => {
+    const { replies, events, written, text } = await resentTogether(server);
+    expect(written).toHaveLength(1);
+    expect(events).toEqual(WRITTEN);
+    expect(text).toBe(AFTER);
+    const lost = replies.filter((reply) => reply.refused).map((reply) => reply.text);
+    for (const refusal of lost) expect(refusal).toContain("Error [concurrent_modification]");
+  }));
 
 it("answers another caller sending the approved call as an ordinary server does", async () => {
   const note = freshNote(stage);
