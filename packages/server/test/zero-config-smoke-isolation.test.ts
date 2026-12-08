@@ -186,9 +186,19 @@ describe("zero-config smoke never touches the real home", () => {
       const before = snapshot(state);
 
       for (const run of [1, 2]) {
+        // The script's own reconcile deadline is shorter than the kill below, so a reconcile that
+        // never settles is reported by the script, not cut off by the spawn timeout.
         const r = spawnSync(
           "bun",
-          ["scripts/zero-config-smoke.ts", "--cli", "src/cli.ts", "--runtime", "bun"],
+          [
+            "scripts/zero-config-smoke.ts",
+            "--cli",
+            "src/cli.ts",
+            "--runtime",
+            "bun",
+            "--reconcile-timeout-ms",
+            "45000",
+          ],
           {
             cwd: PACKAGE_ROOT,
             encoding: "utf8",
@@ -196,9 +206,13 @@ describe("zero-config smoke never touches the real home", () => {
             env: { ...process.env, ...homeEnv },
           },
         );
+        // First, so a child killed by the timeout reads as a kill, not as a missing PASS line.
+        expect(
+          { error: r.error?.message, signal: r.signal, status: r.status },
+          `run ${run}, stderr tail:\n${(r.stderr ?? "").slice(-2000)}`,
+        ).toEqual({ error: undefined, signal: null, status: 0 });
         expect(r.stderr, `run ${run}`).toContain("PASS: zero-config smoke");
         expect(r.stderr, `run ${run}`).toContain("state dir resolved under the isolated home");
-        expect(r.status, `run ${run}: ${r.stderr}`).toBe(0);
       }
       expect(snapshot(state)).toEqual(before);
     } finally {

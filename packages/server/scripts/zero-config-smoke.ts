@@ -201,9 +201,11 @@ async function main(): Promise<void> {
   // here on a slow runner (windows-latest, 2026-10-11; reproduced on Linux under CPU load). Poll
   // until it settles, bounded by reconcileTimeoutMs. THE-1122 item 8: --expect-local-embeddings
   // drives a REAL model load + CPU ONNX inference on the first embed, which takes the longest.
+  // The interval is longer than indexing.backgroundEmbed.idleMs (2000): every tool call restarts
+  // that quiet window, so a faster poll holds back the embed pass it is waiting for.
   const finalReconcile = await settleReconcile(getReconcile, {
     timeoutMs: reconcileTimeoutMs,
-    intervalMs: 500,
+    intervalMs: 2500,
   });
   if (finalReconcile === "pending") {
     fail(
