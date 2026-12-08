@@ -4,8 +4,9 @@
 //
 // Order: create the three volumes and a synthetic config, provision the stopped service with
 // `auth as set-password` and `auth as vaults set`, start the template, run the administrative
-// preflight, then check health 200, unauthenticated MCP 401, the review inbox 404 without a
-// session, refusal of a second marked instance on the same volumes, and a clean stop.
+// preflight and read the deployment marker from the running container, then check health 200,
+// unauthenticated MCP 401, the review routes' own 404 on the inbox without a session, refusal of
+// a second marked instance on the same volumes, and a clean stop.
 //
 // It signs nobody in and approves nothing: it stops before any human decision, and never passes
 // `--yes`. Managed review stays off; a pass here is a startup and isolation smoke, not acceptance
@@ -40,6 +41,14 @@ const CONFIG_IN_CONTAINER = "/config/reliquary-tc.config.json";
 const VOLUME_KEYS = ["managed-root", "managed-vault", "managed-cache"];
 const OPERATOR = "operator";
 const REVISION_LABEL = "org.opencontainers.image.revision";
+// The template is a managed review deployment only when the service runs with this.
+const MARKER = "RELIQUARY_TC_MANAGED_REVIEW_DEPLOYMENT=1";
+// Prints one fixed word when the container was started with the marker. It compares each entry
+// of the environment and prints none of them.
+const MARKER_FORMAT = `{{range .Config.Env}}{{if eq . "${MARKER}"}}marked{{end}}{{end}}`;
+// What the review routes answer without a session. A service started without the marker never
+// registers them, so the same request gets the HTTP framework's plain 404 there.
+const REVIEW_UNAVAILABLE = "Review unavailable";
 // What a second marked service prints when the first one holds the vault lease.
 const LEASE_REFUSAL = "managed review deployment: ownership lease unavailable";
 // The image ships /data/vault and /data/cache, but the read-only parent volume must hold both
@@ -300,16 +309,37 @@ function startService(ctx) {
   return ctx.record(name, true, `the template created container ${ctx.containerId.slice(0, 12)}`);
 }
 
-function runPreflight(ctx) {
-  const name = "preflight";
+/** Why the administrative preflight did not pass, or undefined when it did. */
+function shapeProblem(ctx) {
   const result = ctx.run("node", [PREFLIGHT, ctx.containerId, "--json"], { step: "preflight" });
   const report = parseJsonOutput(result.stdout);
-  if (result.status === 0 && report?.ok === true) {
-    return ctx.record(name, true, "managed-vault-deployment.mjs verified the deployment shape");
-  }
+  if (result.status === 0 && report?.ok === true) return undefined;
   const problems = Array.isArray(report?.problems) ? report.problems.join("; ") : "";
   const why = problems || report?.error || commandProblem(result) || "unreadable preflight output";
-  return ctx.record(name, false, `managed-vault-deployment.mjs: ${why}`);
+  return `managed-vault-deployment.mjs: ${why}`;
+}
+
+/** Why the running service is not a marked deployment, or undefined when it is. */
+function markerProblem(ctx) {
+  const args = ["container", "inspect", "--format", MARKER_FORMAT, ctx.containerId];
+  const result = docker(ctx, "preflight-marker", args);
+  const problem = commandProblem(result);
+  if (problem) {
+    return `the deployment marker ${MARKER} could not be read: docker container inspect ${problem}`;
+  }
+  if (result.stdout.trim() === "marked") return undefined;
+  return `the running service does not have the deployment marker ${MARKER} in its environment`;
+}
+
+function runPreflight(ctx) {
+  const name = "preflight";
+  const shape = shapeProblem(ctx);
+  const marker = markerProblem(ctx);
+  // The marker first: it is the shorter line, and the detail is cut at 400 characters.
+  const problems = [marker, shape].filter(Boolean);
+  if (problems.length > 0) return ctx.record(name, false, problems.join("; "));
+  const verified = "managed-vault-deployment.mjs verified the deployment shape";
+  return ctx.record(name, true, `${verified}; the service runs with the deployment marker`);
 }
 
 /** One request from inside the service container, answered as `{ status, body }`. */
@@ -366,6 +396,19 @@ function expectStatus(ctx, name, step, request, expected) {
   return ctx.record(name, false, `${line}, expected ${expected}: ${got.body}`);
 }
 
+/** The inbox without a session: a 404 that the review routes wrote, not one for a missing route. */
+function reviewInbox(ctx) {
+  const name = "review-inbox-no-session-404";
+  const got = httpProbe(ctx, "probe-review", REVIEW_INBOX);
+  const line = `GET ${REVIEW_INBOX.path} returned ${got.status || "no response"}`;
+  if (got.status !== 404) return ctx.record(name, false, `${line}, expected 404: ${got.body}`);
+  if (got.body === REVIEW_UNAVAILABLE) return ctx.record(name, true, `${line} (${got.body})`);
+  const body = got.body ? `"${got.body}"` : "an empty body";
+  const expected = `expected the review routes' own "${REVIEW_UNAVAILABLE}"`;
+  const why = `the review routes are not registered, as on a service started without the deployment marker ${MARKER}`;
+  return ctx.record(name, false, `${line} with ${body}, ${expected}: ${why}`);
+}
+
 function secondInstance(ctx) {
   const name = "second-instance-refused";
   const args = ["run", "--rm", "--no-deps", "-T", "--name", ctx.secondName, SERVICE];
@@ -416,7 +459,7 @@ function runChecks(ctx) {
   runPreflight(ctx);
   if (waitForHealth(ctx)) {
     expectStatus(ctx, "mcp-unauthenticated-401", "probe-mcp", MCP_UNAUTHENTICATED, 401);
-    expectStatus(ctx, "review-inbox-no-session-404", "probe-review", REVIEW_INBOX, 404);
+    reviewInbox(ctx);
     secondInstance(ctx);
   }
   shutdown(ctx);

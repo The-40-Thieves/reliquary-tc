@@ -1,0 +1,4 @@
+---
+type: Fixed
+---
+- **The managed review container smoke now fails its `preflight` and review inbox checks when the service runs without the deployment marker.** With `RELIQUARY_TC_MANAGED_REVIEW_DEPLOYMENT=1` removed from the deployment, only the second-instance check of `scripts/managed-review-smoke.mjs` noticed. The `preflight` check now also reads the running container's environment for that entry (it prints no environment value) and fails, naming the marker, when it is absent or cannot be read. The `review-inbox-no-session-404` check now passes only on the 404 the review routes write, with the body `Review unavailable`; a plain `404 Not Found` from a service that never registered those routes fails and names the marker. The other checks, their order and the result record are unchanged, and `scripts/managed-vault-deployment.mjs` is unchanged.
