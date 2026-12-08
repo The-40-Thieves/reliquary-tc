@@ -428,6 +428,15 @@ bun eval/write-ergonomics/facade-analyze.ts --root <root> --tables tables.md --o
   calls), tool-not-found (server `unknown tool` plus the client's own "no such tool" for a reliquary-tc
   tool; a disabled built-in does not count).
 
+## Agent eval harness (`agent/`)
+
+Agent outcomes instead of ranked lists: a headless agent answers questions about a vault in three arms
+(`control` with no tool, `grep` with text search, `graph` with `vault_graph_search`) and the unit is
+task success, tool calls and tokens. It has a hard spend cap, a dry run against a fake client, a
+declared primary contrast, per-trial records a stopped run resumes from, and a control-arm leakage
+check. Built and tested against the fake client only; no paid run has been made. The command, the
+maximum cost and the output files are in [`agent/README.md`](./agent/README.md).
+
 ## Run history
 
 `run.ts --json` writes an artifact wherever you point it, which is how runs ended up as

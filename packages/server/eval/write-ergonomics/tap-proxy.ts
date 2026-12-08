@@ -13,6 +13,8 @@
 // Env: TAP_LOG (jsonl path), TAP_SERVER (JSON array: command + args), TAP_VAULT (vault root, for
 // hooks), TAP_HOOK (JSON HookSpec, optional), TAP_RAW=1 (also log every raw line, e.g. elicitation). Never forwards anything it did not receive; it only
 // ever MUTATES THE VAULT through the hook.
+// TAP_ALLOW (JSON array of tool names, optional; the agent eval's arms): the client is shown only
+// those tools, and a call to any other tool is refused here and never reaches the server.
 import { type ChildProcess, spawn } from "node:child_process";
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -95,8 +97,61 @@ export function applyHook(vault: string, h: HookSpec): void {
   }
 }
 
+/** TAP_ALLOW as a set. Absent means no filter; `[]` means the client is shown no tool at all. */
+export function parseAllow(raw: string | undefined): ReadonlySet<string> | undefined {
+  if (raw === undefined) return undefined;
+  let names: unknown;
+  try {
+    names = JSON.parse(raw);
+  } catch {
+    names = undefined;
+  }
+  if (!Array.isArray(names) || !names.every((n) => typeof n === "string"))
+    throw new Error("TAP_ALLOW must be a JSON array of tool names");
+  return new Set(names as string[]);
+}
+
+/** A tools/list result with only the allowed tools left in it; every other field is kept. */
+export function filterToolsList(result: Json, allow: ReadonlySet<string>): Json {
+  if (!Array.isArray(result.tools)) return result;
+  const tools = (result.tools as Json[]).filter((t) => allow.has(String(t.name)));
+  return { ...result, tools };
+}
+
+/** The proxy's own answer to a call for a tool outside the allow list. */
+export function refusal(id: unknown, name: string): Json {
+  return { jsonrpc: "2.0", id, error: { code: -32602, message: `Unknown tool: ${name}` } };
+}
+
+/** Listings an allow-listed client gets as empty: notes are also MCP resources, and an arm must not
+ *  reach the vault around its tools. */
+const EMPTY_LISTS: Readonly<Record<string, Json>> = {
+  "resources/list": { resources: [] },
+  "resources/templates/list": { resourceTemplates: [] },
+  "prompts/list": { prompts: [] },
+};
+
+/** Under an allow list: the answer to a request the proxy must not forward, or undefined when the
+ *  request may go to the server. `blocked` names what was refused, for the log. */
+export function gate(
+  m: Json,
+  allow: ReadonlySet<string>,
+): { response: Json; blocked?: string } | undefined {
+  if (m.id === undefined || typeof m.method !== "string") return undefined;
+  if (m.method === "tools/call") {
+    const name = String((m.params as Json | undefined)?.name ?? "");
+    return allow.has(name) ? undefined : { response: refusal(m.id, name), blocked: name };
+  }
+  const empty = EMPTY_LISTS[m.method];
+  if (empty) return { response: { jsonrpc: "2.0", id: m.id, result: empty } };
+  if (!m.method.startsWith("resources/") && !m.method.startsWith("prompts/")) return undefined;
+  const error = { code: -32601, message: `Method not found: ${m.method}` };
+  return { response: { jsonrpc: "2.0", id: m.id, error }, blocked: `<${m.method}>` };
+}
+
 function main(): void {
   const log = process.env.TAP_LOG ?? "tap.jsonl";
+  const allow = parseAllow(process.env.TAP_ALLOW);
   const server = JSON.parse(process.env.TAP_SERVER ?? "[]") as string[];
   const vault = process.env.TAP_VAULT ?? "";
   const hook = process.env.TAP_HOOK ? (JSON.parse(process.env.TAP_HOOK) as HookSpec) : undefined;
@@ -121,6 +176,12 @@ function main(): void {
     if (raw) emit({ dir: "raw-c2s", line: line.slice(0, 700) });
     try {
       const m = JSON.parse(line) as Json;
+      const refused = allow ? gate(m, allow) : undefined;
+      if (refused) {
+        if (refused.blocked) emit({ dir: "blocked", tool: refused.blocked, method: m.method });
+        process.stdout.write(`${JSON.stringify(refused.response)}\n`);
+        return;
+      }
       if (m.method === "initialize") {
         emit({
           dir: "c2s",
@@ -140,14 +201,21 @@ function main(): void {
   });
   process.stdin.on("end", () => child.stdin?.end());
 
-  createInterface({ input: child.stdout as NodeJS.ReadableStream }).on("line", (line) => {
+  createInterface({ input: child.stdout as NodeJS.ReadableStream }).on("line", (received) => {
+    let line = received;
     if (raw) emit({ dir: "raw-s2c", line: line.slice(0, 700) });
     try {
       const m = JSON.parse(line) as Json;
       const p = m.id !== undefined ? pending.get(m.id as string | number) : undefined;
       if (p) {
         pending.delete(m.id as string | number);
+        if (allow !== undefined && p.tool === "<tools/list>" && m.result !== undefined) {
+          m.result = filterToolsList(m.result as Json, allow);
+          line = JSON.stringify(m);
+        }
         const result = (m.result ?? {}) as Json;
+        const listed =
+          allow !== undefined && p.tool === "<tools/list>" && Array.isArray(result.tools);
         const failed = result.isError === true || m.error !== undefined;
         const sc = result.structuredContent as Json | undefined;
         const text = JSON.stringify(result.content ?? "");
@@ -156,6 +224,7 @@ function main(): void {
           tool: p.tool,
           via: p.via,
           toolCount: Array.isArray(result.tools) ? result.tools.length : undefined,
+          toolNames: listed ? (result.tools as Json[]).map((t) => String(t.name)) : undefined,
           args: p.args,
           ms: Date.now() - p.sent,
           isError: failed,

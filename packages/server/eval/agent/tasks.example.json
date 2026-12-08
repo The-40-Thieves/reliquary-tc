@@ -1,0 +1,20 @@
+[
+  {
+    "id": "example-lighthouse-keeper",
+    "question": "In the fictional vault, who kept the lighthouse at Sable Point in the note about the 1911 storm?",
+    "answer": { "allOf": ["Marit Olsen"] },
+    "sources": ["notes/Sable Point storm of 1911.md"]
+  },
+  {
+    "id": "example-two-hop",
+    "question": "Which note does the note on spaced repetition link to for its definition of a retrieval cue, and what year does that note give?",
+    "answer": { "allOf": ["1987"], "anyOf": ["Retrieval cues", "retrieval cue note"] },
+    "sources": ["notes/Spaced repetition.md", "notes/Retrieval cues.md"]
+  },
+  {
+    "id": "example-count",
+    "question": "How many principles does the fictional note on tidy workshops list?",
+    "answer": { "anyOf": ["seven", "7"] },
+    "sources": ["notes/Tidy workshops.md"]
+  }
+]

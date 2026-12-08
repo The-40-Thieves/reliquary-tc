@@ -1,0 +1,14 @@
+{
+  "model": "sonnet",
+  "arms": ["control", "grep", "graph"],
+  "primaryContrast": { "metric": "success", "arm": "graph", "baseline": "grep" },
+  "repetitions": 1,
+  "capUsd": 60,
+  "maxTrialUsd": 0.25,
+  "overshootReserveUsd": 1,
+  "timeoutS": 240,
+  "seed": 20261208,
+  "sharedTools": [],
+  "leakage": { "maxControlSuccessRate": 0.1 },
+  "minTasks": 30
+}
