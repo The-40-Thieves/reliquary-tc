@@ -507,6 +507,7 @@ Generated (`bun run docgen:render`); do not hand-edit the region between the mar
 | Key | Type | Default | Required | Description |
 |---|---|---|---|---|
 | `tools.defaults.responseFormat` | `enum(concise\|detailed)` | `"detailed"` |  | Default response_format for a tool call that sets neither `response_format` nor the legacy `verbosity` alias. Shipped default "detailed" (unchanged output); set "concise" once to cut the output of every tool that supports response_format, without each agent passing the parameter. It is also the only selector for MCP resources/read, which takes no parameters (concise returns the note body without its frontmatter). |
+| `tools.defaults.timezone` | `string` | `"UTC"` |  | IANA time zone (for example "Europe/Berlin") in which a time phrase is read when a tool call names no `timezone` of its own: today the `as_of` phrase on get_entity and query_entity_graph ("last week", "yesterday", "March 2026"). Shipped default "UTC". It changes where a named day, month or year begins and ends, never a numeric timestamp. |
 
 ### `toolVisibility` {#toolvisibility}
 

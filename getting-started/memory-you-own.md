@@ -110,7 +110,7 @@ vault to leave it out: the note then lists current facts only, search stops retu
 and `get_entity` with an earlier `as_of` still returns it. Existing notes pick this up on their next
 write.
 
-`get_entity` and `query_entity_graph` both take an `as_of` (epoch ms; default now) and return only
+`get_entity` and `query_entity_graph` both take an `as_of` (epoch ms or a phrase; default now) and return only
 the observations valid at that instant — `valid_from <= as_of` and (`valid_to` unset or `as_of &lt;
 valid_to`). An `as_of` in the PAST excludes any observation added after that instant, even one
 that is still open today. Querying the same entity above at two points in time (real output):
@@ -140,6 +140,35 @@ that is still open today. Querying the same entity above at two points in time (
 `query_entity_graph` filters every node's observations the same way, so a graph traversal answers
 "what did we believe as_of D" identically to a direct `get_entity` call on each node it passes
 through.
+
+`as_of` also takes a phrase, so a client does not have to do the date arithmetic: `"last week"`,
+`"yesterday"`, `"3 days ago"`, `"last month"`, `"March 2026"`, `"2026-05-05"`, `"before June"`. A
+phrase resolves to the **end** of the range it names, capped at now: `"last month"` reads what was
+believed when last month closed, and `"this month"` reads now. The response says what the phrase
+resolved to, in both response formats:
+
+```json
+// get_entity { vault, entity_id, as_of: "yesterday", timezone: "Europe/Berlin" }
+{
+  "as_of": 1781474399999,
+  "as_of_resolved": {
+    "as_of": 1781474399999,
+    "start": 1781388000000,
+    "end": 1781474399999,
+    "timezone": "Europe/Berlin"
+  }
+}
+```
+
+- Days, months and years begin and end in the call's `timezone` (an IANA name), else in
+  `tools.defaults.timezone`, else in UTC. A numeric `as_of` is an instant and no zone changes it.
+- `"last week"` and `"this week"` are rolling 7-day windows, not calendar weeks; `"N days ago"`
+  names a one-day window centred on that instant, so it resolves half a day after it (weeks and
+  months likewise, by half the unit).
+- An open-ended phrase (`"since March"`, `"after 2026-01-01"`, `"from last week"`) names no end and
+  is refused with `invalid_input` (`details.reason: "open_ended"`). A phrase the parser does not
+  recognise is refused the same way (`"unparseable"`), as is an unknown zone
+  (`"unknown_timezone"`). None of them falls back to now.
 
 ## The ACL/audit pipeline these writes go through {#the-aclaudit-pipeline-these-writes-go-through}
 

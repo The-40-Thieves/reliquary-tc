@@ -207,7 +207,8 @@ until this generator existed, by which point five entire defaulted blocks had go
   },
   "tools": {
     "defaults": {
-      "responseFormat": "detailed"
+      "responseFormat": "detailed",
+      "timezone": "UTC"
     }
   },
   "uri": {
@@ -676,6 +677,7 @@ Derived edges added to the `vault_edges` graph beyond authored wikilinks, so a m
 | `toolFacade.explainAutoMode` | `false` | Deprecated with `auto`. Only used when `mode` is `auto`: log one structured explain line per resolution and return it as the `explanation` field of `server_health`'s `toolFacade` block. Observability only; the chosen mode is unchanged. |
 | `toolFacade.openaiMentions` | `false` | Lets ChatGPT's @-mention picker search the vault. When `true`, the server advertises an `openai/mentions` capability naming the `search_mentions` tool, and lists that tool directly on the `triad` and `domain` surfaces. `search_mentions` is read-only and returns `resource_link` items for notes the caller may read, skipping Obsidian's Excluded files. The tool is registered either way, so the `flat` listing includes it regardless; with `false` the capability and the `triad` and `domain` listings are unchanged. |
 | `tools.defaults.responseFormat` | `detailed` | The `response_format` a tool call gets when it sets neither `response_format` nor the legacy `verbosity` alias. `detailed` is the full payload (unchanged output); `concise` returns only the high-signal fields of every tool that supports `response_format` (see [Response format](/tools/#response-format), which lists the covered and exempt tools). It is also the only selector for MCP `resources/read`, which takes no parameters (concise returns the note body without its frontmatter). Errors and safety warnings are never trimmed. |
+| `tools.defaults.timezone` | `UTC` | IANA time zone (for example `Europe/Berlin`) in which a time phrase is read when the call names no `timezone` of its own. Today that is the `as_of` phrase on `get_entity` and `query_entity_graph` (`"last week"`, `"yesterday"`, `"March 2026"`): the zone decides where a named day, month or year begins and ends. A numeric timestamp is never shifted. A name the runtime does not know is refused at startup. |
 | `toolVisibility.allowed` | *(optional)* | Name allowlist for `tools/list` (absent = all; `[]` = none). |
 | `toolVisibility.hidden` / `hiddenTags` | `[]` | Drop from `tools/list` but keep callable (lean surface, not a security boundary). Tags are the fixed vocabulary in [Tool tags](/tools/#tool-tags), e.g. `destructive`, `bulk`, `external-network`. |
 | `toolVisibility.disabled` / `disabledTags` | `[]` | Drop from the list **and** reject at dispatch. Same tag vocabulary. |

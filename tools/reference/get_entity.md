@@ -39,7 +39,8 @@ No human confirmation is required to call this tool.
 | `type` | `string` |  | — | — |
 | `name` | `string` |  | — | — |
 | `include_retired` | `boolean` |  | `false` | — |
-| `as_of` | `integer` |  | — | range ≥ 0 |
+| `as_of` | `integer \| string` |  | — | — |
+| `timezone` | `string` |  | — | IANA time zone a phrase as_of is read in, for example Europe/Berlin. When omitted, the server's tools.defaults.timezone applies (shipped default UTC). It does not change a numeric as_of. length 1–64 |
 | `response_format` | `enum` |  | — | concise returns only the high-signal fields; detailed (the shipped default) returns the full payload. Errors and safety warnings are never trimmed. When omitted, the server's tools.defaults.responseFormat applies. One of: `"concise"`, `"detailed"` |
 | `verbosity` | `enum` |  | — | Legacy alias for response_format: terse = concise, full = detailed. One of: `"full"`, `"terse"` |
 
@@ -68,6 +69,11 @@ No human confirmation is required to call this tool.
 | `created_at` | `number` |  | — |
 | `updated_at` | `number` |  | — |
 | `as_of` | `number` |  | — |
+| `as_of_resolved` | `object` |  | — |
+| `as_of_resolved.as_of` | `number` | with parent | — |
+| `as_of_resolved.start` | `number` | with parent | — |
+| `as_of_resolved.end` | `number` | with parent | — |
+| `as_of_resolved.timezone` | `string` | with parent | — |
 
 ## Related tools {#related-tools}
 
