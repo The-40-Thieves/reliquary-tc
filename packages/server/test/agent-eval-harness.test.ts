@@ -125,6 +125,8 @@ describe("agent eval: tasks and config", () => {
     expect(checkAnswer(task, "ANSWER: never colour-1").pass).toBe(false);
     expect(checkAnswer(task, "ANSWER: colour-1, not colour-9").pass).toBe(true);
     expect(checkAnswer(task, "ANSWER: not colour-9 but colour-1").pass).toBe(true);
+    expect(checkAnswer(task, "ANSWER: (not colour-1)").pass).toBe(false);
+    expect(checkAnswer(task, "ANSWER: piano colour-1").pass).toBe(true);
   });
 
   it("refuses a task whose question contains its own answer", () => {

@@ -38,8 +38,17 @@ function answerLine(finalText: string): string {
   return i < 0 ? finalText : finalText.slice(i + "ANSWER:".length);
 }
 
-/** A negation that ends the text: the phrase that follows it is being denied, not given. */
-const NEGATED_BEFORE = /(?:\bnot|\bno|\bnever|n't|n\u2019t)\s*$/;
+const NEGATORS = ["not", "no", "never"];
+const isWordChar = (c: string): boolean => (c >= "a" && c <= "z") || (c >= "0" && c <= "9");
+
+/** Whether `text` ends in a negation, so the phrase that follows it is being denied, not given. */
+function endsNegated(text: string): boolean {
+  const before = text.trimEnd();
+  if (before.endsWith("n't") || before.endsWith("n\u2019t")) return true;
+  return NEGATORS.some(
+    (w) => before.endsWith(w) && !isWordChar(before.charAt(before.length - w.length - 1)),
+  );
+}
 
 /** Whether `got` gives `phrase` at least once without a negation directly before it. A narrow
  *  check: "not teal" does not give "teal", "teal, not blue" does. It reads no further than that. */
@@ -47,7 +56,7 @@ function affirms(got: string, phrase: string): boolean {
   const want = norm(phrase);
   if (want === "") return true;
   for (let at = got.indexOf(want); at >= 0; at = got.indexOf(want, at + 1))
-    if (!NEGATED_BEFORE.test(got.slice(0, at))) return true;
+    if (!endsNegated(got.slice(0, at))) return true;
   return false;
 }
 
