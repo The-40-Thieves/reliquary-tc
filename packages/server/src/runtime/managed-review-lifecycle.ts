@@ -20,7 +20,9 @@ export function startManagedReviewLifecycle(
 ) {
   let cause: ReviewInvalidationCause = "startup_recovery";
   if (metrics)
-    observeReviewAudit(db, (event, previous) => metrics.auditEvent(event, previous, cause));
+    observeReviewAudit(db, (event, previous) => {
+      metrics.auditEvent(event, previous, cause);
+    });
   initializeManagedReviewAudit(db, root, now());
   cause = "request";
   /** Names why the store is being asked, for the invalidations it commits meanwhile. */

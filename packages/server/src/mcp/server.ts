@@ -13,6 +13,7 @@ import {
 import { err, type ToolResult } from "@the-40-thieves/reliquary-tc-shared";
 import type { ElicitCodec } from "../elicit-request-state";
 import { recordHitlAnswer } from "../hitl-telemetry";
+import type { ManagedReviewMetrics } from "../metrics/managed-review-metrics";
 import { extractTraceCarrier } from "../otel/propagation";
 import type { JobQueue } from "../scheduler/job-queue";
 import type { ResponseFormat } from "../util/response-format";
@@ -162,7 +163,7 @@ export interface McpServerOptions {
   /** Only consulted when `facadeMode` is "auto"; merged over facade-auto.ts's built-in table. */
   autoClients?: Readonly<Record<string, FacadeMode>>;
   /** Told when a review link prompt is sent or withheld. Observation only; a throw is dropped. */
-  onReviewLinkPrompt?: (outcome: "sent" | "withheld") => void;
+  onReviewLinkPrompt?: ManagedReviewMetrics["linkPrompt"];
   /** `toolFacade.explainAutoMode`: record + log why "auto" chose what it chose (observability only). */
   explainAutoMode?: boolean;
   /** `toolFacade.outputSchema`: "omit" drops `outputSchema` from every tool tools/list advertises

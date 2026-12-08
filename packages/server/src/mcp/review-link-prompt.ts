@@ -7,6 +7,7 @@ import {
   inputRequired,
 } from "@modelcontextprotocol/server";
 import type { ErrorJSON } from "@the-40-thieves/reliquary-tc-shared";
+import type { ManagedReviewMetrics } from "../metrics/managed-review-metrics";
 import type { ApprovalUnavailable } from "./elicit-command";
 import {
   type resolveElicitConfirmation,
@@ -82,7 +83,7 @@ export function reviewLinkResult(
   ctx: CallerContext,
   confirmation: LinkConfirmation | undefined,
   unavailable: ApprovalUnavailable | undefined,
-  observe?: (outcome: "sent" | "withheld") => void,
+  observe?: ManagedReviewMetrics["linkPrompt"],
 ) {
   if (error.code !== "elicit_required" || ctx.reviewLinkPrompt !== true) return undefined;
   const link = reviewLinkOf(error.details);

@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 // Managed review on the operator's Prometheus exposition: what is counted, that the labels carry
 // nothing about a vault, note or person, that no MCP caller can read it, and that counting never
 // changes or fails the review it observes.
@@ -29,7 +30,7 @@ import { decline } from "./managed-review-status-fixture";
 
 const FAMILY = "reliquary_tc_managed_review_";
 const OFF = { ...ON, marker: undefined };
-const SECRET = "test-only-secret-not-a-real-credential-0123456789";
+const SECRET = randomBytes(32).toString("hex");
 const SAMPLE = /^reliquary_tc_managed_review_[a-z_]+\{(event|cause|outcome|state)="[a-z_]+"\} \d+$/;
 
 afterEach(() => vi.useRealTimers());

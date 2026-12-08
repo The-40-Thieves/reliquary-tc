@@ -19,18 +19,22 @@ export type ReviewAdmissionOutcome =
 export type ReviewLinkPromptOutcome = "sent" | "withheld";
 
 type OpenState = "undecided" | "approved" | "executing";
-const OPEN_STATE: Partial<Record<ReviewAuditEvent, OpenState>> = {
-  requested: "undecided",
-  approved: "approved",
-  execution_started: "executing",
-};
+const OPEN_STATE = new Map<ReviewAuditEvent, OpenState>([
+  ["requested", "undecided"],
+  ["approved", "approved"],
+  ["execution_started", "executing"],
+]);
 
 export class ManagedReviewMetrics {
   private readonly events: Counter<string>;
   private readonly invalidations: Counter<string>;
   private readonly admissions: Counter<string>;
   private readonly linkPrompts: Counter<string>;
-  private readonly open: Record<OpenState, number> = { undecided: 0, approved: 0, executing: 0 };
+  private readonly open = new Map<OpenState, number>([
+    ["undecided", 0],
+    ["approved", 0],
+    ["executing", 0],
+  ]);
   private serviceOpen: (() => boolean) | undefined;
 
   constructor(registers: Registry[]) {
@@ -69,7 +73,7 @@ export class ManagedReviewMetrics {
       collect() {
         this.reset();
         if (service() === undefined) return;
-        for (const state of Object.keys(open) as OpenState[]) this.set({ state }, open[state]);
+        for (const [state, count] of open) this.set({ state }, count);
       },
     });
     // Labelled, so the family has no sample at all until a service is bound.
@@ -96,10 +100,10 @@ export class ManagedReviewMetrics {
   ): void {
     this.events.inc({ event });
     if (event === "invalidated") this.invalidations.inc({ cause });
-    const left = previous && OPEN_STATE[previous];
-    if (left) this.open[left] = Math.max(0, this.open[left] - 1);
-    const entered = OPEN_STATE[event];
-    if (entered) this.open[entered] += 1;
+    const left = previous && OPEN_STATE.get(previous);
+    if (left) this.open.set(left, Math.max(0, (this.open.get(left) ?? 0) - 1));
+    const entered = OPEN_STATE.get(event);
+    if (entered) this.open.set(entered, (this.open.get(entered) ?? 0) + 1);
   }
 
   admission(outcome: ReviewAdmissionOutcome): void {
