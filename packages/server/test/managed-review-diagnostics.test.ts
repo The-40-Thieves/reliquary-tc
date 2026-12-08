@@ -1,6 +1,8 @@
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { type ServerConfig, ServerConfigSchema } from "@the-40-thieves/reliquary-tc-shared";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { createIsolatedHome } from "../scripts/lib/isolated-home.mjs";
 import { finalizeConfig } from "../src/config/load";
 import {
   managedReviewStartupWarnings,
@@ -8,20 +10,21 @@ import {
   managedReviewTemplateWarnings,
   warnManagedReviewConfig,
 } from "../src/runtime/managed-review-diagnostics";
-import { buildServerRuntime } from "../src/runtime/server-runtime";
+import { runBunSync } from "./spawn-cli";
+import { stallTimeout } from "./stall-timeouts";
 
 const MARKER = "the deployment marker RELIQUARY_TC_MANAGED_REVIEW_DEPLOYMENT=1";
 const ROOT_KEY = "the root key managedReview.enabled";
 const VAULT_KEY = "a vault key vaults[].managedReview.enabled";
 
 function switched(global: boolean, vault: boolean): ServerConfig {
-  return ServerConfigSchema.parse({
-    managedReview: { enabled: global },
-    vaults: [
-      { id: "main", path: "/v", managedReview: { enabled: vault } },
-      { id: "other", path: "/w" },
-    ],
+  const cfg = ServerConfigSchema.parse({
+    vaults: ["main", "other"].map((id) => ({ id, path: `/${id}` })),
   });
+  cfg.managedReview.enabled = global;
+  const first = cfg.vaults[0];
+  if (first && vault) first.managedReview = { enabled: true };
+  return cfg;
 }
 
 function template(): ServerConfig {
@@ -139,8 +142,6 @@ describe("managed deployment template diagnostics", () => {
 });
 
 describe("managed review startup notices", () => {
-  afterEach(() => vi.unstubAllEnvs());
-
   it("says nothing about template settings for an unmarked deployment", () => {
     const ordinary = ServerConfigSchema.parse({
       vaults: [{ id: "ordinary", path: "." }],
@@ -164,33 +165,41 @@ describe("managed review startup notices", () => {
     expect(marked[0]).toContain("trustedProxies");
   });
 
-  it("leaves an ordinary runtime start silent and otherwise unchanged", async () => {
-    vi.stubEnv("RELIQUARY_TC_MANAGED_REVIEW_DEPLOYMENT", "");
-    const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
-    try {
-      const ordinary = ServerConfigSchema.parse({ vaults: [] });
-      await expect(buildServerRuntime(ordinary, undefined)).rejects.toThrow(
-        "config.vaults must contain at least one vault",
-      );
-      expect(stderr.mock.calls.flat().join("")).not.toContain("managed review");
-    } finally {
-      stderr.mockRestore();
-    }
+  it("prints one prefixed line per finding", () => {
+    const write = vi.fn();
+    warnManagedReviewConfig(switched(true, true), undefined, write);
+    expect(write.mock.calls).toEqual([
+      [`reliquary-tc: managed review is off: missing ${MARKER}\n`],
+    ]);
   });
 
-  it("warns at the real runtime entry when a key is set without the marker", async () => {
-    vi.stubEnv("RELIQUARY_TC_MANAGED_REVIEW_DEPLOYMENT", "");
-    const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+  it("warns at the real serve entry, and changes no refusal", {
+    timeout: stallTimeout(60_000),
+  }, () => {
+    const home = createIsolatedHome("managed-review-serve-");
     try {
-      const cfg = ServerConfigSchema.parse({ managedReview: { enabled: true }, vaults: [] });
-      await expect(buildServerRuntime(cfg, undefined)).rejects.toThrow(
-        "config.vaults must contain at least one vault",
-      );
-      const printed = stderr.mock.calls.flat().join("");
-      expect(printed).toContain("reliquary-tc: managed review is off");
-      expect(printed).toContain(MARKER);
+      const configPath = join(home.root, "config.json");
+      const vault = join(home.root, "vault");
+      mkdirSync(vault);
+      const config = {
+        managedReview: { enabled: true },
+        vaults: [{ id: "managed", path: vault }],
+        cacheDir: join(home.root, "cache"),
+      };
+      writeFileSync(configPath, JSON.stringify(config));
+      const run = runBunSync(["src/cli.ts", "serve", configPath], {
+        cwd: resolve(import.meta.dirname, ".."),
+        env: {
+          ...home.env,
+          RELIQUARY_TC_MANAGED_REVIEW_DEPLOYMENT: "1",
+          RELIQUARY_TC_NO_AUTO_SETUP: "1",
+        },
+      });
+      expect(run.code).not.toBe(0);
+      expect(run.stderr).toContain(`reliquary-tc: managed review is off: missing ${VAULT_KEY}`);
+      expect(run.stderr).toContain("managed review deployment: incompatible securityProfile");
     } finally {
-      stderr.mockRestore();
+      home.cleanup();
     }
   });
 });

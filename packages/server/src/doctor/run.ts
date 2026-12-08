@@ -63,6 +63,7 @@ import { type FamilyRevocationsView, familyRevocationsCheck } from "./family-rev
 // THE-1108: sessions.liveness lives in its own module, same reasoning as capture-location above —
 // its own probe shape that no other check needs.
 import { type HitlConfirmationsView, hitlConfirmationsCheck } from "./hitl-confirmations";
+import { type ManagedReviewDoctorView, managedReviewCheck } from "./managed-review";
 import { memoryPressureCheck } from "./memory-pressure";
 import { type MemoryReadAclView, memoryReadAclCheck } from "./memory-read-acl";
 import { type PlainHttpView, plainHttpCheck } from "./plain-http";
@@ -189,6 +190,7 @@ export interface DoctorConfigView {
    *  same reasoning as derivedTables above. */
   sessions?: SessionLivenessView;
   hitlConfirmations?: HitlConfirmationsView;
+  managedReview?: ManagedReviewDoctorView;
   familyRevocations?: FamilyRevocationsView;
   memoryReadAcl?: MemoryReadAclView;
   pathGlobs?: DeadPathGlobsView;
@@ -310,6 +312,7 @@ export async function assembleDoctorReport(opts: AssembleOptions): Promise<Docto
   // THE-1108: sessions.liveness — same optional-view reasoning as derivedTables above.
   if (config.sessions) checks.push(sessionLivenessCheck(config.sessions));
   if (config.hitlConfirmations) checks.push(hitlConfirmationsCheck(config.hitlConfirmations));
+  if (config.managedReview) checks.push(managedReviewCheck(config.managedReview));
   if (config.familyRevocations) checks.push(familyRevocationsCheck(config.familyRevocations));
   if (config.memoryReadAcl) checks.push(memoryReadAclCheck(config.memoryReadAcl));
   if (config.pathGlobs) checks.push(deadPathGlobsCheck(config.pathGlobs));

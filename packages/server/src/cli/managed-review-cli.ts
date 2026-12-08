@@ -7,6 +7,6 @@ export function assertManagedReviewCliCommand(
 ): void {
   if (!mode) return;
   if (mode !== "1") throw new Error("managed review deployment: incompatible deployment mode");
-  if (["serve", "auth", "version", "help", "error"].includes(command)) return;
+  if (["serve", "auth", "doctor", "version", "help", "error"].includes(command)) return;
   throw new Error("managed review deployment: unsupported CLI command");
 }

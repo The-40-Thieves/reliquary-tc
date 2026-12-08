@@ -1,0 +1,4 @@
+---
+type: Added
+---
+- **Managed review reports a half-set configuration instead of staying silently off.** Managed review needs three switches: the `RELIQUARY_TC_MANAGED_REVIEW_DEPLOYMENT=1` marker, the root `managedReview.enabled` key and the vault's `managedReview.enabled` key. When at least one is set and another is missing, startup now prints one line naming the missing ones; the feature stays off exactly as before, and a deployment that sets none prints nothing. A marked deployment also warns, without refusing to start, when `transports.http.allowedHosts` does not include the issuer host, when `transports.http.trustedProxies` names no reverse proxy, and when `writes.requireCas` is turned off. `reliquary-tc doctor` has a new `managedReview.config` check with the same findings and is now permitted in the marked deployment. The example managed configuration gains a `trustedProxies` placeholder (`192.0.2.1`) to replace with the reverse proxy's address.
