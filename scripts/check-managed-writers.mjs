@@ -38,6 +38,8 @@ const SOURCE_DIR = "packages/server/src";
 const SOURCE_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".cjs"];
 /** The repository scan must see at least this much, or it is scanning the wrong thing. */
 const REPO_FLOORS = { files: 400, sites: 100 };
+// The least any scan may see: an empty scan is a broken scan, not a clean one.
+const MIN_FLOORS = { files: 1, sites: 1 };
 const GUARD = "requireManagedWriteOwnership";
 
 export const CLASSES = {
@@ -148,7 +150,7 @@ function summarise(scan, groups, entries) {
  * Compare a scan with an inventory. `floors` is the least a scan may see; the defaults refuse an
  * empty scan, and the repository run raises them (REPO_FLOORS).
  */
-export function compareInventory(scan, inventory, floors = { files: 1, sites: 1 }) {
+export function compareInventory(scan, inventory, floors = MIN_FLOORS) {
   const entries = Array.isArray(inventory.sites) ? inventory.sites : [];
   const groups = groupSites(scan.sites);
   const guardKeys = new Set(
