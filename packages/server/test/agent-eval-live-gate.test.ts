@@ -242,6 +242,21 @@ describe("agent eval: the live client, with the process spawn replaced", () => {
     ]);
   });
 
+  it("counts a forwarded call that never got an answer", () => {
+    const tap = [
+      { t: 1, dir: "sent", tool: "search_text" },
+      { t: 2, dir: "s2c", tool: "search_text", isError: false },
+      { t: 3, dir: "sent", tool: "search_text" },
+      { t: 4, dir: "sent", tool: "search_regex" },
+    ];
+    const out = outcomeFromClient({ raw: "", exit: null, timedOut: true }, tap);
+    expect(out.toolCalls).toEqual([
+      { tool: "search_text", isError: false },
+      { tool: "search_text", isError: true, unanswered: true },
+      { tool: "search_regex", isError: true, unanswered: true },
+    ]);
+  });
+
   it("marks the cost unknown when the client printed no result", () => {
     const out = outcomeFromClient({ raw: "", exit: null, timedOut: true }, []);
     expect(out.costKnown).toBe(false);

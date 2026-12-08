@@ -11,7 +11,7 @@ import { type FakeProfile, makeFakeClient } from "../eval/agent/fake-client";
 import { chargedUsd, computeCost, PRICE_TABLE, priceFor } from "../eval/agent/pricing";
 import { renderTable, summarize } from "../eval/agent/report";
 import { runTrials } from "../eval/agent/runner";
-import { acquireRunLock, loadRecords, pendingTrials, trialId } from "../eval/agent/store";
+import { acquireRunLock, loadRecords, lostUsd, pendingTrials, trialId } from "../eval/agent/store";
 import { type AgentTask, checkAnswer, parseTasks, promptLeaks } from "../eval/agent/tasks";
 import { makeTempDir, rmTemp } from "./tmp";
 
@@ -116,6 +116,15 @@ describe("agent eval: tasks and config", () => {
     expect(checkAnswer(task, "maybe colour-9\nANSWER: Colour-1").pass).toBe(true);
     expect(checkAnswer(task, "colour-1 was a guess\nANSWER: unknown").pass).toBe(false);
     expect(checkAnswer(task, "").pass).toBe(false);
+  });
+
+  it("does not count an accepted phrase the answer negates", () => {
+    const task = TASKS[0] as AgentTask;
+    expect(checkAnswer(task, "ANSWER: not colour-1").pass).toBe(false);
+    expect(checkAnswer(task, "ANSWER: it isn't colour-1").pass).toBe(false);
+    expect(checkAnswer(task, "ANSWER: never colour-1").pass).toBe(false);
+    expect(checkAnswer(task, "ANSWER: colour-1, not colour-9").pass).toBe(true);
+    expect(checkAnswer(task, "ANSWER: not colour-9 but colour-1").pass).toBe(true);
   });
 
   it("refuses a task whose question contains its own answer", () => {
@@ -455,6 +464,24 @@ describe("agent eval: report", () => {
     });
     return runDir;
   };
+
+  it("counts the charge for an attempt that left no record in the report's total", () => {
+    const runDir = tempRun();
+    const boom = makeFakeClient({
+      ...PROFILE,
+      costUsd: 0.1,
+      onCall: (n) => {
+        if (n === 3) throw new Error("killed mid-trial");
+      },
+    });
+    const opts = { runDir, config: config(), tasks: TASKS, log: () => {} };
+    expect(() => runTrials({ ...opts, client: boom })).toThrow(/killed mid-trial/);
+    runTrials({ ...opts, client: makeFakeClient({ ...PROFILE, costUsd: 0.1 }) });
+    const s = summarize(loadRecords(runDir), config(), TASKS, lostUsd(runDir));
+    expect(s.lostAttemptsUsd).toBeCloseTo(0.25, 10);
+    expect(s.chargedUsd).toBeCloseTo(18 * 0.1 + 0.25, 10);
+    expect(renderTable(s)).toMatch(/0\.25 USD for attempts that left no record/);
+  });
 
   it("reports per-arm outcomes and marks the declared contrast as primary", () => {
     const s = summarize(loadRecords(run(PROFILE)), config(), TASKS);
