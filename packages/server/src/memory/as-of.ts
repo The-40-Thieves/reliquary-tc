@@ -69,15 +69,16 @@ function zoneFormatter(timeZone: string): Intl.DateTimeFormat | undefined {
 
 /** The zone's offset from UTC at an instant, in ms (positive east of Greenwich). */
 function offsetAt(zone: Intl.DateTimeFormat, atMs: number): number {
-  const p: Record<string, number> = {};
-  for (const part of zone.formatToParts(atMs)) p[part.type] = Number(part.value);
+  const parts = zone.formatToParts(atMs);
+  const part = (type: Intl.DateTimeFormatPartTypes): number =>
+    Number(parts.find((x) => x.type === type)?.value ?? 0);
   const wall = Date.UTC(
-    p.year ?? 1970,
-    (p.month ?? 1) - 1,
-    p.day ?? 1,
-    p.hour ?? 0,
-    p.minute ?? 0,
-    p.second ?? 0,
+    part("year"),
+    part("month") - 1,
+    part("day"),
+    part("hour"),
+    part("minute"),
+    part("second"),
   );
   return wall - Math.floor(atMs / 1000) * 1000;
 }
@@ -120,6 +121,12 @@ function monthAndYear(words: readonly string[]): boolean {
   return words.length <= 2 && MONTH.test(month) && (year === undefined || YEAR.test(year));
 }
 
+/** Whether an ISO day names a real date: "2026-02-31" would otherwise roll over into March. */
+function realDay(isoDay: string): boolean {
+  const at = new Date(`${isoDay}T00:00:00Z`);
+  return !Number.isNaN(at.getTime()) && at.toISOString().startsWith(isoDay);
+}
+
 /** Whether the parser reads all of `text` (lower case, single spaces), not just a part of it. */
 function readInFull(text: string): boolean {
   if (RELATIVE.test(text)) return true;
@@ -128,7 +135,8 @@ function readInFull(text: string): boolean {
   if (PART_OF_MONTH.test(first)) return monthAndYear(words.slice(1));
   const rest = CLOSED_PREP.test(first) ? words.slice(1) : words;
   const [only = ""] = rest;
-  if (rest.length === 1 && (ISO_DAY.test(only) || YEAR.test(only))) return true;
+  if (rest.length === 1 && ISO_DAY.test(only)) return realDay(only);
+  if (rest.length === 1 && YEAR.test(only)) return true;
   return monthAndYear(rest);
 }
 
