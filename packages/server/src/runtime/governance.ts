@@ -16,6 +16,7 @@ import type { RegistryOptions } from "../mcp/registry/types";
 import type { MetricsRecorder } from "../metrics/registry";
 import type { MorgianaEmitter } from "../morgiana/emitter";
 import type { OtelDetail } from "../otel/dispatch-spans";
+import { provenanceSinkFor } from "../provenance/author-guard";
 import { ProvenanceRecorder } from "../provenance/recorder";
 import { ProvenanceStamper, type StampConfig } from "../provenance/stamp";
 import type { RateLimitBackend, RateLimitFailurePolicy } from "../ratelimit/backend";
@@ -154,7 +155,8 @@ export function wireGovernance(deps: GovernanceDeps): Governance {
         })
       : undefined;
   const registry = new ToolRegistry({
-    ...(provenance ? { provenance } : {}),
+    // `provenance.stamp.oneAuthorPerNote` puts the author guard in front of the recorder's begin.
+    ...(provenance ? { provenance: provenanceSinkFor(provenance, stamp) } : {}),
     conventions: conventionsChecker(vaultRegistry),
     maxResponseBytes: deps.maxResponseBytes,
     idempotencyTtlSeconds: deps.idempotencyTtlSeconds,

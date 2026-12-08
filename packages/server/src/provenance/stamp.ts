@@ -13,6 +13,7 @@
 import type { Database } from "../db/types";
 import type { CallerContext } from "../mcp/registry/types";
 import { parseNote, serializeNote } from "../vault/frontmatter";
+import { attributionFields, oneLine } from "./attribution";
 import { digestUnder } from "./digest";
 import { verifiedPrincipalOf } from "./recorder";
 import { readHeadRow } from "./store";
@@ -22,6 +23,10 @@ export interface StampConfig {
   gitTrailers: boolean;
   frontmatter: boolean;
   frontmatterKey: string;
+  /** `provenance.stamp.attribution`: add the attribution fields (attribution.ts) to the stamp. */
+  attribution?: boolean;
+  /** `provenance.stamp.oneAuthorPerNote`: read by author-guard.ts, not by the stamper. */
+  oneAuthorPerNote?: boolean;
 }
 
 /** Newest records read when matching a commit to the writes in it; older ones are out of scope. */
@@ -33,18 +38,6 @@ export const MAX_TRAILER_VALUES = 10;
 // be able to forge one under either spelling.
 const RESERVED = /^(?:Reliquary|Obsidian)-TC-[A-Za-z0-9-]*[ \t]*:/i;
 const SHA256 = /^[0-9a-f]{64}$/;
-// Control characters, plus the Unicode line/paragraph separators some renderers break lines on.
-// biome-ignore lint/suspicious/noControlCharactersInRegex: stripping control characters is the point
-const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g;
-
-/** One line, no control characters, bounded: a client-supplied value must not be able to end its
- *  own trailer line and start another (`model: "x\nSigned-off-by: ..."`). Undefined when nothing
- *  usable is left. */
-function oneLine(v: string | undefined, max = 200): string | undefined {
-  if (v === undefined) return undefined;
-  const t = v.replace(CONTROL, " ").trim();
-  return t.length > 0 ? t.slice(0, max) : undefined;
-}
 
 /**
  * Add the stamp to the content of a note that is being CREATED. Every other key keeps its exact
@@ -161,6 +154,7 @@ export class ProvenanceStamper {
         principal: oneLine(verifiedPrincipalOf(ctx)) ?? "unverified",
         ...(model !== undefined ? { model_self_reported: model } : {}),
         seq: this.expectedSeq(vaultId),
+        ...(this.opts.config.attribution === true ? attributionFields(ctx) : {}),
       });
     } catch (e) {
       this.opts.onError?.("frontmatter", e);
