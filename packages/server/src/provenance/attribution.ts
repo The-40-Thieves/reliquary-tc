@@ -25,7 +25,10 @@ export function oneLine(v: string | undefined, max = 200): string | undefined {
 }
 
 /** The caller facts the attribution fields read. */
-export type AttributionCaller = Pick<CallerContext, "caller" | "authVerified" | "claimedProvenance">;
+export type AttributionCaller = Pick<
+  CallerContext,
+  "caller" | "authVerified" | "claimedProvenance"
+>;
 
 export function attributionFields(ctx: AttributionCaller): Record<string, string> {
   const verified = oneLine(verifiedPrincipalOf(ctx));

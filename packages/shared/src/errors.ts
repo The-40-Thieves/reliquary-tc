@@ -77,8 +77,6 @@ export type ErrorCode =
   | "secret_detected"
   // GH #1331 — a folder convention marked `block` would be broken by this write. Never retryable.
   | "convention_blocked"
-  // The one-author-per-note guard (`provenance.stamp.oneAuthorPerNote`) refused a write to a note
-  // stamped for a different verified principal. Never retryable: the same caller is refused again.
   | "author_collision";
 
 const RETRYABLE: ReadonlySet<ErrorCode> = new Set<ErrorCode>([

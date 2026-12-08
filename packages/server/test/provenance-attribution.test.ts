@@ -71,11 +71,12 @@ async function boot(stamp: StampConfig, aclOver: { writePaths?: string[] } = {})
         ...who,
       },
     );
+  const at = (rel: string) => join(root, rel);
+  const read = (rel: string) => readFileSync(at(rel), "utf8");
   const put = (rel: string, content: string) => {
-    mkdirSync(dirname(join(root, rel)), { recursive: true });
-    writeFileSync(join(root, rel), content);
+    mkdirSync(dirname(at(rel)), { recursive: true });
+    writeFileSync(at(rel), content);
   };
-  const read = (rel: string) => readFileSync(join(root, rel), "utf8");
   const records = () => rowsFor(fx.db).length;
   return { root, call, put, read, records };
 }
@@ -87,7 +88,11 @@ const stampedBy = (principal: string) => `---\n${KEY}:\n  authored_by: ${princip
 describe("provenance.stamp config", () => {
   it("leaves attribution and the guard off by default", () => {
     const { stamp } = ProvenanceConfigSchema.parse({});
-    expect(stamp).toMatchObject({ frontmatter: false, attribution: false, oneAuthorPerNote: false });
+    expect(stamp).toMatchObject({
+      frontmatter: false,
+      attribution: false,
+      oneAuthorPerNote: false,
+    });
   });
 
   it("refuses attribution without the frontmatter stamp, and the guard without attribution", () => {
@@ -173,19 +178,22 @@ describe("one author per note", () => {
     ["copy_note", { from: "other.md", to: "n.md", overwrite: true }],
   ];
 
-  it.each(edits)("refuses %s by a second verified principal, before any write", async (tool, input) => {
-    const b = await boot(GUARDED);
-    await b.call("write_note", { path: "n.md", content: "alice's" }, ALICE);
-    b.put("other.md", "plain");
-    const before = b.read("n.md");
-    const r = await b.call(tool, input, BOB);
-    expect(codeOf(r)).toBe("author_collision");
-    if (!r.ok) expect(r.error.details).toEqual({ path: "n.md" });
-    expect(b.read("n.md")).toBe(before);
-    expect(existsSync(join(b.root, "elsewhere.md"))).toBe(false);
-    // Only alice's creation is on the chain: a refused call records nothing.
-    expect(b.records()).toBe(1);
-  });
+  it.each(edits)(
+    "refuses %s by a second verified principal, before any write",
+    async (tool, input) => {
+      const b = await boot(GUARDED);
+      await b.call("write_note", { path: "n.md", content: "alice's" }, ALICE);
+      b.put("other.md", "plain");
+      const before = b.read("n.md");
+      const r = await b.call(tool, input, BOB);
+      expect(codeOf(r)).toBe("author_collision");
+      if (!r.ok) expect(r.error.details).toEqual({ path: "n.md" });
+      expect(b.read("n.md")).toBe(before);
+      expect(existsSync(join(b.root, "elsewhere.md"))).toBe(false);
+      // Only alice's creation is on the chain: a refused call records nothing.
+      expect(b.records()).toBe(1);
+    },
+  );
 
   it("lets the stamped author keep editing its own note", async () => {
     const b = await boot(GUARDED);
