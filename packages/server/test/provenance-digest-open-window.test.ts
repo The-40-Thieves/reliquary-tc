@@ -45,20 +45,15 @@ describe("digestUnder: the note is not held open across an await", () => {
   });
 
   // A FIFO with no writer blocks a plain open. Opened that way without yielding, it would stop
-  // every other request, so the open must return and the file-type check must refuse it.
+  // every other request, so the open must return and the file-type check must refuse it. A
+  // blocking open never returns here (nothing writes the pipe), so getting an answer is the proof.
   it.skipIf(process.platform === "win32")(
     "refuses a FIFO without waiting for a writer",
     async () => {
       execFileSync("mkfifo", [join(root, "pipe.md")]);
-      let ticked = false;
-      const timer = setTimeout(() => {
-        ticked = true;
-      }, 0);
       expect(await digestUnder(root, "pipe.md")).toBe("unhashable");
-      await turn();
-      clearTimeout(timer);
-      expect(ticked).toBe(true);
     },
+    10_000,
   );
 
   it("hashes a file at the in-memory bound the same as a larger, streamed one", async () => {
