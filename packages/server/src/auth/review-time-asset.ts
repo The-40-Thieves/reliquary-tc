@@ -1,7 +1,7 @@
 import { REVIEW_DECISION_JS } from "./review-decision-asset";
 
-// Display only. Remaining time counts down from the server's figure, so a wrong device
-// clock cannot stretch it, and the server alone decides whether a review is still open.
+// Display only. Remaining time counts down from the server's figure on the page's monotonic
+// clock, so a wrong or changed device clock cannot stretch it, and the server alone decides whether a review is still open.
 export const REVIEW_TIME_JS = `"use strict";
 (function () {
   const deadline = document.getElementById("review-deadline");
@@ -18,11 +18,11 @@ export const REVIEW_TIME_JS = `"use strict";
       local.textContent = " In your local time: " + format.format(at) + ".";
     } catch {}
   }
-  const loaded = Date.now();
+  const loaded = performance.now();
   let warned = left <= 300000 ? (left < 60000 ? 2 : 1) : 0;
   let timer;
   function show() {
-    const ms = left - (Date.now() - loaded);
+    const ms = left - (performance.now() - loaded);
     const minutes = Math.floor(ms / 60000);
     remaining.textContent = ms <= 0 ? "This review has expired."
       : minutes < 1 ? "Less than 1 minute remains."
