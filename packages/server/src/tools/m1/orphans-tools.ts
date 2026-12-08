@@ -20,6 +20,14 @@ import {
   WriterCounts,
   WriterTally,
 } from "./orphans-attribution";
+import {
+  firstSeenCursor,
+  firstSeenInput,
+  firstSeenOutput,
+  firstSeenShape,
+  type OrphanQuery,
+  recordFirstSeen,
+} from "./orphans-first-seen";
 import type { M1Deps } from "./shared";
 
 /** group_by=folder: one entry per top-level folder ("/" for notes at the vault root). `oldest` and
@@ -96,6 +104,7 @@ const FindOrphansOutput = z.object({
   orphans: z.array(z.string()),
   groups: FolderGroups.optional(),
   ...attributionShape,
+  ...firstSeenShape,
   /** Set only from the caller's own grants: its read access does not cover the whole vault. */
   scope_limited: z.literal(true).optional(),
 });
@@ -129,6 +138,31 @@ async function extrasFor(
 }
 
 type AttributionKey = keyof typeof attributionShape;
+
+/** The caller's orphans: only notes its read ACL covers are candidates or link sources. */
+function scanFor(
+  v: ReturnType<M1Deps["vaultRegistry"]["resolve"]>,
+  ctx: CallerContext,
+  input: OrphanQuery,
+  warnings: ScanWarnings,
+): Promise<string[]> {
+  const scope = {
+    root: v.root,
+    acl: ctx.acl,
+    grantedScopes: ctx.grantedScopes,
+    wikiFolder: v.wikiFolder,
+    wikiFolders: v.wikiFolders,
+    rawFolders: v.rawFolders,
+    caseInsensitive: v.caseInsensitive,
+  };
+  const steps = scanOrphansSteps(scope, warnings, {
+    folder: input.folder,
+    requireNoOutgoing: input.require_no_outgoing,
+    exclude: input.exclude,
+    ignoreLinkSources: input.ignore_link_sources,
+  });
+  return drainYielding(steps, ctx.signal);
+}
 
 export function buildOrphansTools(deps: M1Deps): ToolDefinition[] {
   return [
@@ -171,6 +205,7 @@ export function buildOrphansTools(deps: M1Deps): ToolDefinition[] {
             .describe(
               "Complete prior orphan paths from the same scope. Return only paths absent from this supplied baseline.",
             ),
+          ...firstSeenInput,
         })
         .strict(),
       outputSchema: FindOrphansOutput,
@@ -182,40 +217,39 @@ export function buildOrphansTools(deps: M1Deps): ToolDefinition[] {
         const baseline = input.previous_orphans
           ? new Set(input.previous_orphans.map(normalizeVaultPath))
           : undefined;
-        const scanned = await drainYielding(
-          scanOrphansSteps(
-            {
-              root: v.root,
-              acl: ctx.acl,
-              grantedScopes: ctx.grantedScopes,
-              wikiFolder: v.wikiFolder,
-              wikiFolders: v.wikiFolders,
-              rawFolders: v.rawFolders,
-              caseInsensitive: v.caseInsensitive,
-            },
-            warnings,
-            {
-              folder: sub,
-              requireNoOutgoing: input.require_no_outgoing,
-              exclude: input.exclude,
-              ignoreLinkSources: input.ignore_link_sources,
-            },
-          ),
-          ctx.signal,
-        );
+        const query = { ...input, folder: sub };
+        const scanned = await scanFor(v, ctx, query, warnings);
         const orphans = baseline ? scanned.filter((p) => !baseline.has(p)) : scanned;
         const skip = offsetOf(input.cursor);
         const page = orphans.slice(skip, skip + input.limit);
         const truncated = orphans.length > skip + input.limit;
+        const next = nextOffsetCursor(skip, page.length, truncated);
+        const tracked = input.include_first_seen || input.new_since !== undefined;
+        // The ledger takes the scan, not the filtered result: previous_orphans is a view of it.
+        const ledger = tracked
+          ? recordFirstSeen(
+              ctx.db,
+              {
+                vaultId: v.id,
+                caller: ctx.caller,
+                now: ctx.now?.() ?? Date.now(),
+                query,
+                newSince: input.new_since,
+                cursor: input.cursor,
+              },
+              scanned,
+            )
+          : undefined;
         return {
           ...warnings.out(),
           ...warnings.refusals.out(),
           vault: v.id,
           total: orphans.length,
           truncated,
-          next_cursor: nextOffsetCursor(skip, page.length, truncated),
+          next_cursor: ledger ? firstSeenCursor(next, ledger) : next,
           orphans: page,
           ...(await extrasFor(deps, ctx, v, input, orphans, page)),
+          ...(tracked ? firstSeenOutput(ledger, orphans, page) : {}),
         };
       },
     }),
