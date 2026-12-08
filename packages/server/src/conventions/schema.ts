@@ -50,6 +50,10 @@ export interface ConventionsLayer {
   editPrevHash?: boolean;
   /** Severity of `require_prev_hash` (`"*"` = the group); `null` removes the inherited leaf. */
   editSeverity?: Record<string, Severity | null>;
+  /** `deletes.archive_to`: the folder a note is moved to, not deleted; `null` turns it off. */
+  deleteArchive?: string | null;
+  /** Severity of `archive_to` (`"*"` = the group); `null` removes the inherited leaf. */
+  deleteSeverity?: Record<string, Severity | null>;
   searchable?: string[];
   /** Vault-relative path of the SCHEMA.md this layer was read from. */
   path: string;
@@ -118,6 +122,9 @@ export interface EffectiveConventions {
   /** Present when an edit of an existing note must carry the note's hash as prev_hash. */
   editPrevHash?: { source: string };
   editSeverity?: Record<string, SourcedSeverity>;
+  /** Present when a note here is moved to `folder`, not deleted. */
+  deleteArchive?: { folder: string; source: string };
+  deleteSeverity?: Record<string, SourcedSeverity>;
   searchable?: SourcedValues;
   typeKey: string;
   typeKeySource: string;
@@ -153,6 +160,7 @@ export const CONVENTION_CODES = [
   "link_dangling",
   "link_parent_missing",
   "edit_without_prev_hash",
+  "delete_not_archived",
 ] as const;
 
 export const ConventionWarningSchema = z.object({
