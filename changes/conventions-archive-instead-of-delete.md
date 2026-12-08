@@ -1,0 +1,4 @@
+---
+type: Added
+---
+- **Folder conventions: archive instead of delete (GH #1331).** A `SCHEMA.md` layer can set `conventions.deletes.archive_to: <folder>` to say that the notes under it are moved to that folder, not deleted. With `severity: block`, `delete_note` and `delete_active_file` are refused there with `convention_blocked`, before any confirmation is asked for, and the message names the `move_note` to make; with `warn` (the default) the confirmed delete lands and its result carries a `delete_not_archived` warning. `get_conventions` shows the rule under `effective.deletes`. A note already inside the archive folder is not judged, a child layer turns the rule off with `archive_to: false`, and a vault whose layers do not set the rule deletes exactly as before. This is the first convention rule that judges a delete: the two delete tools now declare the `conventions` field in their output, and no other rule looks at them. No tool description changed.

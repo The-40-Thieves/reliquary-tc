@@ -2343,6 +2343,12 @@
                 "concise",
                 "detailed"
               ]
+            },
+            "timezone": {
+              "default": "UTC",
+              "description": "IANA time zone (for example \"Europe/Berlin\") in which a time phrase is read when a tool call names no `timezone` of its own: today the `as_of` phrase on get_entity and query_entity_graph (\"last week\", \"yesterday\", \"March 2026\"). Shipped default \"UTC\". It changes where a named day, month or year begins and ends, never a numeric timestamp.",
+              "type": "string",
+              "minLength": 1
             }
           }
         }

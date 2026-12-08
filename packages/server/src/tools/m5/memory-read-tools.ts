@@ -5,7 +5,8 @@
 // this file's two tools never scan/enforce memoryDefense: they read, never persist.
 import { err, Pagination, VaultId } from "@the-40-thieves/reliquary-tc-shared";
 import { z } from "zod";
-import type { ToolDefinition } from "../../mcp/registry";
+import type { CallerContext, ToolDefinition } from "../../mcp/registry";
+import { type AsOfFields, AsOfInput, AsOfResolvedSchema, resolveAsOf } from "../../memory/as-of";
 import {
   bfsGraph,
   type EntityRow,
@@ -16,7 +17,11 @@ import {
   relationsForEntity,
 } from "../../memory/entities";
 import { formatObservationId } from "../../memory/observation-edit";
-import { ResponseFormatInput, resolveResponseFormat } from "../../util/response-format";
+import {
+  type ResponseFormatFields,
+  ResponseFormatInput,
+  resolveResponseFormat,
+} from "../../util/response-format";
 import { defineTool } from "../m1/define";
 import { getReadableEntity, memoryReadable } from "./memory-projection";
 import type { M5Deps } from "./shared";
@@ -90,6 +95,8 @@ const GetEntityOutput = z.object({
   created_at: z.number().optional(),
   updated_at: z.number().optional(),
   as_of: z.number().optional(),
+  // Present only when the input as_of was a phrase, in both response formats.
+  as_of_resolved: AsOfResolvedSchema.optional(),
 });
 
 // GH #1027: response_format=concise drops the hop-by-hop `path` trail (distance stays) and the
@@ -111,11 +118,27 @@ const GraphNodeItem = z.object({
 const QueryEntityGraphOutput = z.object({
   vault: z.string(),
   as_of: z.number().optional(),
+  as_of_resolved: AsOfResolvedSchema.optional(),
   seed_entity_id: z.string(),
   items: z.array(GraphNodeItem),
   next_cursor: z.string().nullable(),
   total_returned: z.number().optional(),
 });
+
+/** When a read is taken (`as_of`: a number, a phrase, or now), what a phrase resolved to (echoed
+ *  in both formats; empty for a number), and whether the response is concise. */
+function readShape(
+  deps: M5Deps,
+  ctx: Pick<CallerContext, "now">,
+  input: AsOfFields & ResponseFormatFields,
+) {
+  const when = resolveAsOf(input, (ctx.now ?? Date.now)(), deps.timezone);
+  return {
+    asOf: when.asOf,
+    echo: when.resolved ? { as_of_resolved: when.resolved } : {},
+    concise: resolveResponseFormat(input, deps.responseFormat) === "concise",
+  };
+}
 
 export function buildMemoryReadTools(deps: M5Deps): ToolDefinition[] {
   return [
@@ -131,7 +154,7 @@ export function buildMemoryReadTools(deps: M5Deps): ToolDefinition[] {
           type: z.string().optional(),
           name: z.string().optional(),
           include_retired: z.boolean().default(false),
-          as_of: z.number().int().nonnegative().optional(),
+          ...AsOfInput,
           ...ResponseFormatInput,
         })
         .strict(),
@@ -175,8 +198,7 @@ export function buildMemoryReadTools(deps: M5Deps): ToolDefinition[] {
             relation_type: r.relation_type,
             direction: r.direction,
           }));
-        const asOf = input.as_of ?? (ctx.now ?? Date.now)();
-        const concise = resolveResponseFormat(input, deps.responseFormat) === "concise";
+        const { asOf, echo, concise } = readShape(deps, ctx, input);
         const observations = observationsAsOf(ctx.db, e, asOf).map((o) =>
           toObservationOutput(o, concise),
         );
@@ -189,6 +211,7 @@ export function buildMemoryReadTools(deps: M5Deps): ToolDefinition[] {
             observations,
             relations,
             ...(e.vault_path !== null ? { vault_path: e.vault_path } : {}),
+            ...echo,
           };
         return {
           entity_id: e.id,
@@ -201,6 +224,7 @@ export function buildMemoryReadTools(deps: M5Deps): ToolDefinition[] {
           created_at: e.created_at,
           updated_at: e.updated_at,
           as_of: asOf,
+          ...echo,
         };
       },
     }),
@@ -219,7 +243,7 @@ export function buildMemoryReadTools(deps: M5Deps): ToolDefinition[] {
           entity_types: z.array(z.string()).optional(),
           direction: z.enum(["out", "in", "both"]).default("both"),
           include_retired: z.boolean().default(false),
-          as_of: z.number().int().nonnegative().optional(),
+          ...AsOfInput,
           ...ResponseFormatInput,
         })
         .merge(Pagination)
@@ -250,8 +274,7 @@ export function buildMemoryReadTools(deps: M5Deps): ToolDefinition[] {
         const start = input.cursor ? Number.parseInt(input.cursor, 10) || 0 : 0;
         const page = nodes.slice(start, start + limit);
         const next = start + limit < nodes.length ? String(start + limit) : null;
-        const asOf = input.as_of ?? (ctx.now ?? Date.now)();
-        const concise = resolveResponseFormat(input, deps.responseFormat) === "concise";
+        const { asOf, echo, concise } = readShape(deps, ctx, input);
         const items = page.map((n) => {
           const observations = observationsAsOf(ctx.db, n.entity, asOf).map((o) =>
             toObservationOutput(o, concise),
@@ -266,10 +289,12 @@ export function buildMemoryReadTools(deps: M5Deps): ToolDefinition[] {
             observations,
           };
         });
-        if (concise) return { vault: v.id, seed_entity_id: seed.id, items, next_cursor: next };
+        if (concise)
+          return { vault: v.id, seed_entity_id: seed.id, items, next_cursor: next, ...echo };
         return {
           vault: v.id,
           as_of: asOf,
+          ...echo,
           seed_entity_id: seed.id,
           items,
           next_cursor: next,
