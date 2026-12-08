@@ -82,6 +82,12 @@ const COUNTERS = [
   // replay-theft signal that previously lived only in the process log. `reason` is the closed
   // union in src/auth/family-revocation-telemetry.ts. No `vault` label: the AS is process-wide.
   "reliquary_tc_auth_family_revocations_total",
+  // Managed review, off by default: audit events, invalidation causes, admission outcomes and
+  // link prompts. Closed category labels only; test/managed-review-metrics.test.ts.
+  "reliquary_tc_managed_review_events_total",
+  "reliquary_tc_managed_review_invalidations_total",
+  "reliquary_tc_managed_review_admissions_total",
+  "reliquary_tc_managed_review_link_prompts_total",
 ];
 const HISTOGRAMS = [
   "reliquary_tc_tool_duration_seconds",
@@ -128,6 +134,9 @@ const GAUGES = [
   "reliquary_tc_process_memory_bytes",
   "reliquary_tc_cgroup_memory_bytes",
   "reliquary_tc_cgroup_memory_pressure_percent",
+  // Managed review: reviews still open by state, and whether the review service is open.
+  "reliquary_tc_managed_review_open",
+  "reliquary_tc_managed_review_service_state",
 ];
 
 describe("MetricsRecorder (G2.4 Prometheus catalog)", () => {
@@ -138,7 +147,7 @@ describe("MetricsRecorder (G2.4 Prometheus catalog)", () => {
     for (const name of GAUGES) expect(text).toContain(`# TYPE ${name} gauge`);
     // Catalog is complete and exactly the spec'd size (no extra reliquary_tc_* metrics).
     const declared = [...text.matchAll(/^# TYPE (reliquary_tc_\w+) /gm)].map((m) => m[1]);
-    expect(new Set(declared).size).toBe(62);
+    expect(new Set(declared).size).toBe(68);
   });
 
   it("GH #1433: process memory by kind is read at scrape time; rss and heap_used are live", async () => {

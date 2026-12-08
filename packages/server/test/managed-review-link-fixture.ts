@@ -104,7 +104,13 @@ function received(answer: Awaited<ReturnType<typeof post>>) {
 export type Reply = ReturnType<typeof received>;
 
 /** A caller that declares `capabilities` on every request it sends. */
-export function modernCaller(h: Wired, capabilities: object, who: Who = {}, codec = newCodec()) {
+export function modernCaller(
+  h: Wired,
+  capabilities: object,
+  who: Who = {},
+  codec = newCodec(),
+  extra: Partial<Parameters<typeof createMcpServer>[0]> = {},
+) {
   const handler = createMcpHandler(
     (mcp) =>
       createMcpServer({
@@ -116,6 +122,7 @@ export function modernCaller(h: Wired, capabilities: object, who: Who = {}, code
         elicitCodec: codec,
         facadeMode: "triad",
         era: mcp.era,
+        ...extra,
       }),
     { legacy: "stateless" },
   );
