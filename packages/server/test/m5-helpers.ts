@@ -55,6 +55,8 @@ export interface M5VaultOptions {
   supersededInNote?: boolean;
   /** GH #1027: the operator default (`tools.defaults.responseFormat`) a call naming no format gets. */
   responseFormat?: ResponseFormat;
+  /** The operator default (`tools.defaults.timezone`) a phrase `as_of` resolves in. */
+  timezone?: string;
   /** session_bootstrap's routing table (server config `bootstrap`); absent -> degrades to lightweight. */
   bootstrap?: BootstrapConfig;
   /** Index-on-write hooks (M5Deps.reindex / deindex); pass spies to assert what a call re-indexed. */
@@ -149,6 +151,7 @@ export function makeM5Vault(opts: M5VaultOptions = {}): M5Vault {
       : {}),
     ...(opts.metrics ? { metrics: opts.metrics } : {}),
     ...(opts.responseFormat ? { responseFormat: opts.responseFormat } : {}),
+    ...(opts.timezone ? { timezone: opts.timezone } : {}),
     ...(opts.bootstrap ? { bootstrap: opts.bootstrap } : {}),
     ...(opts.reindex ? { reindex: opts.reindex } : {}),
     ...(opts.deindex ? { deindex: opts.deindex } : {}),
