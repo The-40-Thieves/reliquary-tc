@@ -297,6 +297,24 @@ test("a native write primitive counts where it is used, not where it is feature-
   ]);
 });
 
+test("a native write primitive picked by a logical operator counts, a tested one does not", () => {
+  const source = `
+    export function pick(io, other, abs) {
+      const write = io.safeWriteNoteAtomic || other;
+      write(abs);
+      (io.safeUnlink ?? other)(abs);
+      const move = other && io.safeRenameNoReplace;
+      move(abs);
+      if (other && io.safeRmdir) return;
+      io.safeRmdir && other(abs);
+    }`;
+  assert.deepEqual(calls(source), [
+    "pick:native.safeWriteNoteAtomic",
+    "pick:native.safeUnlink",
+    "pick:native.safeRenameNoReplace",
+  ]);
+});
+
 test("the enclosing name covers methods, object members and nested callbacks", () => {
   const source = `
     import { rmSync, mkdirSync } from "node:fs";
