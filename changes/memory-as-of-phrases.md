@@ -1,0 +1,4 @@
+---
+type: Added
+---
+- **`as_of` on `get_entity` and `query_entity_graph` takes a phrase as well as epoch milliseconds.** `"last week"`, `"yesterday"`, `"last month"`, `"March 2026"`, `"2026-05-05"` or `"before June"` resolve on the server, so a client no longer does the date arithmetic. A phrase resolves to the end of the range it names, capped at now, and the response reports the instant, the range and the zone in a new `as_of_resolved` field (in both response formats). Days, months and years are read in the call's new `timezone` input (an IANA name), else in the new config key `tools.defaults.timezone`, which defaults to `UTC`. An open-ended phrase (`"since ..."`, `"after ..."`, `"from ..."`), an unrecognised phrase and an unknown zone are refused with `invalid_input` and a `details.reason` instead of reading as of now. A numeric `as_of` behaves as before, and the two tool descriptions are unchanged, so no client has to re-approve them.

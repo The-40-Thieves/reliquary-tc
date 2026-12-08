@@ -34,6 +34,9 @@ export interface M5Deps {
   /** GH #1027: `tools.defaults.responseFormat`, the format a call that names neither
    *  `response_format` nor the legacy `verbosity` alias gets. Absent -> "detailed". */
   responseFormat?: ResponseFormat;
+  /** `tools.defaults.timezone`, the zone a phrase `as_of` is read in when the call names none.
+   *  Absent -> UTC. */
+  timezone?: string;
   /** THE-737: where session traces live now. Traces moved OUT of the vault because a
    *  vault-resident trace is reachable through `read_note` (`.reliquary-tc` is not in
    *  DEFAULT_DENY_ROOTS). Same directory as cache.db / experiential.db. */
