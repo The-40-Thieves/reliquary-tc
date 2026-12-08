@@ -80,7 +80,9 @@ export function createPlaceholderGate(
   const scan = (rels: readonly string[]): void => {
     if (!enabled || rels.length === 0) return;
     const flags = detect(rels.map((rel) => join(args.root, rel)));
-    for (let i = 0; i < rels.length; i++) if (flags[i] === true) flagged.add(rels[i] as string);
+    rels.forEach((rel, i) => {
+      if (flags.at(i) === true) flagged.add(rel);
+    });
   };
   return {
     scan,

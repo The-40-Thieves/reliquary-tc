@@ -44,7 +44,10 @@ function batched(call: (paths: string[]) => boolean[], absPaths: readonly string
       flags = undefined;
     }
     const usable = Array.isArray(flags) && flags.length === batch.length;
-    for (let j = 0; j < batch.length; j++) out.push(usable && (flags as unknown[])[j] === true);
+    const answers = usable ? (flags as unknown[]) : [];
+    batch.forEach((_, j) => {
+      out.push(answers.at(j) === true);
+    });
   }
   return out;
 }
@@ -95,5 +98,5 @@ export function withoutPlaceholders(
   detect: PlaceholderDetector = detectCloudPlaceholders,
 ): string[] {
   const flags = detect(rels.map((rel) => join(root, rel)));
-  return rels.filter((_, i) => flags[i] !== true);
+  return rels.filter((_, i) => flags.at(i) !== true);
 }
