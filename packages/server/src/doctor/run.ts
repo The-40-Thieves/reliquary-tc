@@ -5,6 +5,7 @@ import type { EmbedderHostView } from "../embeddings/host/diagnostics";
 import { embeddingsProviderNames, rerankerProviderNames } from "../providers/registry";
 import type { ObservedMemoryPeak } from "../util/daemon-memory-history";
 import type { LinuxMemory } from "../util/linux-memory";
+import { type ApprovalEvidenceView, approvalEvidenceCheck } from "./approval-evidence";
 import { type AuthAsView, authAsCheck } from "./auth-as";
 import {
   type AuthAudienceView,
@@ -191,6 +192,7 @@ export interface DoctorConfigView {
   sessions?: SessionLivenessView;
   hitlConfirmations?: HitlConfirmationsView;
   managedReview?: ManagedReviewDoctorView;
+  approvalEvidence?: ApprovalEvidenceView;
   familyRevocations?: FamilyRevocationsView;
   memoryReadAcl?: MemoryReadAclView;
   pathGlobs?: DeadPathGlobsView;
@@ -313,6 +315,7 @@ export async function assembleDoctorReport(opts: AssembleOptions): Promise<Docto
   if (config.sessions) checks.push(sessionLivenessCheck(config.sessions));
   if (config.hitlConfirmations) checks.push(hitlConfirmationsCheck(config.hitlConfirmations));
   if (config.managedReview) checks.push(managedReviewCheck(config.managedReview));
+  if (config.approvalEvidence) checks.push(approvalEvidenceCheck(config.approvalEvidence));
   if (config.familyRevocations) checks.push(familyRevocationsCheck(config.familyRevocations));
   if (config.memoryReadAcl) checks.push(memoryReadAclCheck(config.memoryReadAcl));
   if (config.pathGlobs) checks.push(deadPathGlobsCheck(config.pathGlobs));

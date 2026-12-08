@@ -20,11 +20,11 @@ import {
 import { authJwksViews } from "../../doctor/auth-jwks";
 import { familyRevocationsView } from "../../doctor/family-revocations";
 import { HITL_DOCTOR_WINDOW_DAYS, probeHitlConfirmations } from "../../doctor/hitl-confirmations";
-import { managedReviewDoctorView } from "../../doctor/managed-review";
 import { memoryPressureView } from "../../doctor/memory-pressure";
 import { probeNoteSummariesScale } from "../../doctor/note-summary-scale";
 import { plainHttpEndpoints } from "../../doctor/plain-http";
 import { publicUrlViewOf } from "../../doctor/public-url-http";
+import { reviewDoctorViews } from "../../doctor/review-views";
 import { nodeSameVaultRootIo } from "../../doctor/same-vault-root";
 import { hiddenNamesInAllowlist } from "../../doctor/tool-facade";
 import { createEmbeddingProvider } from "../../embeddings";
@@ -696,7 +696,7 @@ export async function run_doctor(cmd: Cmd<"doctor">): Promise<void> {
       },
       familyRevocations: await familyRevocationsView(config.cacheDir, busyTimeoutMs, cmd.probe),
       ...aclDoctorViews(config, memoryEntities),
-      managedReview: managedReviewDoctorView(config),
+      ...(await reviewDoctorViews(config, busyTimeoutMs, cmd.probe)),
       sessions: {
         windowSeconds: config.sessions.windowSeconds,
         ...(sessionLiveness !== undefined ? { probe: () => sessionLiveness } : {}),
