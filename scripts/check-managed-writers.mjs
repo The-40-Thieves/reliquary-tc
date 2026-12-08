@@ -7,8 +7,8 @@
 // lists together: it finds every filesystem-mutating call site in the server source and requires
 // each one to be classified in scripts/managed-writers-inventory.json.
 //
-// THIS IS AN INVENTORY AID, NOT PROOF THAT THE FEATURE IS SAFE. It shows that a person looked at
-// each write site and put it in a class, and that no write site appeared or vanished since. It
+// THIS IS AN INVENTORY AID, NOT PROOF THAT THE FEATURE IS SAFE. It shows that every write site
+// was put in a class with a note, and that no write site appeared or vanished since. It
 // does not prove a class is right, that a guard call runs before the write it is named for, or
 // that the deployment has no other writer (SQLite, child processes, provider packages, the host).
 // Those stay with the acceptance work in docs/plans/remote-human-approval-production-security.md.
