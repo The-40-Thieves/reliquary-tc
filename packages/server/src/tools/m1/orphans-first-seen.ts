@@ -13,7 +13,7 @@
 //     a fixed number of ledgers per vault, and a ledger nobody runs ages out.
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { inTransaction } from "../../db/txn";
+import { inWriteTransaction } from "../../db/txn";
 import type { Database } from "../../db/types";
 
 /** Ledgers one caller keeps per vault. A scan under a query past this many drops the ledger that
@@ -42,6 +42,14 @@ export const firstSeenInput = {
       "Turns include_first_seen on and marks orphans first seen after this time as new. Pass the run_at of an earlier answer to repeat its comparison.",
     ),
 };
+
+/** Whether a call asked for first-seen tracking: new_since alone turns it on. */
+export function wantsFirstSeen(input: {
+  include_first_seen: boolean;
+  new_since?: string | undefined;
+}): boolean {
+  return input.include_first_seen || input.new_since !== undefined;
+}
 
 /** Spread into find_orphans' output. Every key is absent unless tracking was asked for. */
 export const firstSeenShape = {
@@ -129,7 +137,9 @@ export function recordFirstSeen(
 ): FirstSeenLedger | undefined {
   if (req.caller === null) return undefined;
   const part = { vaultId: req.vaultId, caller: req.caller, queryKey: queryKeyOf(req.query) };
-  return inTransaction(db, () => {
+  // The write lock comes first: a deferred BEGIN that reads and then writes fails outright with
+  // SQLITE_BUSY_SNAPSHOT when another connection commits in between.
+  return inWriteTransaction(db, "orphan_first_seen", () => {
     const previous = previousRunAt(db, part);
     // Strictly after the last run, so a clock that stepped back cannot hide a new orphan.
     const runAt = Math.max(req.now, previous + 1);

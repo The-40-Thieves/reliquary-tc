@@ -27,6 +27,7 @@ import {
   firstSeenShape,
   type OrphanQuery,
   recordFirstSeen,
+  wantsFirstSeen,
 } from "./orphans-first-seen";
 import type { M1Deps } from "./shared";
 
@@ -224,7 +225,7 @@ export function buildOrphansTools(deps: M1Deps): ToolDefinition[] {
         const page = orphans.slice(skip, skip + input.limit);
         const truncated = orphans.length > skip + input.limit;
         const next = nextOffsetCursor(skip, page.length, truncated);
-        const tracked = input.include_first_seen || input.new_since !== undefined;
+        const tracked = wantsFirstSeen(input);
         // The ledger takes the scan, not the filtered result: previous_orphans is a view of it.
         const ledger = tracked
           ? recordFirstSeen(
