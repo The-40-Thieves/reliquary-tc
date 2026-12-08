@@ -62,6 +62,7 @@ import {
 } from "./cli/setup/first-run-fallback";
 import { type Cmd, resolveOrUsageExitWithProvenance } from "./cli/shared";
 import { recordLocalLaunch } from "./mcp/elicit-launch";
+import { warnManagedReviewConfig } from "./runtime/managed-review-diagnostics";
 import { buildServerRuntime } from "./runtime/server-runtime";
 import { installShutdownSignals } from "./runtime/shutdown";
 
@@ -111,6 +112,7 @@ async function run_serve(cmd: Cmd<"serve">): Promise<void> {
     declinedHint,
   );
   recordLocalLaunch(config.transports, launchEnv(target));
+  warnManagedReviewConfig(config, process.env.RELIQUARY_TC_MANAGED_REVIEW_DEPLOYMENT);
   const runtime = await buildServerRuntime(config, configFilePath, undefined, planeEnabledExplicit);
   installShutdownSignals(runtime);
   await runtime.start();
