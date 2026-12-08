@@ -37,7 +37,7 @@ export function startManagedReviewLifecycle(
   const store = new PendingReviewStore(db);
   let closed = false;
   try {
-    metrics?.bindService(() => !closed);
+    metrics?.bindService(() => !closed && store.isOpenFor(db));
   } catch {
     // The service runs unobserved.
   }
