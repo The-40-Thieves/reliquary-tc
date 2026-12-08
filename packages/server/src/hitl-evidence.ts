@@ -155,7 +155,7 @@ export function parseEvidenceDetail(code: string | null): EvidenceDetail | null 
     kind: kind as EvidenceDetail["kind"],
     route: route as HitlRoute,
     caps: caps as PromptCaps,
-    ...(client !== undefined && client.length > 0 ? { client } : {}),
+    ...(client ? { client } : {}),
   };
 }
 
