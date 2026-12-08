@@ -1,6 +1,10 @@
 import type { ServerConfig } from "@the-40-thieves/reliquary-tc-shared";
 import type { PendingReviewStore } from "../auth/review-pending";
 import type { ToolRegistry } from "../mcp/registry";
+import type {
+  ManagedReviewMetrics,
+  ReviewAdmissionOutcome,
+} from "../metrics/managed-review-metrics";
 import { type M1Deps, registerM1Tools } from "../tools/m1";
 import type { WriteNoteConfirmationObserver } from "../tools/m1/notes/write-plan";
 import type { ReviewedWriteExecution } from "../tools/m1/notes/write-reviewed";
@@ -27,8 +31,29 @@ export type ManagedReviewAdmission = NonNullable<ReturnType<typeof createManaged
 
 /** Undefined outside the dedicated deployment, so an ordinary server registers write_note as
  * before. Each call rechecks the current config for the vault it names; any error means off. */
-function createManagedReviewAdmission(config: ServerConfig, mode: string | undefined) {
+function createManagedReviewAdmission(
+  config: ServerConfig,
+  mode: string | undefined,
+  metrics?: ManagedReviewMetrics,
+) {
   if (mode !== "1") return undefined;
+  /** Observation only: a metrics failure changes nothing a caller or the store sees. */
+  const count = (outcome: ReviewAdmissionOutcome): void => {
+    try {
+      metrics?.admission(outcome);
+    } catch {
+      // Not counted.
+    }
+  };
+  /** The same store, with the outcome of each admission counted. */
+  const counted = (store: ReviewStore): Pick<ReviewStore, "admit" | "status"> => ({
+    status: (...args) => store.status(...args),
+    admit: (...args) => {
+      const admitted = store.admit(...args);
+      count(admitted ? (admitted.created ? "created" : "coalesced") : "not_admitted");
+      return admitted;
+    },
+  });
   let bound: ManagedReviewBinding | undefined;
   const claimedFrom = new WeakMap<object, ReviewStore>();
   const callerStatus = createReviewCallerStatus(config);
@@ -61,9 +86,15 @@ function createManagedReviewAdmission(config: ServerConfig, mode: string | undef
      * only what the refusal text may tell the caller about its own review. */
     observer: ((plan, ctx) => {
       try {
-        const binding = preparing(plan, ctx);
+        const binding = live(plan.v.id);
         if (!binding) return undefined;
-        return callerStatus.admit(binding.store, [plan, ctx], binding.prepare(plan, ctx));
+        if (!withinBudget(ctx)) {
+          count("budget");
+          return undefined;
+        }
+        const prepared = binding.prepare(plan, ctx);
+        if (!prepared) count("not_eligible");
+        return callerStatus.admit(counted(binding.store), [plan, ctx], prepared);
       } catch {
         // Not admitted, or nothing to say. The caller's refusal is unchanged.
         return undefined;
@@ -91,7 +122,7 @@ export function registerReviewedM1Tools(
   mode: string | undefined,
   deps: M1Deps,
 ): ManagedReviewAdmission | undefined {
-  const admission = createManagedReviewAdmission(config, mode);
+  const admission = createManagedReviewAdmission(config, mode, deps.metrics?.managedReview);
   registerM1Tools(registry, deps, admission?.observer, admission?.execution);
   return admission;
 }

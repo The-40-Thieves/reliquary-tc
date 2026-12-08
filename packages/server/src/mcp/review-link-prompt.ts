@@ -82,10 +82,17 @@ export function reviewLinkResult(
   ctx: CallerContext,
   confirmation: LinkConfirmation | undefined,
   unavailable: ApprovalUnavailable | undefined,
+  observe?: (outcome: "sent" | "withheld") => void,
 ) {
   if (error.code !== "elicit_required" || ctx.reviewLinkPrompt !== true) return undefined;
   const link = reviewLinkOf(error.details);
   if (link === undefined) return undefined;
+  const sent = link.prompt !== undefined && confirmation?.reviewLink.answered === false;
+  try {
+    observe?.(sent ? "sent" : "withheld");
+  } catch {
+    // Observation only: the answer below is the same either way.
+  }
   if (link.prompt === undefined || confirmation?.reviewLink.answered !== false)
     return errorToCallToolResult(withRoundOutcome(error, undefined, unavailable));
   return inputRequired({

@@ -8,7 +8,7 @@ const RETENTION_MS = RETENTION_DAYS * 86_400_000;
 // at most 4 events.
 export const MAX_REVIEW_AUDIT_EVENTS = 10 * 4 * 24 * 4 * RETENTION_DAYS;
 
-type ReviewAuditEvent =
+export type ReviewAuditEvent =
   | "requested"
   | "approved"
   | "declined"
@@ -26,6 +26,23 @@ const nextEvents: Partial<Record<ReviewAuditEvent, readonly ReviewAuditEvent[]>>
   execution_started: ["execution_completed", "execution_failed", "execution_uncertain"],
 };
 
+type ReviewAuditObserver = (event: ReviewAuditEvent, previous?: ReviewAuditEvent) => void;
+const observers = new WeakMap<Database, ReviewAuditObserver>();
+
+/** Observation only: called after an event has committed on this connection. It decides
+ * nothing, and whatever it throws is dropped. */
+export function observeReviewAudit(db: Database, observer: ReviewAuditObserver): void {
+  observers.set(db, observer);
+}
+
+function notify(db: Database, event: ReviewAuditEvent, previous?: ReviewAuditEvent): void {
+  try {
+    observers.get(db)?.(event, previous);
+  } catch {
+    // Never part of the audit's outcome.
+  }
+}
+
 function unavailable(): never {
   throw new Error("review audit unavailable");
 }
@@ -37,7 +54,11 @@ interface ReviewAuditRecord {
   at: number;
 }
 
-function appendInTransaction(db: Database, record: ReviewAuditRecord): void {
+/** Returns the event this one follows in its history. */
+function appendInTransaction(
+  db: Database,
+  record: ReviewAuditRecord,
+): ReviewAuditEvent | undefined {
   const previous = db
     .prepare(
       "SELECT designation_id, event, at FROM review_audit WHERE audit_id = ? ORDER BY id DESC LIMIT 1",
@@ -74,6 +95,7 @@ function appendInTransaction(db: Database, record: ReviewAuditRecord): void {
     )
     .run(record.auditId, record.designationId, record.event, record.at, MAX_REVIEW_AUDIT_EVENTS);
   if (result.changes !== 1) unavailable();
+  return previous?.event;
 }
 
 // Audit IDs are non-secret history identifiers, never review handles or credentials.
@@ -153,15 +175,17 @@ export function commitReviewAuditWith(
   record: ReviewAuditRecord,
   update: () => boolean,
 ): void {
+  let previous: ReviewAuditEvent | undefined;
   try {
     inWriteTransaction(db, "review_audit", () => {
       if (!update()) unavailable();
-      appendInTransaction(db, record);
+      previous = appendInTransaction(db, record);
     });
   } catch {
     // Keep storage diagnostics and identifiers private.
     unavailable();
   }
+  notify(db, record.event, previous);
 }
 
 export function pruneReviewAudit(db: Database, now: number): number {
@@ -182,7 +206,7 @@ export function pruneReviewAudit(db: Database, now: number): number {
 export function recoverInterruptedReviewAudit(db: Database, now: number): number {
   if (!Number.isSafeInteger(now) || now < 0) unavailable();
   try {
-    return inWriteTransaction(db, "review_audit", () => {
+    const rows = inWriteTransaction(db, "review_audit", () => {
       const rows = db
         .prepare(
           `SELECT a.audit_id, a.designation_id, a.event, a.at FROM review_audit a
@@ -203,8 +227,15 @@ export function recoverInterruptedReviewAudit(db: Database, now: number): number
           at: Math.max(now, row.at),
         });
       }
-      return rows.length;
+      return rows;
     });
+    for (const row of rows)
+      notify(
+        db,
+        row.event === "execution_started" ? "execution_uncertain" : "invalidated",
+        row.event,
+      );
+    return rows.length;
   } catch {
     return unavailable();
   }

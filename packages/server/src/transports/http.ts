@@ -374,6 +374,7 @@ export function createHttpApp(opts: HttpAppOptions): HttpApp {
         name: opts.name,
         version: opts.version,
         registry: opts.registry,
+        onReviewLinkPrompt: (outcome) => opts.metrics?.managedReview.linkPrompt(outcome),
         context: contextFromAuthInfo(opts, mcpCtx.authInfo),
         // THE-937 round 3: the PURE half of the same authInfo — see visibilityFromAuthInfo's
         // doc comment for why this must not be `contextFromAuthInfo`'s own resolver.

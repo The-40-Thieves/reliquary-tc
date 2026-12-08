@@ -161,6 +161,8 @@ export interface McpServerOptions {
   facadeMode?: FacadeMode | "auto";
   /** Only consulted when `facadeMode` is "auto"; merged over facade-auto.ts's built-in table. */
   autoClients?: Readonly<Record<string, FacadeMode>>;
+  /** Told when a review link prompt is sent or withheld. Observation only; a throw is dropped. */
+  onReviewLinkPrompt?: (outcome: "sent" | "withheld") => void;
   /** `toolFacade.explainAutoMode`: record + log why "auto" chose what it chose (observability only). */
   explainAutoMode?: boolean;
   /** `toolFacade.outputSchema`: "omit" drops `outputSchema` from every tool tools/list advertises
@@ -520,7 +522,13 @@ export function createMcpServer(opts: McpServerOptions): Server {
     const result = await opts.registry.dispatch(name, args, ctx);
     if (!result.ok) {
       // A caller whose own request is pending review gets the review link, never the form too.
-      const link = reviewLinkResult(result.error, ctx, confirmation, unavailable);
+      const link = reviewLinkResult(
+        result.error,
+        ctx,
+        confirmation,
+        unavailable,
+        opts.onReviewLinkPrompt,
+      );
       if (link !== undefined) return link;
       // THE-583 + THE-1106: offered only when the SDK will ACTUALLY deliver it — offerInputRequired.
       if (

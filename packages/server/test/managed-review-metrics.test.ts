@@ -30,7 +30,7 @@ import { decline } from "./managed-review-status-fixture";
 const FAMILY = "reliquary_tc_managed_review_";
 const OFF = { ...ON, marker: undefined };
 const SECRET = "test-only-secret-not-a-real-credential-0123456789";
-const SAMPLE = /^reliquary_tc_managed_review_[a-z_]+(\{(event|cause|outcome|state)="[a-z_]+"\})? \d+$/;
+const SAMPLE = /^reliquary_tc_managed_review_[a-z_]+\{(event|cause|outcome|state)="[a-z_]+"\} \d+$/;
 
 afterEach(() => vi.useRealTimers());
 
@@ -44,7 +44,7 @@ async function samples(metrics: MetricsRecorder): Promise<string[]> {
   return texts.flatMap((text) => text.split("\n")).filter((line) => line.startsWith(FAMILY));
 }
 
-async function valueOf(h: Pick<Harness, "metrics">, series: string): Promise<number | undefined> {
+async function sampleOf(h: Pick<Harness, "metrics">, series: string): Promise<number | undefined> {
   const line = (await samples(h.metrics)).find((s) => s.startsWith(`${FAMILY}${series} `));
   return line === undefined ? undefined : Number(line.slice(line.lastIndexOf(" ") + 1));
 }
@@ -53,17 +53,18 @@ it("counts an approved review from admission to the write, by audit event", asyn
   const h = await wired(ON);
   refused(await send(h));
   refused(await send(h));
-  expect(await valueOf(h, 'open{state="undecided"}')).toBe(1);
+  expect(await sampleOf(h, 'open{state="undecided"}')).toBe(1);
   await approve(h);
-  expect(await valueOf(h, 'open{state="approved"}')).toBe(1);
+  expect(await sampleOf(h, 'open{state="approved"}')).toBe(1);
   expect((await send(h)).ok).toBe(true);
   for (const event of ["requested", "approved", "execution_started", "execution_completed"])
-    expect(await valueOf(h, `events_total{event="${event}"}`), event).toBe(1);
-  expect(await valueOf(h, 'admissions_total{outcome="created"}')).toBe(1);
-  expect(await valueOf(h, 'admissions_total{outcome="coalesced"}')).toBe(1);
+    expect(await sampleOf(h, `events_total{event="${event}"}`), event).toBe(1);
+  expect(await sampleOf(h, 'admissions_total{outcome="created"}')).toBe(1);
+  expect(await sampleOf(h, 'admissions_total{outcome="coalesced"}')).toBe(1);
   for (const state of ["undecided", "approved", "executing"])
-    expect(await valueOf(h, `open{state="${state}"}`), state).toBe(0);
-  expect(await valueOf(h, "service_open")).toBe(1);
+    expect(await sampleOf(h, `open{state="${state}"}`), state).toBe(0);
+  expect(await sampleOf(h, 'service_state{state="open"}')).toBe(1);
+  expect(await sampleOf(h, 'service_state{state="closed"}')).toBe(0);
 });
 
 it("counts a decline, the refused resend after it, and an expiry", async () => {
@@ -71,23 +72,24 @@ it("counts a decline, the refused resend after it, and an expiry", async () => {
   refused(await send(h));
   await decline(h);
   refused(await send(h));
-  expect(await valueOf(h, 'events_total{event="declined"}')).toBe(1);
-  expect(await valueOf(h, 'admissions_total{outcome="not_admitted"}')).toBe(1);
+  expect(await sampleOf(h, 'events_total{event="declined"}')).toBe(1);
+  expect(await sampleOf(h, 'admissions_total{outcome="not_admitted"}')).toBe(1);
   addNote(h, "other.md");
   refused(await send(h, "v1", "other.md"));
   h.wiring.managedReviews?.expire(Date.now() + 16 * 60_000);
-  expect(await valueOf(h, 'events_total{event="expired"}')).toBe(1);
-  expect(await valueOf(h, 'open{state="undecided"}')).toBe(0);
+  expect(await sampleOf(h, 'events_total{event="expired"}')).toBe(1);
+  expect(await sampleOf(h, 'open{state="undecided"}')).toBe(0);
 });
 
 it("counts what a closing service invalidates, and reports the service closed", async () => {
   const h = await wired(ON);
   refused(await send(h));
   await h.wiring.close();
-  expect(await valueOf(h, 'events_total{event="invalidated"}')).toBe(1);
-  expect(await valueOf(h, 'invalidations_total{cause="service_close"}')).toBe(1);
-  expect(await valueOf(h, 'open{state="undecided"}')).toBe(0);
-  expect(await valueOf(h, "service_open")).toBe(0);
+  expect(await sampleOf(h, 'events_total{event="invalidated"}')).toBe(1);
+  expect(await sampleOf(h, 'invalidations_total{cause="service_close"}')).toBe(1);
+  expect(await sampleOf(h, 'open{state="undecided"}')).toBe(0);
+  expect(await sampleOf(h, 'service_state{state="open"}')).toBe(0);
+  expect(await sampleOf(h, 'service_state{state="closed"}')).toBe(1);
 });
 
 it("names the cleanup sweep as the cause when it ends an approved review", async () => {
@@ -97,15 +99,15 @@ it("names the cleanup sweep as the cause when it ends an approved review", async
   await approve(h);
   h.history.prepare("UPDATE reviewer_designations SET revoked_at = ?").run(Date.now());
   vi.advanceTimersByTime(15_000);
-  expect(await valueOf(h, 'invalidations_total{cause="sweep"}')).toBe(1);
-  expect(await valueOf(h, 'open{state="approved"}')).toBe(0);
+  expect(await sampleOf(h, 'invalidations_total{cause="sweep"}')).toBe(1);
+  expect(await sampleOf(h, 'open{state="approved"}')).toBe(0);
 });
 
 it("counts a call refused by the preparation budget", async () => {
   const h = await wired(ON);
   for (let i = 0; i < 11; i++) refused(await send(h));
-  expect(await valueOf(h, 'admissions_total{outcome="budget"}')).toBe(1);
-  expect(await valueOf(h, 'events_total{event="requested"}')).toBe(1);
+  expect(await sampleOf(h, 'admissions_total{outcome="budget"}')).toBe(1);
+  expect(await sampleOf(h, 'events_total{event="requested"}')).toBe(1);
 });
 
 it("counts a review link prompt once sent, and once withheld from a client that answered", async () => {
@@ -115,8 +117,8 @@ it("counts a review link prompt once sent, and once withheld from a client that 
   const call = modernCaller(h, BOTH, {}, undefined, { onReviewLinkPrompt });
   expect((await call()).asks).toEqual([LINK_KEY]);
   expect((await call({ inputResponses: { [LINK_KEY]: { action: "accept" } } })).refused).toBe(true);
-  expect(await valueOf(h, 'link_prompts_total{outcome="sent"}')).toBe(1);
-  expect(await valueOf(h, 'link_prompts_total{outcome="withheld"}')).toBe(1);
+  expect(await sampleOf(h, 'link_prompts_total{outcome="sent"}')).toBe(1);
+  expect(await sampleOf(h, 'link_prompts_total{outcome="withheld"}')).toBe(1);
 });
 
 it("labels a series with a closed category only: no vault, path, account, client or id", async () => {
@@ -129,7 +131,8 @@ it("labels a series with a closed category only: no vault, path, account, client
   expect(lines.length).toBeGreaterThan(5);
   for (const line of lines) expect(line).toMatch(SAMPLE);
   const text = lines.join("\n");
-  for (const secret of [h.sub, NOTE, "v1", "writer", h.sessionId]) expect(text).not.toContain(secret);
+  for (const secret of [h.sub, NOTE, "v1", "writer", h.sessionId])
+    expect(text).not.toContain(secret);
 });
 
 it.each([
