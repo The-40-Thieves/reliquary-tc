@@ -212,7 +212,7 @@ gate in CI.
 | THE-579 | _internal planning reference — see repo history_ | — | 3 |
 | THE-582 | _internal planning reference — see repo history_ | — | 4 |
 | THE-583 | Request bodies are parsed once, not twice (THE-583, #553). | CHANGELOG.md (1.13.0) | 19 |
-| THE-585 | _internal planning reference — see repo history_ | — | 22 |
+| THE-585 | _internal planning reference — see repo history_ | — | 23 |
 | THE-588 | _internal planning reference — see repo history_ | — | 6 |
 | THE-589 | `generate_uri`'s `vault` input is renamed `vault_name` (THE-589). | CHANGELOG.md (1.12.0) | 1 |
 | THE-590 | _internal planning reference — see repo history_ | — | 2 |
@@ -395,6 +395,6 @@ gate in CI.
 | THE-1131 | New `toolFacade.profile` (`"full"` \| `"core"`, default `"full"`) — an OPT-IN, smaller curated tool surface; the default does not change (THE-1131, PR #984). | CHANGELOG.md (1.31.4) | 9 |
 | THE-1133 | `@modelcontextprotocol/server` 2.0.0→2.1.0, dev `@modelcontextprotocol/sdk` 1.29.0→1.30.1 (THE-1133, PR 1). | CHANGELOG.md (1.31.4) | 1 |
 
-376 distinct ticket(s) across 1002 source file(s) under
+376 distinct ticket(s) across 1004 source file(s) under
 `packages/*/src`; 222 resolved to a public summary, 154
 fall back to the internal-reference placeholder above.
