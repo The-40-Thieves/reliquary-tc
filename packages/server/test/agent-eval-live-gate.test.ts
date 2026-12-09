@@ -165,6 +165,28 @@ describe("agent eval: the live gate", () => {
     expect(loadRecords(join(s.dir, "run")).every((r) => r.client === "live")).toBe(true);
   });
 
+  it("charges an attempt that left no record in the summary written right after the abort", async () => {
+    const s = scratch();
+    const broken = makeFakeClient({
+      correct: () => true,
+      patch: () => ({ costKnown: false, usageByModel: {}, finalText: "", exit: 1 }),
+    });
+    const deps = {
+      env: { ANTHROPIC_API_KEY: PLACEHOLDER },
+      log: () => {},
+      makeLive: vi.fn(() => ({ kind: "live" as const, runTrial: broken.runTrial })),
+    };
+    const res = await main([...s.args, "--live", "--server-config", s.serverConfig], deps);
+    expect(res.status).toBe("aborted");
+    expect(res.spentUsd).toBeCloseTo(0.25, 10);
+    const summary = (): { chargedUsd: number; lostAttemptsUsd: number } =>
+      JSON.parse(readFileSync(join(s.dir, "run", "summary.json"), "utf8"));
+    expect(summary()).toMatchObject({ chargedUsd: 0.25, lostAttemptsUsd: 0.25 });
+    const again = await main([...s.args, "--report-only"], deps);
+    expect(again.spentUsd).toBeCloseTo(0.25, 10);
+    expect(summary()).toMatchObject({ chargedUsd: 0.25, lostAttemptsUsd: 0.25 });
+  });
+
   it("--report-only refuses a config or task file the run was not started with", async () => {
     const s = scratch();
     const deps = { env: {}, log: () => {}, makeLive: vi.fn() };
