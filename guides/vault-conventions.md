@@ -4,7 +4,8 @@ description: Set folder rules in SCHEMA.md, choose which violations block a writ
 ---
 
 A folder can declare rules for the notes in it: which frontmatter properties are required, which values
-and tags are allowed, how files are named, which note types and file types belong there, how notes link
+and tags are allowed, how files are named, whether a new note whose name nearly repeats an existing one
+is flagged, which note types and file types belong there, how notes link
 to each other, whether an edit must prove the note was read first, whether notes are archived instead of
 deleted, and how serious each violation is.
 The rules live in a `SCHEMA.md` file.
@@ -112,6 +113,7 @@ conventions:
   filenames:
     pattern: '^\d{4}-\d{2}-\d{2} [a-z0-9-]+\.md$'
     unique: true
+    near_duplicate: true
     severity:
       pattern: block
       unique: warn
@@ -121,10 +123,11 @@ conventions:
 | --- | --- |
 | `pattern` | One pattern, or a list. The whole file name, extension included, must match at least one (`filename_pattern`). |
 | `unique` | `true` means no other note in the vault may have the same name (`filename_not_unique`). Names are compared without `.md`, ignoring case, as links resolve them. |
-| `severity` | `warn` or `block` for both rules, or a map with `pattern`, `unique` and `"*"`. Defaults to `warn`. |
+| `near_duplicate` | `true` means creating a note whose name closely matches the name of an existing note is reported (`filename_near_duplicate`). Always a warning. See [near-duplicate names](#near-duplicate-names). |
+| `severity` | `warn` or `block` for `pattern` and `unique`, or a map with `pattern`, `unique` and `"*"`. Defaults to `warn`. `near_duplicate` takes no level. |
 
-A child layer replaces `pattern`, or removes it with `null` or `[]`. `unique: false` turns the rule off
-for a folder. `SCHEMA.md` itself is never judged.
+A child layer replaces `pattern`, or removes it with `null` or `[]`. `unique: false` and
+`near_duplicate: false` turn those rules off for a folder. `SCHEMA.md` itself is never judged.
 
 A pattern uses a subset of regular-expression syntax, written in single quotes so YAML leaves the
 backslashes alone:
@@ -144,6 +147,45 @@ The unique rule compares a note with the notes the caller may read, so a name he
 caller cannot see is not reported. The rule lists the vault's notes once per call that needs it, which
 costs time on a large vault. A move keeps its own name: the note is not compared with the place it left.
 A copy that keeps the name creates a second note of that name, and breaks the rule.
+
+#### Near-duplicate names {#near-duplicate-names}
+
+`near_duplicate: true` asks that a note created in the folder is flagged when a note with a closely
+matching name already exists anywhere in the vault, so the existing note can be extended instead of
+duplicated (GH #1331). The rule only warns. The match is a heuristic, so the write always lands, and
+the warning (`filename_near_duplicate`) names the matching notes in `values`. There is no `block` level:
+`severity: block` on the group does not apply to it, and a level named for `near_duplicate` in the
+`severity` map is dropped with a file warning.
+
+Two names closely match when they are equal after these steps, and only these:
+
+1. the `.md` extension is dropped;
+2. the name is Unicode NFC-normalised and lower-cased;
+3. every whitespace, separator and punctuation character is removed: spaces, hyphens, underscores,
+   dots, commas, brackets, quotes and the rest of the Unicode punctuation and separator classes.
+
+Letters, digits, combining marks and symbols such as `+` are compared as written. There is no fuzzy
+score and no edit distance. `Project Plan`, `project plan`, `project-plan`, `Project_Plan` and
+`ProjectPlan` all match each other. `Project Plans`, `Project Plan 2` and `Plan Project` match none of
+them. A name made only of removed characters matches nothing.
+
+- **An equal name is not this rule's.** Two notes with the same name as written are what `unique`
+  reports, and this rule stays silent whether or not `unique` is set. Where `unique` is set, a name
+  that differs by case alone is also left to it, because `unique` compares names without case. One pair
+  of notes never gets both warnings.
+- **Only creating a note is judged**: a create by any checked tool, and a move, rename or copy to a
+  path where no note was. An overwrite, an upsert over an existing note and every edit of a note that
+  was already there are not judged, so a note that has a near duplicate can be edited without the
+  warning repeating.
+- **A move is not compared with the place it left**, as for `unique`. A copy's source stays, so a copy
+  under a closely matching new name is flagged against its own source.
+- **Only notes the caller may read are compared.** A note the caller cannot read is never the reason
+  for a warning and is not counted in one. The result is the same as if that note did not exist.
+  A caller who may write the new note but not read it gets no verdict, as for `unique`.
+- The rule shares the one listing of the vault's notes that `unique` and the link rules use, so it costs
+  no extra walk in a call that already needs one.
+
+`lint_wiki` reports nothing for this rule: it is about a call, and the sweep sees notes at rest.
 
 ### Links {#links}
 
@@ -370,6 +412,8 @@ its value; the note's type is not part of the identity. So:
   under `edits.require_prev_hash` at `block` every edit of an existing note without a hash adds it and is refused. {/* config-path:ignore */}
 - **A delete where notes are archived is a violation of the call too.** Under `deletes.archive_to` at `block` {/* config-path:ignore */}
   every delete of a note the rule covers is refused, whatever the note holds.
+- **A near-duplicate name never blocks.** `filenames.near_duplicate` has no `block` level: the note is {/* config-path:ignore */}
+  created and the result carries the warning.
 
 ### Moves and copies {#moves-and-copies}
 
