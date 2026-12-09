@@ -68,13 +68,13 @@ No human confirmation is required to call this tool.
 | `frontmatter_failures[].error` | `string` | with parent | — |
 | `notes_read_refused` | `number` |  | — |
 | `notes_read_failed` | `number` |  | — |
+| `notes_placeholder_skipped` | `number` |  | — |
 | `read_refusals` | `object[]` |  | — |
 | `read_refusals[].path` | `string` | with parent | — |
 | `read_refusals[].error` | `string` | with parent | — |
 | `model` | `string` |  | — |
-| `dimensions` | `number` |  | — |
 
-_5 more field(s) not shown; `describe_capability` returns the full output schema._
+_6 more field(s) not shown; `describe_capability` returns the full output schema._
 
 ## Related tools {#related-tools}
 

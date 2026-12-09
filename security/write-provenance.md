@@ -322,6 +322,24 @@ obsidian_tc_provenance:
 - `execute_template` stamps after Templater has written the note, so the note exists unstamped for
   an instant and a stamp failure leaves Templater's output as it was.
 
+### Attribution fields and one author per note {#attribution-fields-and-one-author-per-note}
+
+`provenance.stamp.attribution: true` adds three fields to the same stamp object. Each name says how
+far to trust the value:
+
+- `authored_by`: the principal, written **only** when a bearer token proved it.
+- `authored_by_unverified`: the caller label nobody proved (stdio, `auth.mode: none`), written
+  instead of `authored_by`. The two never appear together.
+- `source_model_claimed`: the model the client says it is. The server never verifies a model, so
+  there is no "verified" model field.
+
+`provenance.stamp.oneAuthorPerNote: true` refuses a mutating call with `author_collision`, before
+anything is written, when it names a note whose stamp carries `authored_by` for a different
+verified principal than the caller. An unverified caller, an unstamped note and an unverified
+stamp are never refused. See [Note attribution](/guides/note-attribution/) for the rules, the
+limits, a Dataview note that lists notes by author, and the block to paste into `CLAUDE.md` and
+`AGENTS.md`.
+
 ## Configuration {#configuration}
 
 ```json
@@ -331,7 +349,13 @@ obsidian_tc_provenance:
     "host": { "mode": "hashed" },
     "retentionDays": 365,
     "query": { "maxScanRows": 100000 },
-    "stamp": { "gitTrailers": false, "frontmatter": false, "frontmatterKey": "obsidian_tc_provenance" }
+    "stamp": {
+      "gitTrailers": false,
+      "frontmatter": false,
+      "frontmatterKey": "obsidian_tc_provenance",
+      "attribution": false,
+      "oneAuthorPerNote": false
+    }
   }
 }
 ```
@@ -345,6 +369,9 @@ obsidian_tc_provenance:
 - `stamp.gitTrailers` and `stamp.frontmatter` default to `false`; `stamp.frontmatterKey` names the
   key (letters, digits, `_` and `-`, up to 64 characters). Setting either stamp while `enabled` is
   `false` is a configuration error.
+- `stamp.attribution` and `stamp.oneAuthorPerNote` default to `false`. `attribution` needs
+  `frontmatter`, and `oneAuthorPerNote` needs `attribution`; anything else is a configuration
+  error.
 
 A hashed host id lets records correlate across restarts without naming the machine.
 

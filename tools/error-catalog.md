@@ -18,12 +18,13 @@ region between the markers — add the error to the shared `err` map and regener
 </Note>
 
 {/* BEGIN GENERATED: errors */}
-Every failure reliquary-tc returns carries one of these **39** canonical codes, **39** of which ship a recovery hint. The code is the stable contract — branch on it rather than on the message, which is a human-readable default that may be replaced with something more specific at the throw site.
+Every failure reliquary-tc returns carries one of these **40** canonical codes, **40** of which ship a recovery hint. The code is the stable contract — branch on it rather than on the message, which is a human-readable default that may be replaced with something more specific at the throw site.
 
 | Code | Default message | Recovery |
 |---|---|---|
 | `aborted` | operation aborted by caller | The caller's AbortSignal fired before the operation finished. Re-issue the call fresh if the work is still wanted; this is not a transient failure of the operation itself. |
 | `acl_denied` | path denied by folder ACL | This path is outside the folder ACL for this caller. Call inspect_acl to see which roots are permitted and retry within one of them. |
+| `author_collision` | note is stamped for a different author | This note is stamped as authored by a different verified principal, and nothing was written. Write to a note of your own (a new path) and link to this one; do not retry. A person can edit the note directly or remove its stamp. |
 | `bases_syntax_error` | invalid .base YAML or filter syntax | The .base file's YAML or filter syntax is invalid. Fix the file — read_base shows how the server parses it. |
 | `command_not_allowlisted` | command is not in the vault allowlist | The command is not in this vault's allowlist. Add it there (deny-by-default is intentional) — list_commands shows what is currently permitted. |
 | `compute_budget_exceeded` | operation exceeded its compute budget | The input exhausted its compute budget and will do so again identically — do not retry. Simplify the pattern or expression, or narrow what it runs over. |

@@ -159,7 +159,7 @@ gate in CI.
 | THE-487 | _internal planning reference — see repo history_ | — | 1 |
 | THE-488 | _internal planning reference — see repo history_ | — | 5 |
 | THE-489 | _internal planning reference — see repo history_ | — | 2 |
-| THE-490 | _internal planning reference — see repo history_ | — | 8 |
+| THE-490 | _internal planning reference — see repo history_ | — | 7 |
 | THE-491 | _internal planning reference — see repo history_ | — | 6 |
 | THE-496 | _internal planning reference — see repo history_ | — | 11 |
 | THE-497 | _internal planning reference — see repo history_ | — | 11 |
@@ -216,7 +216,7 @@ gate in CI.
 | THE-588 | _internal planning reference — see repo history_ | — | 6 |
 | THE-589 | `generate_uri`'s `vault` input is renamed `vault_name` (THE-589). | CHANGELOG.md (1.12.0) | 1 |
 | THE-590 | _internal planning reference — see repo history_ | — | 2 |
-| THE-591 | _internal planning reference — see repo history_ | — | 7 |
+| THE-591 | _internal planning reference — see repo history_ | — | 6 |
 | THE-600 | _internal planning reference — see repo history_ | — | 4 |
 | THE-603 | _internal planning reference — see repo history_ | — | 8 |
 | THE-605 | _internal planning reference — see repo history_ | — | 5 |
@@ -395,6 +395,6 @@ gate in CI.
 | THE-1131 | New `toolFacade.profile` (`"full"` \| `"core"`, default `"full"`) — an OPT-IN, smaller curated tool surface; the default does not change (THE-1131, PR #984). | CHANGELOG.md (1.31.4) | 9 |
 | THE-1133 | `@modelcontextprotocol/server` 2.0.0→2.1.0, dev `@modelcontextprotocol/sdk` 1.29.0→1.30.1 (THE-1133, PR 1). | CHANGELOG.md (1.31.4) | 1 |
 
-376 distinct ticket(s) across 1018 source file(s) under
+376 distinct ticket(s) across 1024 source file(s) under
 `packages/*/src`; 222 resolved to a public summary, 154
 fall back to the internal-reference placeholder above.

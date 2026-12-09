@@ -35,6 +35,7 @@
         "group": "Guides",
         "pages": [
           "guides/external-capture-import",
+          "guides/note-attribution",
           "guides/vault-conventions"
         ]
       },

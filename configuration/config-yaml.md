@@ -80,6 +80,7 @@ until this generator existed, by which point five entire defaulted blocks had go
     "writeConcurrencyPerVault": 4,
     "queueMax": 1000,
     "streamingWalk": false,
+    "cloudPlaceholders": "skip",
     "chunkTokens": 512,
     "backgroundEmbed": {
       "mode": "idle",
@@ -331,7 +332,9 @@ until this generator existed, by which point five entire defaulted blocks had go
     "stamp": {
       "gitTrailers": false,
       "frontmatter": false,
-      "frontmatterKey": "obsidian_tc_provenance"
+      "frontmatterKey": "obsidian_tc_provenance",
+      "attribution": false,
+      "oneAuthorPerNote": false
     }
   },
   "plane": {
