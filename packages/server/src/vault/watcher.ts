@@ -10,6 +10,7 @@
 // and content_hash makes the watcher's redundant re-read a no-op.
 import { lstatSync, realpathSync, statSync, watch } from "node:fs";
 import { join } from "node:path";
+import { type PlaceholderDetector, withoutPlaceholders } from "./cloud-placeholders";
 import { readNote } from "./notes-io";
 
 /** Vault-relative file Obsidian keeps its Files & links settings (incl. Excluded files) in. The one
@@ -36,6 +37,8 @@ export interface VaultWatchOptions {
    *  emits one per file; coalescing turns both into a single pass per path. */
   debounceMs?: number;
   onError?: (err: unknown, vaultId: string) => void;
+  /** Names online-only cloud files (cloud-placeholders.ts); `false` reads every changed note. */
+  detectPlaceholders?: PlaceholderDetector | false;
 }
 
 /**
@@ -70,7 +73,7 @@ export function normalizeWatchPath(filename: string): string {
  */
 export function registerVaultWatch(
   vaults: readonly { id: string; path: string }[],
-  cfg: { enabled: boolean; debounceMs: number },
+  cfg: { enabled: boolean; debounceMs: number; cloudPlaceholders?: "skip" | "download" },
   hooks: Pick<VaultWatchOptions, "onUpsert" | "onDelete" | "onVaultConfigChange">,
 ): () => void {
   if (!cfg.enabled) return () => {};
@@ -81,6 +84,7 @@ export function registerVaultWatch(
   return startVaultWatch({
     targets: vaults.map((v) => ({ vaultId: v.id, root: v.path })),
     debounceMs: cfg.debounceMs,
+    ...(cfg.cloudPlaceholders === "download" ? { detectPlaceholders: false as const } : {}),
     onUpsert: hooks.onUpsert,
     onDelete: hooks.onDelete,
     ...(hooks.onVaultConfigChange ? { onVaultConfigChange: hooks.onVaultConfigChange } : {}),
@@ -163,7 +167,9 @@ export function startVaultWatch(opts: VaultWatchOptions): () => void {
     for (const [vaultId, paths] of pending) {
       const root = rootById.get(vaultId);
       if (root === undefined) continue;
-      for (const rel of paths) {
+      const detect = opts.detectPlaceholders;
+      const readable = detect === false ? paths : withoutPlaceholders(root, [...paths], detect);
+      for (const rel of readable) {
         // All classification and every alias guard lives in resolveWatchedPath — see its docstring.
         const r = resolveWatchedPath(root, rel);
         if (r.kind === "upsert") opts.onUpsert(vaultId, rel, r.content);

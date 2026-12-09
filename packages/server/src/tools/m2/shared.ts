@@ -9,7 +9,7 @@ import type { EmbeddingProvider } from "../../embeddings";
 import type { RetrievalLogger } from "../../experiential/log";
 import type { AutoRoute } from "../../search/auto-route";
 import type { ChunkContext } from "../../search/chunk";
-import type { IndexStats } from "../../search/indexer";
+import type { IndexStats, IndexVaultArgs } from "../../search/indexer";
 import type { RepresentationManifest } from "../../search/representation";
 import type { VaultRegistry } from "../../vault/registry";
 
@@ -92,4 +92,7 @@ export interface M2Deps {
   /** THE-490/THE-591: config.indexing.streamingWalk. Off/absent -> index_vault's walk is
    *  byte-identical to before this flag existed (indexVault's default eager walkVault). */
   streamingWalk?: boolean;
+  /** config.indexing.cloudPlaceholders, and the test seam for its metadata call (IndexVaultArgs). */
+  cloudPlaceholders?: IndexVaultArgs["cloudPlaceholders"];
+  detectPlaceholders?: IndexVaultArgs["detectPlaceholders"];
 }

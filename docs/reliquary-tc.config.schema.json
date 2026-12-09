@@ -1483,6 +1483,15 @@
           "description": "Walk the vault lazily per-directory (walkVaultStream) instead of materializing the full sorted file list before indexing starts. Lower peak memory on large vaults; index output is unchanged either way.",
           "type": "boolean"
         },
+        "cloudPlaceholders": {
+          "default": "skip",
+          "description": "Online-only cloud files (iCloud \"Optimize Mac Storage\", OneDrive Files On-Demand) during indexing. \"skip\" (default): such a note is not read, so it is not downloaded; what the index already holds for it stays, and index_vault reports the count in notes_placeholder_skipped. \"download\": index every note, which makes the sync client download each online-only one. Detection needs the compiled native module on macOS and Windows; without it these files are read as before.",
+          "type": "string",
+          "enum": [
+            "skip",
+            "download"
+          ]
+        },
         "chunkTokens": {
           "default": 512,
           "description": "Chunker token budget: a note section over this many estimated tokens is sub-split on paragraph boundaries. Participates in the representation fingerprint, and unlike the other axes a change here requires a full re-index — different budget means different chunk boundaries, so stored vectors no longer describe any chunk that exists.",
@@ -3124,6 +3133,16 @@
               "description": "The frontmatter key the stamp is written under when `frontmatter` is on. A caller-supplied value under this key in a note being created is replaced by the real stamp.",
               "type": "string",
               "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
+            },
+            "attribution": {
+              "default": false,
+              "description": "Add attribution fields to the frontmatter stamp of a note an agent CREATES, under the same `frontmatterKey` object: `authored_by` (the principal, only when a bearer token proved it), otherwise `authored_by_unverified` (the caller label nobody proved), and `source_model_claimed` (the model the client says it is; the server never verifies a model). Needs `frontmatter`.",
+              "type": "boolean"
+            },
+            "oneAuthorPerNote": {
+              "default": false,
+              "description": "Refuse a mutating tool call (`author_collision`, before anything is written) that names a note whose stamp carries `authored_by` for a different verified principal than the caller. A caller the server did not verify (stdio, `auth.mode: none`), an unstamped note and an unverified stamp are never refused, and edits made outside the server are not seen. Needs `attribution`.",
+              "type": "boolean"
             }
           }
         }

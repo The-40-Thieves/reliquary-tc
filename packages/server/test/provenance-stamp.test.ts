@@ -23,6 +23,8 @@ describe("provenance.stamp config", () => {
       gitTrailers: false,
       frontmatter: false,
       frontmatterKey: "obsidian_tc_provenance",
+      attribution: false,
+      oneAuthorPerNote: false,
     });
   });
 

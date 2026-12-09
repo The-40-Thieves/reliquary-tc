@@ -176,6 +176,15 @@ module.exports.SAFE_IO_PINNED_WRITE = impl.SAFE_IO_PINNED_WRITE;
 // True on a binary whose safeWriteNoteAtomic / safeWriteNoteExclusive create the missing folders below a pin
 // inside the verified walk; undefined on an older .node and on the fallback.
 module.exports.SAFE_IO_PINNED_MKDIR = impl.SAFE_IO_PINNED_MKDIR;
+// Online-only cloud files (iCloud dataless, OneDrive Files On-Demand), one batched metadata call.
+// Always a function: the fallback has its own, and an older .node that predates it gets the same
+// answer here, that nothing is a placeholder, because it has no signal to read.
+module.exports.cloudPlaceholders =
+  typeof impl.cloudPlaceholders === "function"
+    ? impl.cloudPlaceholders
+    : (paths) => paths.map(() => false);
+// True only on a compiled binary that reads the placeholder bits; undefined otherwise.
+module.exports.CLOUD_PLACEHOLDER_DETECTION = impl.CLOUD_PLACEHOLDER_DETECTION;
 // Exported for the loader unit test (packages/server/test/native-triple.test.ts).
 module.exports.hostTriple = hostTriple;
 module.exports.isMusl = isMusl;

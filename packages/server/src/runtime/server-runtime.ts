@@ -524,6 +524,7 @@ export async function buildServerRuntime(
       makeOnIndexed,
       indexHealth,
       streamingWalk: config.indexing.streamingWalk,
+      cloudPlaceholders: config.indexing.cloudPlaceholders,
       backgroundEmbed: config.indexing.backgroundEmbed, // GH #995 follow-up; renamed fix round (Codex review)
       indexVaultRecorded,
       roles,

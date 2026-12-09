@@ -119,6 +119,16 @@ export declare function safeUnlink(abs: string, pinned?: PinnedDir): boolean;
  *  only (undefined on an older binary and on the pure-JS fallback). */
 export declare function safeRmdir(abs: string, pinned?: PinnedDir): void;
 
+/** One flag per path, in order: true for an online-only cloud file (an iCloud dataless file, a
+ *  OneDrive Files On-Demand placeholder), which a read would make the sync client download. One call
+ *  for a whole walk. Reads metadata only and opens none of the files; a path that cannot be examined
+ *  is reported false. Always false on Linux and on the pure-JS fallback, which has no signal to read
+ *  (see {@link CLOUD_PLACEHOLDER_DETECTION}). */
+export declare function cloudPlaceholders(paths: string[]): boolean[];
+
+/** True on a compiled native module whose {@link cloudPlaceholders} reads the placeholder bits;
+ *  undefined on an older binary and on the pure-JS fallback, where every path is reported false. */
+export declare const CLOUD_PLACEHOLDER_DETECTION: true | undefined;
 /** True when the compiled native binary is active; false when on the pure-JS fallback. */
 export declare const nativeLoaded: boolean;
 

@@ -76,6 +76,18 @@ export const ProvenanceConfigSchema = z
           .describe(
             "The frontmatter key the stamp is written under when `frontmatter` is on. A caller-supplied value under this key in a note being created is replaced by the real stamp.",
           ),
+        attribution: z
+          .boolean()
+          .default(false)
+          .describe(
+            "Add attribution fields to the frontmatter stamp of a note an agent CREATES, under the same `frontmatterKey` object: `authored_by` (the principal, only when a bearer token proved it), otherwise `authored_by_unverified` (the caller label nobody proved), and `source_model_claimed` (the model the client says it is; the server never verifies a model). Needs `frontmatter`.",
+          ),
+        oneAuthorPerNote: z
+          .boolean()
+          .default(false)
+          .describe(
+            "Refuse a mutating tool call (`author_collision`, before anything is written) that names a note whose stamp carries `authored_by` for a different verified principal than the caller. A caller the server did not verify (stdio, `auth.mode: none`), an unstamped note and an unverified stamp are never refused, and edits made outside the server are not seen. Needs `attribution`.",
+          ),
       })
       .prefault({})
       .describe(
@@ -85,5 +97,13 @@ export const ProvenanceConfigSchema = z
   .refine((p) => p.enabled || !(p.stamp.gitTrailers || p.stamp.frontmatter), {
     message: "provenance.stamp needs provenance.enabled",
     path: ["stamp"],
+  })
+  .refine((p) => p.stamp.frontmatter || !p.stamp.attribution, {
+    message: "provenance.stamp.attribution needs provenance.stamp.frontmatter",
+    path: ["stamp", "attribution"],
+  })
+  .refine((p) => p.stamp.attribution || !p.stamp.oneAuthorPerNote, {
+    message: "provenance.stamp.oneAuthorPerNote needs provenance.stamp.attribution",
+    path: ["stamp", "oneAuthorPerNote"],
   })
   .prefault({});
