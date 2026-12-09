@@ -2,7 +2,7 @@
 // no model is called and nothing is spent. It pins the properties a paid run depends on: each arm
 // sees only its own tools, the spend cap stops the run before the next trial, a stopped run resumes
 // without repeating a recorded trial, and a control arm that answers is reported as leakage.
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { ARM_TOOLS } from "../eval/agent/arms";
@@ -10,7 +10,16 @@ import { parseRunConfig, planTrials, type RunConfig } from "../eval/agent/config
 import { type FakeProfile, makeFakeClient } from "../eval/agent/fake-client";
 import { renderTable, summarize } from "../eval/agent/report";
 import { runTrials } from "../eval/agent/runner";
-import { acquireRunLock, loadRecords, lostUsd, pendingTrials, trialId } from "../eval/agent/store";
+import {
+  acquireRunLock,
+  loadRecords,
+  lostUsd,
+  markStarted,
+  pendingTrials,
+  settleLostAttempts,
+  trialId,
+  unrecordedUsd,
+} from "../eval/agent/store";
 import { type AgentTask, checkAnswer, parseTasks, promptLeaks } from "../eval/agent/tasks";
 import { makeTempDir, rmTemp } from "./tmp";
 
@@ -85,6 +94,9 @@ describe("agent eval: tasks and config", () => {
     const leaky = { id: "x", question: "Is it colour-1?", answer: { allOf: ["colour-1"] } };
     expect(promptLeaks(leaky)).toEqual(["colour-1"]);
     expect(() => parseTasks([leaky], 1)).toThrow(/contains its own answer/);
+    const inside = { id: "y", question: "Which of the hundred notes?", answer: { allOf: ["red"] } };
+    expect(promptLeaks(inside)).toEqual([]);
+    expect(parseTasks([inside], 1)).toHaveLength(1);
     expect(() => parseTasks(TASKS, 30)).toThrow(/at least 30/);
   });
 
@@ -324,6 +336,39 @@ describe("agent eval: run loop against the fake client", () => {
     expect(res.reason).toMatch(/advertised read_note/);
     expect(client.calls()).toBe(1);
     expect(loadRecords(runDir)[0]?.armViolation).toMatch(/read_note/);
+    // The record of the violation stays, so a resume must stop again instead of skipping past it.
+    const honest = makeFakeClient(PROFILE);
+    const again = runTrials({
+      runDir,
+      config: config(),
+      tasks: TASKS,
+      client: honest,
+      log: () => {},
+    });
+    expect(again.status).toBe("aborted");
+    expect(again.reason).toMatch(/wrong tool list.*new --run-dir/);
+    expect(honest.calls()).toBe(0);
+    const s = summarize(loadRecords(runDir), config(), TASKS);
+    expect(s.armViolations).toEqual(["t1__control__r1"]);
+    expect(renderTable(s)).toMatch(/INVALID: 1 trial\(s\) ran with the wrong tool list/);
+  });
+
+  it("charges a lost attempt once when settling was interrupted before its marker was cleared", () => {
+    const runDir = tempRun();
+    mkdirSync(join(runDir, "started"));
+    markStarted(runDir, "t1__grep__r1");
+    const marker = join(runDir, "started", "t1__grep__r1.json");
+    const kept = readFileSync(marker, "utf8");
+    expect(settleLostAttempts(runDir, 0.25)).toBe(1);
+    writeFileSync(marker, kept);
+    expect(unrecordedUsd(runDir, 0.25)).toBeCloseTo(0.25, 10);
+    settleLostAttempts(runDir, 0.25);
+    expect(lostUsd(runDir)).toBeCloseTo(0.25, 10);
+    // A later attempt at the same trial is a new attempt and is charged.
+    markStarted(runDir, "t1__grep__r1");
+    expect(unrecordedUsd(runDir, 0.25)).toBeCloseTo(0.5, 10);
+    settleLostAttempts(runDir, 0.25);
+    expect(lostUsd(runDir)).toBeCloseTo(0.5, 10);
   });
 
   it("writes each record atomically and leaves no temp file behind", () => {

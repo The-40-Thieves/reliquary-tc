@@ -67,6 +67,7 @@ export const trialId = (k: TrialKey): string => `${k.taskId}__${k.arm}__r${k.rep
 const trialsDir = (runDir: string): string => join(runDir, "trials");
 const startedDir = (runDir: string): string => join(runDir, "started");
 const lostFile = (runDir: string): string => join(runDir, "lost-attempts.jsonl");
+const markerFile = (runDir: string, id: string): string => join(startedDir(runDir), `${id}.json`);
 
 const identityFile = (runDir: string): string => join(runDir, "run-config.json");
 
@@ -159,7 +160,7 @@ export function loadRecords(runDir: string): TrialRecord[] {
 
 /** Mark a trial started. The marker outlives a crash, which is how a paid, unrecorded trial is seen. */
 export function markStarted(runDir: string, id: string): void {
-  writeFileSync(join(startedDir(runDir), `${id}.json`), `${new Date().toISOString()}\n`);
+  writeFileSync(markerFile(runDir, id), `${new Date().toISOString()} ${randomUUID()}\n`);
 }
 
 export function writeRecord(runDir: string, record: TrialRecord): void {
@@ -167,7 +168,7 @@ export function writeRecord(runDir: string, record: TrialRecord): void {
   const tmp = join(runDir, `${record.id}.tmp`);
   writeFileSync(tmp, `${JSON.stringify(record, null, 2)}\n`);
   renameSync(tmp, final);
-  rmSync(join(startedDir(runDir), `${record.id}.json`), { force: true });
+  rmSync(markerFile(runDir, record.id), { force: true });
 }
 
 /** Ids of trials that started and never wrote a record. */
@@ -179,29 +180,49 @@ export function pendingTrials(runDir: string): string[] {
     .sort(byCodeUnit);
 }
 
-/** Move every pending trial to the lost-attempt ledger at `chargeUsd` each (its real cost is
- *  unknown, so the full ceiling), and clear its marker so the trial can run again. */
-export function settleLostAttempts(runDir: string, chargeUsd: number): number {
-  const pending = pendingTrials(runDir);
-  for (const id of pending) {
-    appendFileSync(lostFile(runDir), `${JSON.stringify({ id, chargedUsd: chargeUsd })}\n`);
-    rmSync(join(startedDir(runDir), `${id}.json`), { force: true });
-  }
-  return pending.length;
+/** One line of the lost-attempt ledger. `attempt` is the text of the marker it was settled from. */
+interface LostAttempt {
+  id: string;
+  chargedUsd: number;
+  attempt?: string;
 }
 
-export function lostUsd(runDir: string): number {
-  if (!existsSync(lostFile(runDir))) return 0;
+function lostAttempts(runDir: string): LostAttempt[] {
+  if (!existsSync(lostFile(runDir))) return [];
   return readFileSync(lostFile(runDir), "utf8")
     .split("\n")
     .filter(Boolean)
-    .reduce((n, l) => n + (JSON.parse(l) as { chargedUsd: number }).chargedUsd, 0);
+    .map((l) => JSON.parse(l) as LostAttempt);
+}
+
+/** Pending attempts the ledger does not hold yet. A marker whose attempt is already there was
+ *  left by a settle that stopped between the ledger line and the marker's removal. */
+function unsettled(runDir: string): { id: string; attempt: string }[] {
+  const settled = new Set(lostAttempts(runDir).map((l) => l.attempt));
+  return pendingTrials(runDir)
+    .map((id) => ({ id, attempt: readFileSync(markerFile(runDir, id), "utf8").trim() }))
+    .filter((p) => !settled.has(p.attempt));
+}
+
+/** Move every pending trial to the lost-attempt ledger at `chargeUsd` each (its real cost is
+ *  unknown, so the full ceiling), and clear its marker so the trial can run again. An attempt is
+ *  charged once however often this is interrupted. Returns how many attempts it charged. */
+export function settleLostAttempts(runDir: string, chargeUsd: number): number {
+  const fresh = unsettled(runDir);
+  for (const { id, attempt } of fresh)
+    appendFileSync(lostFile(runDir), `${JSON.stringify({ id, chargedUsd: chargeUsd, attempt })}\n`);
+  for (const id of pendingTrials(runDir)) rmSync(markerFile(runDir, id), { force: true });
+  return fresh.length;
+}
+
+export function lostUsd(runDir: string): number {
+  return lostAttempts(runDir).reduce((n, l) => n + l.chargedUsd, 0);
 }
 
 /** What attempts without a record have cost: the settled ledger plus `ceilingUsd` for each trial
  *  still pending. A run that aborts leaves its last attempt pending until the next invocation. */
 export function unrecordedUsd(runDir: string, ceilingUsd: number): number {
-  return lostUsd(runDir) + pendingTrials(runDir).length * ceilingUsd;
+  return lostUsd(runDir) + unsettled(runDir).length * ceilingUsd;
 }
 
 /** Everything the run directory has cost so far: recorded trials plus lost attempts. */

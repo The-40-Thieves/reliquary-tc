@@ -39,7 +39,9 @@ function answerLine(finalText: string): string {
 }
 
 const NEGATORS = ["not", "no", "never"];
-/** A letter in any script (it has a case, or the text was lower-cased from one) or an ASCII digit. */
+/** A letter that has a case, or an ASCII digit. A script without case (Chinese, Japanese, Thai)
+ *  writes no space between words, so no boundary can be read from it: there a phrase still matches
+ *  anywhere, which is the lenient side. */
 const isWordChar = (c: string): boolean =>
   c !== "" && (c.toLowerCase() !== c.toUpperCase() || (c >= "0" && c <= "9"));
 
@@ -59,6 +61,14 @@ function standsAlone(got: string, want: string, at: number): boolean {
   const joinsBefore = isWordChar(want.charAt(0)) && isWordChar(got.charAt(at - 1));
   const joinsAfter = isWordChar(want.charAt(want.length - 1)) && isWordChar(got.charAt(end));
   return !joinsBefore && !joinsAfter;
+}
+
+/** Whether `want` occurs in `text` at least once as a whole word. */
+function occursAlone(text: string, want: string): boolean {
+  if (want === "") return false;
+  for (let at = text.indexOf(want); at >= 0; at = text.indexOf(want, at + 1))
+    if (standsAlone(text, want, at)) return true;
+  return false;
 }
 
 /** Whether `got` gives `phrase` at least once as a whole word, without a negation directly before
@@ -86,7 +96,7 @@ export function checkAnswer(task: AgentTask, finalText: string): { pass: boolean
 export function promptLeaks(task: AgentTask): string[] {
   const q = norm(task.question);
   return [...(task.answer.allOf ?? []), ...(task.answer.anyOf ?? [])].filter((s) =>
-    q.includes(norm(s)),
+    occursAlone(q, norm(s)),
   );
 }
 

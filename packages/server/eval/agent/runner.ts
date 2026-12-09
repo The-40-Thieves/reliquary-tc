@@ -130,6 +130,20 @@ function preflight(opts: RunOptions, remaining: number, spent: number, lost: num
   log(`maximum possible cost: ${usd(maxPossibleCostUsd(config, remaining, spent))} USD`);
 }
 
+/** A recorded trial that ran with the wrong tool list makes the whole run invalid: the arms no
+ *  longer differ only in their tools. Such a directory is never resumed. */
+function invalidRun(runDir: string, records: readonly TrialRecord[]): RunResult | undefined {
+  const bad = records.filter((r) => r.armViolation !== undefined).map((r) => r.id);
+  if (bad.length === 0) return undefined;
+  return {
+    status: "aborted",
+    ran: 0,
+    skipped: records.length,
+    spentUsd: spentUsd(runDir),
+    reason: `${bad.join(", ")} ran with the wrong tool list, so this run is invalid: start again in a new --run-dir`,
+  };
+}
+
 /** Run the remaining trials of a run directory. One invocation at a time: the directory is locked
  *  for the whole call (see acquireRunLock for what a lock left by a crash needs). */
 export function runTrials(opts: RunOptions): RunResult {
@@ -150,7 +164,13 @@ function runLocked(opts: RunOptions): RunResult {
     serverConfigSha256: client.fingerprint,
   });
   const lost = settleLostAttempts(runDir, config.maxTrialUsd);
-  const done = new Set(loadRecords(runDir).map((r) => r.id));
+  const records = loadRecords(runDir);
+  const invalid = invalidRun(runDir, records);
+  if (invalid !== undefined) {
+    log(`STOP: ${invalid.reason}`);
+    return invalid;
+  }
+  const done = new Set(records.map((r) => r.id));
   const byId = new Map(tasks.map((t) => [t.id, t]));
   const todo = planTrials(config, tasks).filter((k) => !done.has(trialId(k)));
   let spent = spentUsd(runDir);

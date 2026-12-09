@@ -57,6 +57,8 @@ export interface Summary {
   /** Charged for attempts that started and left no record; in no arm's row. */
   lostAttemptsUsd: number;
   overCeilingTrials: string[];
+  /** Trials that ran with a tool list other than their arm's. Any entry makes the run invalid. */
+  armViolations: string[];
   unpricedModels: string[];
 }
 
@@ -192,6 +194,7 @@ export function summarize(
     chargedUsd: mine.reduce((n, r) => n + r.chargedUsd, 0) + lostAttemptsUsd,
     lostAttemptsUsd,
     overCeilingTrials: mine.filter((r) => r.overCeiling).map((r) => r.id),
+    armViolations: mine.filter((r) => r.armViolation !== undefined).map((r) => r.id),
     unpricedModels: [...new Set(mine.flatMap((r) => r.unpricedModels))].sort(byCodeUnit),
   };
 }
@@ -208,6 +211,10 @@ function banners(s: Summary): string[] {
   const out: string[] = [];
   if (s.client === "fake" || s.client === "mixed")
     out.push("**DRY RUN: fake client. Every number below is synthetic and measures nothing.**");
+  if (s.armViolations.length > 0)
+    out.push(
+      `**INVALID: ${s.armViolations.length} trial(s) ran with the wrong tool list. No number below compares the arms.**`,
+    );
   if (!s.complete)
     out.push(`**INCOMPLETE: ${s.finishedTrials} of ${s.plannedTrials} planned trials finished.**`);
   if (s.leakage.flagged)

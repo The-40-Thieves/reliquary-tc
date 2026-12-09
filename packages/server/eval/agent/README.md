@@ -113,8 +113,11 @@ A JSON array of `{ "id", "question", "answer": { "allOf": [...], "anyOf": [...] 
 The agent must end its reply with `ANSWER: ...`; the checker looks only at the text after the last
 marker, lower-cased with whitespace collapsed. Every `allOf` string must be in it, and one `anyOf`
 string when any is given. A string matches as a whole word: `"7"` does not match `17`, and `red` does
-not match `hundred` or `reds`, so list each accepted form under `anyOf`. An occurrence directly after `not`, `no`, `never` or `n't` does not count, so `ANSWER: not teal` does not pass a task that accepts `teal`; the checker reads no further than that. `sources` is for audit and is never shown to the agent. A task whose question contains one of
-its own answer strings is refused at load.
+not match `hundred` or `reds`, so list each accepted form under `anyOf`. The rule reads letters that have a case and ASCII digits; in a script without case (Chinese, Japanese, Thai) a string still matches anywhere. An occurrence directly after `not`, `no`, `never` or `n't` does not count, so `ANSWER: not teal` does not pass a task that accepts `teal`; the checker reads no further than that. `sources` is for audit and is never shown to the agent. A task whose question contains one of
+its own answer strings, as a whole word, is refused at load.
+
+A trial that ran with a tool list other than its arm's makes the run invalid. The run stops, the
+summary says `INVALID`, and the directory is not resumed: start again in a new `--run-dir`.
 
 ## Output files
 
