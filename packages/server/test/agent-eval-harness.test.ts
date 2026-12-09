@@ -67,6 +67,20 @@ describe("agent eval: tasks and config", () => {
     expect(checkAnswer(task, "ANSWER: piano colour-1").pass).toBe(true);
   });
 
+  it("does not find an accepted phrase inside a longer word or number", () => {
+    const red = { id: "r", question: "Which colour?", answer: { allOf: ["red"] } };
+    expect(checkAnswer(red, "ANSWER: hundred").pass).toBe(false);
+    expect(checkAnswer(red, "ANSWER: redder").pass).toBe(false);
+    expect(checkAnswer(red, "ANSWER: red.").pass).toBe(true);
+    expect(checkAnswer(red, "ANSWER: hundred, then red").pass).toBe(true);
+    expect(checkAnswer(TASKS[0] as AgentTask, "ANSWER: colour-10").pass).toBe(false);
+    const seven = { id: "s", question: "How many?", answer: { anyOf: ["7", "seven"] } };
+    expect(checkAnswer(seven, "ANSWER: 17").pass).toBe(false);
+    expect(checkAnswer(seven, "ANSWER: 7 notes").pass).toBe(true);
+    const accented = { id: "e", question: "Which word?", answer: { allOf: ["cafe"] } };
+    expect(checkAnswer(accented, "ANSWER: decaf\u00e9cafe\u00e9").pass).toBe(false);
+  });
+
   it("refuses a task whose question contains its own answer", () => {
     const leaky = { id: "x", question: "Is it colour-1?", answer: { allOf: ["colour-1"] } };
     expect(promptLeaks(leaky)).toEqual(["colour-1"]);

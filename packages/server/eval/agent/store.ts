@@ -198,6 +198,12 @@ export function lostUsd(runDir: string): number {
     .reduce((n, l) => n + (JSON.parse(l) as { chargedUsd: number }).chargedUsd, 0);
 }
 
+/** What attempts without a record have cost: the settled ledger plus `ceilingUsd` for each trial
+ *  still pending. A run that aborts leaves its last attempt pending until the next invocation. */
+export function unrecordedUsd(runDir: string, ceilingUsd: number): number {
+  return lostUsd(runDir) + pendingTrials(runDir).length * ceilingUsd;
+}
+
 /** Everything the run directory has cost so far: recorded trials plus lost attempts. */
 export function spentUsd(runDir: string): number {
   return loadRecords(runDir).reduce((n, r) => n + r.chargedUsd, 0) + lostUsd(runDir);

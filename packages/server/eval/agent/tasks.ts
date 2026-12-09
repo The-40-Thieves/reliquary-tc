@@ -39,7 +39,9 @@ function answerLine(finalText: string): string {
 }
 
 const NEGATORS = ["not", "no", "never"];
-const isWordChar = (c: string): boolean => (c >= "a" && c <= "z") || (c >= "0" && c <= "9");
+/** A letter in any script (it has a case, or the text was lower-cased from one) or an ASCII digit. */
+const isWordChar = (c: string): boolean =>
+  c !== "" && (c.toLowerCase() !== c.toUpperCase() || (c >= "0" && c <= "9"));
 
 /** Whether `text` ends in a negation, so the phrase that follows it is being denied, not given. */
 function endsNegated(text: string): boolean {
@@ -50,13 +52,22 @@ function endsNegated(text: string): boolean {
   );
 }
 
-/** Whether `got` gives `phrase` at least once without a negation directly before it. A narrow
- *  check: "not teal" does not give "teal", "teal, not blue" does. It reads no further than that. */
+/** Whether the occurrence of `want` at `at` stands on its own: where the phrase starts or ends in
+ *  a letter or digit, the character beyond that edge is not one ("red" is not in "hundred"). */
+function standsAlone(got: string, want: string, at: number): boolean {
+  const end = at + want.length;
+  const joinsBefore = isWordChar(want.charAt(0)) && isWordChar(got.charAt(at - 1));
+  const joinsAfter = isWordChar(want.charAt(want.length - 1)) && isWordChar(got.charAt(end));
+  return !joinsBefore && !joinsAfter;
+}
+
+/** Whether `got` gives `phrase` at least once as a whole word, without a negation directly before
+ *  it. A narrow check: "not teal" does not give "teal", "teal, not blue" does. It reads no further. */
 function affirms(got: string, phrase: string): boolean {
   const want = norm(phrase);
   if (want === "") return true;
   for (let at = got.indexOf(want); at >= 0; at = got.indexOf(want, at + 1))
-    if (!endsNegated(got.slice(0, at))) return true;
+    if (standsAlone(got, want, at) && !endsNegated(got.slice(0, at))) return true;
   return false;
 }
 

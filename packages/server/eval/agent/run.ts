@@ -14,7 +14,7 @@ import { makeFakeClient } from "./fake-client";
 import type { LiveOptions } from "./live-client";
 import { renderTable, summarize } from "./report";
 import { type RunResult, runTrials } from "./runner";
-import { checkReportIdentity, loadRecords, lostUsd, spentUsd } from "./store";
+import { checkReportIdentity, loadRecords, unrecordedUsd } from "./store";
 import { type AgentTask, loadTasks, tasksDigest } from "./tasks";
 
 export interface CliDeps {
@@ -56,12 +56,14 @@ function writeSummary(
   config: RunConfig,
   tasks: readonly AgentTask[],
   log: CliDeps["log"],
-): void {
-  const summary = summarize(loadRecords(runDir), config, tasks, lostUsd(runDir));
+): number {
+  const lost = unrecordedUsd(runDir, config.maxTrialUsd);
+  const summary = summarize(loadRecords(runDir), config, tasks, lost);
   writeFileSync(join(runDir, "summary.json"), `${JSON.stringify(summary, null, 2)}\n`);
   const table = renderTable(summary);
   writeFileSync(join(runDir, "summary.md"), table);
   log(table);
+  return summary.chargedUsd;
 }
 
 export async function main(argv: string[], deps: CliDeps): Promise<RunResult> {
@@ -70,8 +72,8 @@ export async function main(argv: string[], deps: CliDeps): Promise<RunResult> {
   const tasks = loadTasks(required(argv, "--tasks"), config.minTasks);
   if (argv.includes("--report-only")) {
     checkReportIdentity(runDir, { config, tasksSha256: tasksDigest(tasks) });
-    writeSummary(runDir, config, tasks, deps.log);
-    return { status: "complete", ran: 0, skipped: 0, spentUsd: spentUsd(runDir) };
+    const spent = writeSummary(runDir, config, tasks, deps.log);
+    return { status: "complete", ran: 0, skipped: 0, spentUsd: spent };
   }
   const max = flag(argv, "--max-trials");
   const maxNewTrials = max === undefined ? undefined : Number(max);
