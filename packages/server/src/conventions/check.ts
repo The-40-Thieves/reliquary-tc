@@ -10,6 +10,7 @@ import { hasDeleteRules } from "./deletes";
 import { hasEditRules } from "./edits";
 import { hasLinkRules, LINK_TARGET_CODES, linkWarnings, type NoteLinks } from "./links";
 import { hasNamingRules, type NameLookup, namingWarnings } from "./naming";
+import { hasNearNameRule } from "./near-names";
 import { scalarText } from "./parse";
 import type {
   ConventionWarning,
@@ -120,6 +121,10 @@ export const judgesEdits = (eff: EffectiveConventions, path: string): boolean =>
 /** True when the archive-instead-of-delete rule applies to this path; as for edits, a rule about a call. */
 export const judgesDeletes = (eff: EffectiveConventions, path: string): boolean =>
   hasDeleteRules(eff) && !skipped(eff, path);
+
+/** True when the near-duplicate-name rule applies to this path; a rule about a call, as the two above. */
+export const judgesNearNames = (eff: EffectiveConventions, path: string): boolean =>
+  hasNearNameRule(eff) && !skipped(eff, path);
 
 function placementWarning(
   eff: EffectiveConventions,

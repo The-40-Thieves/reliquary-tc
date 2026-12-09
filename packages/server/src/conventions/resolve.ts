@@ -209,6 +209,8 @@ function mergeNaming(eff: EffectiveConventions, layer: ConventionsLayer): void {
     eff.filenamePatterns = listOf(layer.filenamePatterns, source);
   if (layer.filenameUnique !== undefined)
     eff.filenameUnique = layer.filenameUnique ? { source } : undefined;
+  if (layer.filenameNearDuplicate !== undefined)
+    eff.filenameNearDuplicate = layer.filenameNearDuplicate ? { source } : undefined;
   if (layer.allowedTypes !== undefined) eff.allowedTypes = listOf(layer.allowedTypes, source);
   if (layer.fileTypes !== undefined) eff.fileTypes = listOf(layer.fileTypes, source);
   for (const [rule, level] of Object.entries(layer.filenameSeverity ?? {})) {

@@ -33,6 +33,9 @@ export interface ConventionsLayer {
   filenamePatterns?: string[];
   /** Note names unique across the vault; `false` turns an inherited rule off. */
   filenameUnique?: boolean;
+  /** `filenames.near_duplicate`: a created note's name is compared with the readable notes' names
+   *  (near-names.ts); `false` turns an inherited rule off. Warn only: it takes no severity. */
+  filenameNearDuplicate?: boolean;
   /** Severity of `pattern` and `unique` (`"*"` = both); `null` removes the inherited leaf. */
   filenameSeverity?: Record<string, Severity | null>;
   /** Note types allowed in the folder, and file extensions allowed in it; `[]` removes. */
@@ -109,6 +112,8 @@ export interface EffectiveConventions {
   filenamePatterns?: SourcedValues;
   /** Present when note names must be unique across the vault. */
   filenameUnique?: { source: string };
+  /** Present when creating a note with a closely matching name is reported. */
+  filenameNearDuplicate?: { source: string };
   filenameSeverity?: Record<string, SourcedSeverity>;
   allowedTypes?: SourcedValues;
   fileTypes?: SourcedValues;
@@ -154,6 +159,7 @@ export const CONVENTION_CODES = [
   "placement_not_allowed",
   "filename_pattern",
   "filename_not_unique",
+  "filename_near_duplicate",
   "type_not_allowed_here",
   "file_type_not_allowed",
   "link_not_wikilink",
