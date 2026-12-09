@@ -29,8 +29,14 @@ vi.mock("node:fs", async (importOriginal) => {
       if (String(a.at(0)).endsWith(".md")) contentReads.paths.push(String(a.at(0)));
       return fn(...a);
     };
+  const readdir = real.readdirSync as (...a: unknown[]) => unknown;
   return {
     ...real,
+    // A folder named "locked" cannot be listed, as one the process has no right to read.
+    readdirSync: (...a: unknown[]): unknown => {
+      if (String(a.at(0)).endsWith("locked")) throw new Error("EACCES: permission denied");
+      return readdir(...a);
+    },
     readFileSync: noting(real.readFileSync as (...a: unknown[]) => unknown),
     openSync: noting(real.openSync as (...a: unknown[]) => number),
     createReadStream: noting(real.createReadStream as (...a: unknown[]) => unknown),
@@ -248,7 +254,34 @@ describe("probeCloudPlaceholders: reads and faults", () => {
     expect(states.find((s) => s.vaultId === "throws")?.error).toContain("acl boom");
     expect(states.find((s) => s.vaultId === "main")?.placeholders).toBe(1);
     const gone = states.find((s) => s.vaultId === "gone");
-    expect(gone?.placeholders).toBe(0);
+    expect(gone?.error).toContain("could not be listed");
+  });
+});
+
+describe("probeCloudPlaceholders: a count that cannot be trusted", () => {
+  it("is an error, not zero, when the metadata call throws or answers short", () => {
+    const root = makeVault(FILES);
+    const vault = { id: "main", root, isReadable: () => true };
+    const throwing = probeCloudPlaceholders([vault], () => {
+      throw new Error("native call failed");
+    });
+    expect(throwing.at(0)?.error).toContain("native call failed");
+    const short = probeCloudPlaceholders([vault], () => [true]);
+    expect(short.at(0)?.error).toContain("different number of files");
+    expect(short.at(0)?.placeholders).toBe(0);
+  });
+
+  it("counts what it can and says how many folders it could not list", async () => {
+    const root = makeVault({ ...FILES, "locked/e.md": "# E\n" });
+    const states = probeCloudPlaceholders(
+      [{ id: "main", root, isReadable: () => true }],
+      flagging("n/b.md"),
+    );
+    expect(states.at(0)).toMatchObject({ notes: 4, placeholders: 1, unlistedDirs: 1 });
+    const none = await run({ probe: () => [state({ unlistedDirs: 2 })] });
+    expect(none.status).toBe("warning");
+    expect(none.issues?.join(" ")).toContain("vault main: 2 folder(s) could not be listed");
+    expect(none.details?.counts).toEqual(["main=0/10 (incomplete)"]);
   });
 });
 

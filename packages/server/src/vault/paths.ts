@@ -257,17 +257,19 @@ function walkStart(absRoot: string, sub: string | undefined): { abs: string; acl
  * G2.4 default-deny set). `root` is the absolute vault root; `sub` an optional
  * vault-relative starting directory. Returns vault-relative forward-slash paths.
  */
-export function walkVault(
-  root: string,
-  opts: { sub?: string; extensions?: string[]; recursive?: boolean; includeFolders?: boolean } = {},
-): WalkEntry[] {
+interface WalkOptions {
+  sub?: string;
+  extensions?: string[];
+  recursive?: boolean;
+  includeFolders?: boolean;
+  onUnlistable?: (relDir: string) => void;
+}
+
+export function walkVault(root: string, opts: WalkOptions = {}): WalkEntry[] {
   return drainSteps(walkVaultSteps(root, opts));
 }
 
-export function* walkVaultSteps(
-  root: string,
-  opts: { sub?: string; extensions?: string[]; recursive?: boolean; includeFolders?: boolean } = {},
-): ScanSteps<WalkEntry[]> {
+export function* walkVaultSteps(root: string, opts: WalkOptions = {}): ScanSteps<WalkEntry[]> {
   const recursive = opts.recursive ?? true;
   const exts = opts.extensions?.map((e) => e.toLowerCase());
   const absRoot = resolve(root);
@@ -279,6 +281,7 @@ export function* walkVaultSteps(
     try {
       entries = readdirSync(dir, { withFileTypes: true });
     } catch {
+      opts.onUnlistable?.(prefix);
       return;
     }
     for (const e of entries) {

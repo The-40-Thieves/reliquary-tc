@@ -16,7 +16,7 @@ import { buildAcls } from "../../runtime/acl-build";
 import { exclusionStatePath, loadVaultExclusion } from "../../search/index-exclusion";
 import {
   cloudPlaceholderDetection,
-  detectCloudPlaceholders,
+  detectCloudPlaceholdersStrict,
   type PlaceholderDetector,
 } from "../../vault/cloud-placeholders";
 import { canonicalizeVaultRoot } from "../../vault/registry";
@@ -50,7 +50,7 @@ export function cloudPlaceholdersViewFor(
   probe: boolean,
   host: { detection: boolean; detect: PlaceholderDetector; platform: string } = {
     detection: cloudPlaceholderDetection,
-    detect: detectCloudPlaceholders,
+    detect: detectCloudPlaceholdersStrict,
     platform: process.platform,
   },
 ): CloudPlaceholdersView {

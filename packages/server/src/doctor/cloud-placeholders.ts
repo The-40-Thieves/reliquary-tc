@@ -17,7 +17,9 @@ export interface CloudPlaceholderState {
   notes: number;
   placeholders: number;
   samplePaths: string[];
-  /** Set when this vault's walk threw: the question could not be answered for it. */
+  /** Folders the walk could not list and skipped: the count may be low. Absent when none. */
+  unlistedDirs?: number;
+  /** Set when the vault could not be walked or the metadata call failed: no count for it. */
   error?: string;
 }
 
@@ -66,28 +68,41 @@ function undetected(view: CloudPlaceholdersView, details: Details): CheckResult 
   };
 }
 
+function countLabel(s: CloudPlaceholderState): string {
+  if (s.error !== undefined) return `${s.vaultId}=ERROR`;
+  const incomplete = s.unlistedDirs !== undefined ? " (incomplete)" : "";
+  return `${s.vaultId}=${s.placeholders}/${s.notes}${incomplete}`;
+}
+
+/** What stops a vault's count from being trusted: no count at all, or folders left out of it. */
+function faultLines(s: CloudPlaceholderState): string[] {
+  if (s.error !== undefined) return [`vault ${s.vaultId}: placeholder probe failed: ${s.error}`];
+  if (s.unlistedDirs !== undefined)
+    return [
+      `vault ${s.vaultId}: ${s.unlistedDirs} folder(s) could not be listed, so the count may be low`,
+    ];
+  return [];
+}
+
 function probed(view: CloudPlaceholdersView, states: CloudPlaceholderState[]): CheckResult {
   const details: Details = {
     detection: "on",
     mode: view.mode,
-    counts: states.map((s) =>
-      s.error !== undefined ? `${s.vaultId}=ERROR` : `${s.vaultId}=${s.placeholders}/${s.notes}`,
-    ),
+    counts: states.map(countLabel),
   };
   if (states.length === 0)
     return { status: "ok", summary: "cloud placeholders: no vault to inspect", details };
-  const faults = states
-    .filter((s) => s.error !== undefined)
-    .map((s) => `vault ${s.vaultId}: placeholder probe failed: ${s.error}`);
+  const faults = states.flatMap(faultLines);
   const holding = states.filter((s) => s.error === undefined && s.placeholders > 0);
   if (holding.length > 0) return found(view.mode, holding, faults, details);
   if (faults.length > 0) {
     return {
       status: "warning",
-      summary: `cloud placeholders: ${faults.length} vault(s) failed to probe`,
+      summary: `cloud placeholders: the count is missing or incomplete for ${faults.length} vault(s)`,
       details,
       issues: faults,
-      remediation: "The vault root could not be walked: check the fault named in `issues`.",
+      remediation:
+        "Fix the fault named in `issues` (a vault root or folder the server cannot list, or a failing native module) and run `doctor --probe` again.",
     };
   }
   return {
@@ -155,7 +170,8 @@ export function cloudPlaceholdersCheck(view: CloudPlaceholdersView): Check {
 /**
  * Per-vault placeholder counts behind `doctor --probe`. Walks each root as the index pass does
  * (`.md` files, the read ACL, the Excluded files list) and asks `detect` about the result in one
- * call. A vault whose walk throws carries the fault as its `error`; the others still answer.
+ * call. A vault whose root cannot be listed, or whose metadata call fails, carries the fault as its
+ * `error`; the others still answer. A folder that cannot be listed is counted in `unlistedDirs`.
  */
 export function probeCloudPlaceholders(
   vaults: ReadonlyArray<{
@@ -168,16 +184,24 @@ export function probeCloudPlaceholders(
 ): CloudPlaceholderState[] {
   return vaults.map(({ id, root, isReadable, exclusion }): CloudPlaceholderState => {
     try {
-      const rels = walkVault(root, { extensions: [".md"] })
+      const unlisted: string[] = [];
+      const onUnlistable = (relDir: string): void => {
+        unlisted.push(relDir);
+      };
+      const rels = walkVault(root, { extensions: [".md"], onUnlistable })
         .filter((e) => isReadable(e.aclRel) && !exclusion?.isExcluded(e.relPath))
         .map((e) => e.relPath);
+      if (unlisted.includes("")) throw new Error("the vault root could not be listed");
       const flags = rels.length > 0 ? detect(rels.map((rel) => join(root, rel))) : [];
+      if (flags.length !== rels.length)
+        throw new Error("the metadata call answered for a different number of files");
       const flagged = rels.filter((_, i) => flags.at(i) === true);
       return {
         vaultId: id,
         notes: rels.length,
         placeholders: flagged.length,
         samplePaths: flagged.slice(0, 5),
+        ...(unlisted.length > 0 ? { unlistedDirs: unlisted.length } : {}),
       };
     } catch (e) {
       return { vaultId: id, notes: 0, placeholders: 0, samplePaths: [], error: errorMessage(e) };
