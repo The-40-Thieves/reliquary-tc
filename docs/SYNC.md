@@ -183,6 +183,27 @@ written to stderr; the other vaults are unaffected.
 pull, a completed `ob sync`) when you want the whole tree reconciled in one pass rather than
 file by file — and it is the only mechanism when the watch is off.
 
+### Online-only cloud files (iCloud, OneDrive)
+
+A vault inside iCloud Drive with "Optimize Mac Storage", or inside OneDrive with Files On-Demand,
+holds files whose content is not on the disk. Reading one makes the sync client download it, so an
+index pass over such a vault used to download every evicted note.
+
+Indexing now asks the operating system which notes are online-only (file metadata only, one call
+per pass, no file opened) and skips them:
+
+- The note is not read, so it is not downloaded.
+- It is not treated as deleted. Chunks, the notes row and the links already indexed for it stay as
+  they were at its last read, and catch up on the first pass that finds the file local again.
+- `index_vault` reports the count as `notes_placeholder_skipped`, and the server log names a sample.
+- The vault watch ignores a change to such a file, so an eviction is not answered with a download.
+
+To index everything and accept the downloads, set `indexing.cloudPlaceholders: "download"`. This is
+a config key only; no tool argument forces a download. Tools that read a note you name
+(`read_note` and the like) still read it, which downloads it.
+
+Detection needs the compiled native module on macOS and Windows. Without it (the pure-JS fallback)
+these files cannot be told apart and are read as before; the server says so once on stderr.
 ## What never syncs
 
 Regardless of tier, never place these inside the synced vault directory:

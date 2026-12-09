@@ -6,6 +6,7 @@ import type { WriteTxnHooks } from "../../db/txn";
 import type { Database } from "../../db/types";
 import type { EmbeddingProvider } from "../../embeddings";
 import type { AclPath } from "../../vault/acl-identity";
+import type { PlaceholderOptions } from "../../vault/cloud-placeholders";
 import type { ChunkContext, chunkNote } from "../chunk";
 import type { ColbertMatrix } from "../colbert";
 import type { RepresentationManifest } from "../representation";
@@ -52,6 +53,7 @@ export interface IndexStats {
   frontmatter_failures: Array<{ path: string; error: string }>;
   notes_read_refused: number;
   notes_read_failed?: number;
+  notes_placeholder_skipped?: number;
   read_failures?: Array<{ path: string; error: string }>;
   read_refusals: Array<{ path: string; error: string }>;
   model: string;
@@ -168,7 +170,7 @@ export type DedupSource = {
 } | null;
 export type DedupCache = Map<string, DedupSource>;
 
-export interface IndexVaultArgs {
+export interface IndexVaultArgs extends PlaceholderOptions {
   db: Database;
   provider: EmbeddingProvider;
   vaultId: string;

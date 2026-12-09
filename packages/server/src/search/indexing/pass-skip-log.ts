@@ -15,7 +15,20 @@ function sampleLine(
   return `[index] vault "${vaultId}": ${count} note(s) skipped: ${reason} (${sample}${count > 3 ? ", ..." : ""})\n`;
 }
 
-export function logPassSkips(vaultId: string, stats: IndexStats): void {
+export function logPassSkips(
+  vaultId: string,
+  stats: IndexStats,
+  placeholders: ReadonlySet<string> = new Set(),
+): void {
+  if (placeholders.size > 0)
+    process.stderr.write(
+      sampleLine(
+        vaultId,
+        placeholders.size,
+        [...placeholders].slice(0, 3).map((path) => ({ path })),
+        "online-only cloud placeholder, not downloaded",
+      ),
+    );
   if (stats.notes_frontmatter_failed > 0)
     process.stderr.write(
       sampleLine(

@@ -97,8 +97,15 @@ function rougeLLcs(a, b) {
   return prev[n];
 }
 
+/** No placeholder, for every path: Node's fs.Stats carries neither st_flags nor the Windows file
+ *  attributes, so there is no metadata to read the state from. No file is touched. Mirrors
+ *  fallback.ts. */
+function cloudPlaceholders(paths) {
+  return paths.map(() => false);
+}
 module.exports.cosineSimilarity = cosineSimilarity;
 module.exports.cosineBatch = cosineBatch;
 module.exports.tokenize = tokenize;
 module.exports.bm25Score = bm25Score;
 module.exports.rougeLLcs = rougeLLcs;
+module.exports.cloudPlaceholders = cloudPlaceholders;

@@ -14,6 +14,8 @@ use napi::bindgen_prelude::{BigInt, Buffer};
 use napi::bindgen_prelude::{Float32Array, Float64Array, Int32Array};
 use napi_derive::napi;
 
+pub mod cloud_placeholder;
+
 /// Cosine similarity between a query and a document vector. Used by the semantic
 /// brute-force recall path when the sqlite-vec extension is unavailable. The query
 /// stays f64; the document arrives as a zero-copy `Float32Array` (THE-266) and each

@@ -29,6 +29,9 @@ export interface M2VaultOptions {
   chunkContext?: ChunkContext;
   /** THE-490/THE-591: config.indexing.streamingWalk, threaded to index_vault. */
   streamingWalk?: boolean;
+  /** config.indexing.cloudPlaceholders and the faked metadata call, threaded to index_vault. */
+  cloudPlaceholders?: "skip" | "download";
+  detectPlaceholders?: (absPaths: readonly string[]) => boolean[];
   metadataIndex?: { hasFts: boolean; ready: () => boolean };
   /** THE-590: passthrough so a test can wire this the same way cli.ts's run_serve does (e.g. to
    *  recordIngestStats) and observe it fire from a real registry dispatch of index_vault. */
@@ -99,6 +102,8 @@ export function makeM2Vault(opts: M2VaultOptions = {}): M2Vault {
     representation: buildRepresentationManifest(provider, {}),
     chunkContext: opts.chunkContext,
     streamingWalk: opts.streamingWalk,
+    cloudPlaceholders: opts.cloudPlaceholders,
+    detectPlaceholders: opts.detectPlaceholders,
     metadataIndex: opts.metadataIndex,
     onIndexVaultComplete: opts.onIndexVaultComplete,
     onProgress: opts.onProgress,

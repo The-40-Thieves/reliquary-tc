@@ -1483,6 +1483,15 @@
           "description": "Walk the vault lazily per-directory (walkVaultStream) instead of materializing the full sorted file list before indexing starts. Lower peak memory on large vaults; index output is unchanged either way.",
           "type": "boolean"
         },
+        "cloudPlaceholders": {
+          "default": "skip",
+          "description": "Online-only cloud files (iCloud \"Optimize Mac Storage\", OneDrive Files On-Demand) during indexing. \"skip\" (default): such a note is not read, so it is not downloaded; what the index already holds for it stays, and index_vault reports the count in notes_placeholder_skipped. \"download\": index every note, which makes the sync client download each online-only one. Detection needs the compiled native module on macOS and Windows; without it these files are read as before.",
+          "type": "string",
+          "enum": [
+            "skip",
+            "download"
+          ]
+        },
         "chunkTokens": {
           "default": 512,
           "description": "Chunker token budget: a note section over this many estimated tokens is sub-split on paragraph boundaries. Participates in the representation fingerprint, and unlike the other axes a change here requires a full re-index — different budget means different chunk boundaries, so stored vectors no longer describe any chunk that exists.",

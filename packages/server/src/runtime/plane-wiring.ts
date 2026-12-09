@@ -383,6 +383,8 @@ export interface ReconcileRunnerDeps {
   indexHealth: IndexHealthState;
   /** config.indexing.streamingWalk */
   streamingWalk: boolean;
+  /** config.indexing.cloudPlaceholders; absent -> "skip". */
+  cloudPlaceholders?: IndexVaultArgs["cloudPlaceholders"];
   /** Fix round (Codex review, finding 3): renamed from `bootEmbed` — config.indexing.backgroundEmbed
    *  paces every reconcile this runner drives, not only boot/promotion. `createReconcileRunner`'s
    *  return value is ALSO registered as the periodic `vault-reconcile` scheduled job
@@ -535,6 +537,7 @@ export function createReconcileRunner(
             },
             // THE-490/THE-591: indexing.streamingWalk. Off by default -> byte-identical to before.
             walk: { streaming: deps.streamingWalk },
+            cloudPlaceholders: deps.cloudPlaceholders,
           })
           .then(
             // THE-390: a completed reconcile that had to SKIP notes still degrades health —

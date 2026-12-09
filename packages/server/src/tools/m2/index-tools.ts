@@ -45,6 +45,7 @@ const IndexVaultResult = z.object({
   frontmatter_failures: z.array(z.object({ path: z.string(), error: z.string() })),
   notes_read_refused: z.number(),
   notes_read_failed: z.number(),
+  notes_placeholder_skipped: z.number(),
   read_refusals: z.array(z.object({ path: z.string(), error: z.string() })),
   model: z.string().optional(),
   dimensions: z.number().optional(),
@@ -115,6 +116,9 @@ export function buildIndexTools(deps: M2Deps): ToolDefinition[] {
             ...(ctx.signal ? { signal: ctx.signal } : {}),
             // THE-490/THE-591: indexing.streamingWalk. Off/absent -> byte-identical to before.
             walk: { streaming: deps.streamingWalk },
+            // indexing.cloudPlaceholders: operator config only, never a tool argument.
+            cloudPlaceholders: deps.cloudPlaceholders,
+            ...(deps.detectPlaceholders ? { detectPlaceholders: deps.detectPlaceholders } : {}),
             // THE-645: in-flight progress, fired once per completed flush() batch.
             onProgress: (p) => {
               deps.onProgress?.(v.id, p);
@@ -159,6 +163,7 @@ export function buildIndexTools(deps: M2Deps): ToolDefinition[] {
             frontmatter_failures: frontmatterFailures,
             notes_read_refused: stats.notes_read_refused,
             notes_read_failed: stats.notes_read_failed ?? 0,
+            notes_placeholder_skipped: stats.notes_placeholder_skipped ?? 0,
             read_refusals: readRefusals,
           };
           if (resolveResponseFormat(input, deps.responseFormat) === "concise")
