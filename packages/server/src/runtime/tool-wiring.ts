@@ -3,9 +3,9 @@
 // `boot.tools_registered` in eval/perf/collectors/boot.ts is pinned 4 lower than
 // REGISTERED_TOOL_COUNT — that collector imports tools/m1..m8's registrars directly).
 //
-// Composition order is load-bearing: `wireM1Tools` runs BEFORE bridge-wiring.ts (M1 has no bridge
-// dependency); `wireDomainTools` (M2-M8) runs AFTER it, because M2's dataviewBridge / M3's
-// templaterBridge / M4 itself all read the composed M4Deps object bridge-wiring.ts returns.
+// Composition order: `wireDomainTools` (M2-M8) takes the M4Deps object bridge-wiring.ts returns
+// (`DomainToolsDeps.m4Deps` is required), so calling it before the bridges does not compile.
+// `wireM1Tools` has no bridge dependency: run_serve calls it first, and the bridges do not need it.
 // See docs/design/runtime-gateway-seams.md for the extraction background.
 import type {
   ServerConfig,
