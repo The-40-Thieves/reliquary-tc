@@ -49,7 +49,7 @@ import { nativeVaultIo } from "../../vault/notes-io";
 import { type Cmd, resolveOrUsageExitWithProvenance } from "../shared";
 import { aclDoctorViews } from "./doctor-acl-views";
 import { probeAuthAsView } from "./doctor-auth-as";
-import { probeEmbeddingIntegrityFor, probeIndexCoverageFor } from "./doctor-index-probes";
+import { indexDoctorViews } from "./doctor-index-probes";
 import { probeMemoryEntities } from "./doctor-memory-probe";
 import {
   probeDbSpace,
@@ -384,10 +384,6 @@ export async function run_doctor(cmd: Cmd<"doctor">): Promise<void> {
         busyTimeoutMs,
       )
     : undefined;
-  const indexCoverage = cmd.probe ? await probeIndexCoverageFor(config, busyTimeoutMs) : undefined;
-  const embeddingIntegrity = cmd.probe
-    ? await probeEmbeddingIntegrityFor(config, busyTimeoutMs)
-    : undefined;
   // THE-1039 (GH #930): cache.db reclaimable-space, ALWAYS (no --probe gate) — see
   // probeDbSpace's own comment for why this one is cheap enough to run by default.
   const dbSpace = await probeDbSpace(config.cacheDir, busyTimeoutMs);
@@ -562,10 +558,7 @@ export async function run_doctor(cmd: Cmd<"doctor">): Promise<void> {
           ? { probe: () => notesFts.integrity as NotesFtsIntegrity }
           : {}),
       },
-      indexCoverage: {
-        ...(indexCoverage !== undefined ? { probe: () => indexCoverage } : {}),
-      },
-      embeddingIntegrity: cmd.probe ? { probe: () => embeddingIntegrity } : {},
+      ...(await indexDoctorViews(config, busyTimeoutMs, cmd.probe === true)),
       // Final-review blocker 2: validate the configured provider names against the registry —
       // an unregistered name parses cleanly now (embeddings.provider/reranker.provider are open
       // strings) and was previously invisible to doctor.

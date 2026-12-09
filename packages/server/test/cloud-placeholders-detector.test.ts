@@ -23,6 +23,29 @@ afterEach(() => {
   for (const c of cleanups.splice(0)) c();
 });
 
+describe("loadPlaceholderDetector: the strict call", () => {
+  it("throws where the lenient call answers no placeholder", () => {
+    const boom = loadPlaceholderDetector(NO_ENV, () => ({
+      cloudPlaceholders: () => {
+        throw new Error("boom");
+      },
+      CLOUD_PLACEHOLDER_DETECTION: true,
+    }));
+    expect(boom.detect(["/v/a.md"])).toEqual([false]);
+    expect(() => boom.strict(["/v/a.md"])).toThrow(/metadata call failed/);
+    const short = loadPlaceholderDetector(NO_ENV, () => ({
+      cloudPlaceholders: () => [],
+      CLOUD_PLACEHOLDER_DETECTION: true,
+    }));
+    expect(() => short.strict(["/v/a.md"])).toThrow(/metadata call failed/);
+    const fine = loadPlaceholderDetector(NO_ENV, () => ({
+      cloudPlaceholders: (paths: string[]) => paths.map(() => true),
+      CLOUD_PLACEHOLDER_DETECTION: true,
+    }));
+    expect(fine.strict(["/v/a.md"])).toEqual([true]);
+  });
+});
+
 describe("loadPlaceholderDetector", () => {
   it("uses the compiled module's batched call and reports detection as compiled", () => {
     const call = vi.fn((paths: string[]) => paths.map((p) => p.endsWith("cloud.md")));

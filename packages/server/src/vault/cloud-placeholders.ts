@@ -32,8 +32,13 @@ const NATIVE_PKG = ["@the-40-thieves", "reliquary-tc-native"].join("/");
 const none: PlaceholderDetector = (absPaths) => absPaths.map(() => false);
 
 /** `call` over `absPaths` in bounded batches. A batch that throws or answers with the wrong length is
- *  reported as no placeholder: a detection fault must not stop the pass. */
-function batched(call: (paths: string[]) => boolean[], absPaths: readonly string[]): boolean[] {
+ *  reported as no placeholder: a detection fault must not stop the pass. With `strict` it throws
+ *  instead, for a caller that reports the count and must not report a fault as zero. */
+function batched(
+  call: (paths: string[]) => boolean[],
+  absPaths: readonly string[],
+  strict = false,
+): boolean[] {
   const out: boolean[] = [];
   for (let i = 0; i < absPaths.length; i += PLACEHOLDER_BATCH) {
     const batch = absPaths.slice(i, i + PLACEHOLDER_BATCH);
@@ -44,6 +49,7 @@ function batched(call: (paths: string[]) => boolean[], absPaths: readonly string
       flags = undefined;
     }
     const usable = Array.isArray(flags) && flags.length === batch.length;
+    if (!usable && strict) throw new Error("the placeholder metadata call failed");
     const answers = usable ? (flags as unknown[]) : [];
     batch.forEach((_, j) => {
       out.push(answers.at(j) === true);
@@ -62,8 +68,9 @@ function batched(call: (paths: string[]) => boolean[], absPaths: readonly string
 export function loadPlaceholderDetector(
   env: NodeJS.ProcessEnv = process.env,
   requireFn: NativeRequire = createRequire(import.meta.url),
-): { detect: PlaceholderDetector; compiled: boolean } {
-  if (env.RELIQUARY_TC_FORCE_JS_FALLBACK === "1") return { detect: none, compiled: false };
+): { detect: PlaceholderDetector; strict: PlaceholderDetector; compiled: boolean } {
+  const off = { detect: none, strict: none, compiled: false };
+  if (env.RELIQUARY_TC_FORCE_JS_FALLBACK === "1") return off;
   try {
     const mod = requireFn(NATIVE_PKG) as {
       cloudPlaceholders?: (paths: string[]) => boolean[];
@@ -71,20 +78,33 @@ export function loadPlaceholderDetector(
     };
     const call = mod.cloudPlaceholders;
     if (mod.CLOUD_PLACEHOLDER_DETECTION === true && typeof call === "function")
-      return { detect: (absPaths) => batched(call, absPaths), compiled: true };
+      return {
+        detect: (absPaths) => batched(call, absPaths),
+        strict: (absPaths) => batched(call, absPaths, true),
+        compiled: true,
+      };
   } catch {
     // no native package: the answer below
   }
-  return { detect: none, compiled: false };
+  return off;
 }
 
 const loaded = loadPlaceholderDetector();
 
 export const detectCloudPlaceholders: PlaceholderDetector = loaded.detect;
 
+/** The same call, throwing on a fault instead of answering no placeholder. For doctor's count. */
+export const detectCloudPlaceholdersStrict: PlaceholderDetector = loaded.strict;
+
 /** True when a compiled module reads the placeholder bits. False on a host where placeholders exist
  *  (macOS, Windows) means they are not detected, and so are read and downloaded. */
 export const cloudPlaceholderDetection: boolean = loaded.compiled;
+
+/** True on the platforms that have online-only cloud files at all (macOS, Windows). Elsewhere a
+ *  missing detector loses nothing, so nothing warns about it. */
+export function hostHasCloudPlaceholders(platform: string): boolean {
+  return platform === "darwin" || platform === "win32";
+}
 
 /**
  * `rels` without the placeholders, found in one metadata call. For the vault watch: a sync client
