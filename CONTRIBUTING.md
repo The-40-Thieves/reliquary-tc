@@ -466,7 +466,7 @@ reliquary-tc is licensed under the [Apache License 2.0](./LICENSE); see also [NO
 
 Contributions need two things: a signed contributor license agreement, once, and a DCO sign-off on every commit.
 
-**Contributor License Agreement.** Before your first pull request can merge, sign [The 40 Thieves Contributor License Agreement](./CLA.md). It gives the maintainer a permanent copyright and patent license to your contribution, including the right to license it under other terms, open source or commercial, in the future. You keep the copyright. The `cla` check comments on your first pull request with the exact sentence to post; posting it signs the agreement, and the signature is recorded on the `cla-signatures` branch. If you contribute as part of your job, your employer also signs the [Corporate CLA](./CLA-CORPORATE.md).
+**Contributor License Agreement.** Before your first pull request can merge, sign [The 40 Thieves Contributor License Agreement](./CLA.md). It gives the maintainer a permanent copyright and patent license to your contribution, including the right to license it under other terms, open source or commercial, in the future. You keep the copyright. The `cla` check comments on your first pull request with the exact sentence to post; posting it signs the agreement. One agreement covers every repository in The 40 Thieves. If you contribute as part of your job, your employer also signs the [Corporate CLA](./CLA-CORPORATE.md).
 
 **Developer Certificate of Origin.** By signing off a commit you certify the [DCO](https://developercertificate.org/): that you wrote the change or otherwise have the right to submit it.
 

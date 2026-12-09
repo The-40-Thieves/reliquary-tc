@@ -53,7 +53,7 @@ puts you under Apache-2.0.
 
 ## Contributing
 
-Contributors sign [The 40 Thieves Contributor License Agreement](https://github.com/The-40-Thieves/reliquary-tc/blob/main/CLA.md)
+Contributors sign [The 40 Thieves Contributor License Agreement](https://github.com/The-40-Thieves/.github/blob/main/CLA.md)
 once, and sign off every commit under the Developer Certificate of Origin. The agreement gives the
 maintainer a permanent copyright and patent license to each contribution, including the right to
 license it under other terms in the future; contributors keep their copyright. This does not change
