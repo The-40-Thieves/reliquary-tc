@@ -263,7 +263,7 @@ describe("probeIndexCoverage (THE-1073)", () => {
 
   it("probe is absent without --probe (doctor CLI wiring only attaches it under cmd.probe)", async () => {
     // No probe attached: the check itself falls back to "not probed" — the field's whole contract
-    // (see cli/commands/doctor.ts's `cmd.probe ? await probeIndexCoverage(...) : undefined`).
+    // (see cli/commands/doctor-index-probes.ts's indexDoctorViews, which probes only under --probe).
     const r = await indexCoverageCheck({}).run(ctx);
     expect(r.status).toBe("ok");
     expect(r.details?.coverage).toBe("not probed");

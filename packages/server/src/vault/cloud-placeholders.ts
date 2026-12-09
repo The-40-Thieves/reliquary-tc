@@ -86,6 +86,12 @@ export const detectCloudPlaceholders: PlaceholderDetector = loaded.detect;
  *  (macOS, Windows) means they are not detected, and so are read and downloaded. */
 export const cloudPlaceholderDetection: boolean = loaded.compiled;
 
+/** True on the platforms that have online-only cloud files at all (macOS, Windows). Elsewhere a
+ *  missing detector loses nothing, so nothing warns about it. */
+export function hostHasCloudPlaceholders(platform: string): boolean {
+  return platform === "darwin" || platform === "win32";
+}
+
 /**
  * `rels` without the placeholders, found in one metadata call. For the vault watch: a sync client
  * that evicts a note changes the file, and reading it then would download it straight back. A

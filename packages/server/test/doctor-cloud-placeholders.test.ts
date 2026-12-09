@@ -6,7 +6,10 @@ import { join } from "node:path";
 import { ServerConfigSchema } from "@the-40-thieves/reliquary-tc-shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CapabilityProfile } from "../src/capability";
-import { cloudPlaceholdersViewFor } from "../src/cli/commands/doctor-index-probes";
+import {
+  cloudPlaceholdersViewFor,
+  indexDoctorViews,
+} from "../src/cli/commands/doctor-index-probes";
 import {
   type CloudPlaceholderState,
   type CloudPlaceholdersView,
@@ -116,7 +119,9 @@ describe("index.cloud-placeholders check", () => {
     expect(r.notes?.join(" ")).toContain("vault main: 2 of 10");
     expect(r.remediation).toBeUndefined();
   });
+});
 
+describe("index.cloud-placeholders check: detection and faults", () => {
   it("warns, and never fails, when detection is off on a host that has placeholders", async () => {
     for (const platform of ["darwin", "win32"]) {
       const probe = vi.fn(() => [state({})]);
@@ -163,15 +168,15 @@ describe("index.cloud-placeholders check", () => {
   });
 });
 
-describe("probeCloudPlaceholders", () => {
-  const FILES = {
-    "n/a.md": "# A\n",
-    "n/b.md": "# B\n",
-    "n/c.md": "# C\n",
-    "n/pic.png": "not a note",
-    "hidden/d.md": "# D\n",
-  };
+const FILES = {
+  "n/a.md": "# A\n",
+  "n/b.md": "# B\n",
+  "n/c.md": "# C\n",
+  "n/pic.png": "not a note",
+  "hidden/d.md": "# D\n",
+};
 
+describe("probeCloudPlaceholders", () => {
   it("counts the flagged notes in one metadata call and samples their paths", () => {
     const root = makeVault(FILES);
     const detect = flagging("n/b.md", "n/c.md");
@@ -203,7 +208,9 @@ describe("probeCloudPlaceholders", () => {
     expect(states.at(0)?.placeholders).toBe(1);
     expect(states.at(0)?.samplePaths).toEqual(["n/b.md"]);
   });
+});
 
+describe("probeCloudPlaceholders: reads and faults", () => {
   it("reads no note's content", () => {
     const root = makeVault(FILES);
     probeCloudPlaceholders([{ id: "main", root, isReadable: () => true }], flagging("n/b.md"));
@@ -215,9 +222,8 @@ describe("probeCloudPlaceholders", () => {
       Array.from({ length: 8 }, (_, i) => [`n/${i}.md`, "x\n"] as const),
     );
     const root = makeVault(files);
-    const states = probeCloudPlaceholders(
-      [{ id: "main", root, isReadable: () => true }],
-      (abs) => abs.map(() => true),
+    const states = probeCloudPlaceholders([{ id: "main", root, isReadable: () => true }], (abs) =>
+      abs.map(() => true),
     );
     expect(states.at(0)?.placeholders).toBe(8);
     expect(states.at(0)?.samplePaths).toHaveLength(5);
@@ -278,6 +284,20 @@ describe("cloudPlaceholdersViewFor (the doctor CLI's view)", () => {
     expect(v.mode).toBe("download");
     expect(v.detection).toBe(false);
     expect(v.platform).toBe("win32");
+  });
+
+  it("indexDoctorViews: the doctor command's one call carries all three index views", async () => {
+    const root = makeVault({ "a.md": "# A\n" });
+    const offline = await indexDoctorViews(configFor(root), 5_000, false);
+    expect(offline.indexCoverage.probe).toBeUndefined();
+    expect(offline.embeddingIntegrity.probe).toBeUndefined();
+    expect(offline.cloudPlaceholders.probe).toBeUndefined();
+    expect(offline.cloudPlaceholders.mode).toBe("skip");
+    const probed = await indexDoctorViews(configFor(root), 5_000, true);
+    // No cache.db in this temp dir: both store probes answer "nothing to check yet".
+    expect(probed.indexCoverage.probe?.()).toEqual([]);
+    expect(probed.embeddingIntegrity.probe?.()).toBeUndefined();
+    expect(typeof probed.cloudPlaceholders.detection).toBe("boolean");
   });
 });
 

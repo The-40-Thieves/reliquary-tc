@@ -203,7 +203,14 @@ a config key only; no tool argument forces a download. Tools that read a note yo
 (`read_note` and the like) still read it, which downloads it.
 
 Detection needs the compiled native module on macOS and Windows. Without it (the pure-JS fallback)
-these files cannot be told apart and are read as before; the server says so once on stderr.
+these files cannot be told apart and are read as before; the server says so once on stderr, and
+`reliquary-tc doctor` reports it as a warning (`index.cloud-placeholders`).
+
+`reliquary-tc doctor --probe` counts the online-only notes of each vault as they are now, with the
+same metadata call and without opening a file. A count above zero is a warning: those notes are not
+indexed or searchable until they are downloaded, or until `indexing.cloudPlaceholders` is set to
+`download`. With `download` set, doctor says the next index pass will download them.
+
 ## What never syncs
 
 Regardless of tier, never place these inside the synced vault directory:

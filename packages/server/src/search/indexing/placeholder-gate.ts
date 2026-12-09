@@ -9,7 +9,11 @@
 //
 // `indexing.cloudPlaceholders: "download"` turns the gate off: no metadata call, every note read.
 import { join } from "node:path";
-import { cloudPlaceholderDetection, detectCloudPlaceholders } from "../../vault/cloud-placeholders";
+import {
+  cloudPlaceholderDetection,
+  detectCloudPlaceholders,
+  hostHasCloudPlaceholders,
+} from "../../vault/cloud-placeholders";
 import type { DesiredEdge, EdgeProvenance, EdgeType } from "../edges";
 import type { IndexStats, IndexVaultArgs } from "./types";
 
@@ -30,13 +34,25 @@ export interface PlaceholderGate {
   readonly skipped: ReadonlySet<string>;
 }
 
-let warnedUndetected = false;
+/** What the undetected warning reads: whether a compiled module answers, the platform, and
+ *  whether the line was already written. Tests pass their own; a pass uses the process's. */
+export interface PlaceholderHost {
+  detection: boolean;
+  platform: string;
+  warned: boolean;
+}
+
+const processHost: PlaceholderHost = {
+  detection: cloudPlaceholderDetection,
+  platform: process.platform,
+  warned: false,
+};
 
 /** Says once per process that placeholders cannot be told apart on a host that has them. */
-function warnWhenUndetected(): void {
-  if (warnedUndetected || cloudPlaceholderDetection) return;
-  if (process.platform !== "darwin" && process.platform !== "win32") return;
-  warnedUndetected = true;
+function warnWhenUndetected(host: PlaceholderHost): void {
+  if (host.warned || host.detection) return;
+  if (!hostHasCloudPlaceholders(host.platform)) return;
+  host.warned = true;
   process.stderr.write(
     "[index] online-only cloud files (iCloud, OneDrive) are not detected without the compiled native module: indexing reads them, which downloads them\n",
   );
@@ -72,10 +88,11 @@ export function createPlaceholderGate(
     "db" | "vaultId" | "root" | "cloudPlaceholders" | "detectPlaceholders"
   >,
   stats: IndexStats,
+  host: PlaceholderHost = processHost,
 ): PlaceholderGate {
   const enabled = args.cloudPlaceholders !== "download";
   const detect = args.detectPlaceholders ?? detectCloudPlaceholders;
-  if (enabled && args.detectPlaceholders === undefined) warnWhenUndetected();
+  if (enabled && args.detectPlaceholders === undefined) warnWhenUndetected(host);
   const flagged = new Set<string>();
   const skipped = new Set<string>();
   const scan = (rels: readonly string[]): void => {

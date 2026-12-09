@@ -51,6 +51,7 @@ import {
 // THE-1078: experiential.citation-judge lives in its own module, same reasoning as
 // capture-location above — a probe (live TypeSafe reachability) no other check needs.
 import { type CitationJudgeView, citationJudgeCheck } from "./citation-judge";
+import { type CloudPlaceholdersView, cloudPlaceholdersCheck } from "./cloud-placeholders";
 // THE-939: install.conflict-copies lives in its own module, same reasoning as capture-location
 // above — its own resolution step (finding the install root) that no other check needs.
 import { type ConflictCopiesView, conflictCopiesCheck } from "./conflict-copies";
@@ -171,6 +172,7 @@ export interface DoctorConfigView {
    *  reasoning as every other store-touching view above). */
   indexCoverage?: IndexCoverageView;
   embeddingIntegrity?: EmbeddingIntegrityView;
+  cloudPlaceholders?: CloudPlaceholdersView;
   /** THE-1123: `toolFacade.mode`, plus (for "auto") the merged per-client resolution table. Always
    *  present when supplied — no `--probe` gate, same reasoning as captureLocation/conflictCopies
    *  above: reads only already-resolved config, nothing store-touching. */
@@ -299,6 +301,7 @@ export async function assembleDoctorReport(opts: AssembleOptions): Promise<Docto
   // retrieval/snapshots above.
   if (config.indexCoverage) checks.push(indexCoverageCheck(config.indexCoverage));
   if (config.embeddingIntegrity) checks.push(embeddingIntegrityCheck(config.embeddingIntegrity));
+  if (config.cloudPlaceholders) checks.push(cloudPlaceholdersCheck(config.cloudPlaceholders));
   // THE-1123: toolFacade.mode, plus (for "auto") the merged per-client resolution table. Same
   // optional-view reasoning as captureLocation/conflictCopies above.
   if (config.toolFacade) checks.push(toolFacadeCheck(config.toolFacade));
