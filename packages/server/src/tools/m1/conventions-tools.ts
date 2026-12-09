@@ -67,6 +67,9 @@ export const EffectiveConventionsOutput = Rules.extend({
     .object({
       pattern: SourcedList.optional(),
       unique: z.object({ value: z.boolean(), source: z.string().optional() }).optional(),
+      near_duplicate: z
+        .object({ value: z.literal(true), source: z.string().optional() })
+        .optional(),
       severity: z.record(z.string(), SourcedLevel).optional(),
     })
     .optional(),
@@ -195,6 +198,9 @@ function effectiveOf(eff: EffectiveConventions, withSource: boolean, budget = In
   const filenames = {
     ...(eff.filenamePatterns ? { pattern } : {}),
     ...(unique ? { unique: { value: true, ...(withSource ? unique : {}) } } : {}),
+    ...(eff.filenameNearDuplicate
+      ? { near_duplicate: { value: true as const, ...origin(eff.filenameNearDuplicate) } }
+      : {}),
     ...levels(eff.filenameSeverity ?? {}),
   };
   return {
