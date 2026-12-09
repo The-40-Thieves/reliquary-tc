@@ -45,14 +45,22 @@ function indexedVaults(config: Pick<DoctorConfig, "acl" | "vaults" | "cacheDir">
 
 /** The view behind index.cloud-placeholders. The detection state is always carried; the per-vault
  *  count only under `--probe`, and only where a compiled module can answer. `host` is the test seam. */
+interface PlaceholderProbeHost {
+  detection: boolean;
+  detect: PlaceholderDetector;
+  platform: string;
+}
+
+const PROCESS_HOST: PlaceholderProbeHost = {
+  detection: cloudPlaceholderDetection,
+  detect: detectCloudPlaceholdersStrict,
+  platform: process.platform,
+};
+
 export function cloudPlaceholdersViewFor(
   config: Pick<DoctorConfig, "acl" | "vaults" | "cacheDir" | "indexing">,
   probe: boolean,
-  host: { detection: boolean; detect: PlaceholderDetector; platform: string } = {
-    detection: cloudPlaceholderDetection,
-    detect: detectCloudPlaceholdersStrict,
-    platform: process.platform,
-  },
+  host: PlaceholderProbeHost = PROCESS_HOST,
 ): CloudPlaceholdersView {
   return {
     mode: config.indexing.cloudPlaceholders ?? "skip",
