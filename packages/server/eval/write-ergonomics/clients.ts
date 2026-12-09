@@ -53,6 +53,8 @@ export interface ClientCtx {
   /** Claude Code only: keep its built-in `ToolSearch` so MCP tools are deferred as in a default install.
    *  Off (the earlier runs) loads every MCP tool definition upfront, which is NOT what users get. */
   claudeToolSearch?: boolean;
+  /** Claude Code only: more CLI arguments, appended last (the agent eval's `--max-budget-usd`). */
+  extraArgs?: string[];
 }
 
 const zero = (): Usage => ({ billable: 0, input: 0, cacheRead: 0, cacheWrite: 0, output: 0 });
@@ -73,7 +75,10 @@ export function writeMcpConfig(c: ClientCtx): void {
 /** `--output-format stream-json --verbose` is one JSON event per line; the `result` event carries the
  *  same fields `--output-format json` returns. Along the way, count the client's own tool search and
  *  any tool error it produced itself (a deferred tool the model named before loading it). */
-export function parseClaudeStream(stdout: string, out: ClientOut): Record<string, unknown> {
+export function parseClaudeStream(
+  stdout: string,
+  out: Pick<ClientOut, "toolSearchCalls" | "clientNotFound" | "clientNotFoundExcerpts">,
+): Record<string, unknown> {
   let result: Record<string, unknown> | undefined;
   const toolNames = new Map<string, string>();
   for (const line of stdout.split("\n")) {
@@ -127,6 +132,7 @@ export function runClaude(c: ClientCtx): ClientOut {
     "project,local",
     "--no-session-persistence",
     "--disable-slash-commands",
+    ...(c.extraArgs ?? []),
   ];
   const r = spawnSync(trustedExecutable("claude"), args, {
     cwd: c.workDir,
