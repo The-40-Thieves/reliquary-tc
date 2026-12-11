@@ -10,6 +10,7 @@ import { FolderAcl } from "../src/acl";
 import { provisionCacheDb } from "../src/db/provision";
 import { ToolRegistry } from "../src/mcp/registry";
 import { createHttpApp, type HttpApp } from "../src/transports/http";
+import { ANONYMOUS_BODY_BOUNDS, AUTHENTICATED_BODY_BOUNDS } from "../src/transports/mcp-body";
 import { openMemoryDb } from "./helpers";
 import { stallTimeout } from "./stall-timeouts";
 
@@ -18,7 +19,7 @@ const RESOURCE = "https://vault.example.com/mcp";
 const FIVE_MIB = 5 * 1024 * 1024;
 const ANONYMOUS_DEADLINE_MS = 10_000;
 // How late the 408 may arrive on a loaded runner. A macOS Intel run measured 1069 ms over; the
-// authenticated deadline is 30 s, so this bound still tells the two deadlines apart.
+// authenticated deadline is 30 s, so this bound still tells the two deadlines apart. The exact values are pinned without a clock by the "deadline values" test.
 const DEADLINE_SLACK_MS = 3_000;
 const HEADERS = {
   "content-type": "application/json",
@@ -233,6 +234,11 @@ describe("POST /mcp body bounds", () => {
     const res = await app.fetch(streamingPost(HEADERS, chunkedBody(3, 32 * 1024)));
     expect(res.status).toBe(413);
     expect(res.headers.get("connection")).toBe("close");
+  });
+
+  it("deadline values: 10 s for an anonymous candidate, 30 s for an authenticated caller", () => {
+    expect(ANONYMOUS_BODY_BOUNDS.deadlineMs).toBe(ANONYMOUS_DEADLINE_MS);
+    expect(AUTHENTICATED_BODY_BOUNDS.deadlineMs).toBe(30_000);
   });
 
   it(
