@@ -10,6 +10,7 @@ import { FolderAcl } from "../src/acl";
 import { provisionCacheDb } from "../src/db/provision";
 import { ToolRegistry } from "../src/mcp/registry";
 import { createHttpApp, type HttpApp } from "../src/transports/http";
+import { ANONYMOUS_BODY_BOUNDS, AUTHENTICATED_BODY_BOUNDS } from "../src/transports/mcp-body";
 import { openMemoryDb } from "./helpers";
 import { stallTimeout } from "./stall-timeouts";
 
@@ -17,6 +18,9 @@ const JWT_SECRET = "test-only-secret-not-a-real-credential-0123456789";
 const RESOURCE = "https://vault.example.com/mcp";
 const FIVE_MIB = 5 * 1024 * 1024;
 const ANONYMOUS_DEADLINE_MS = 10_000;
+// How late the 408 may arrive on a loaded runner. A macOS Intel run measured 1069 ms over; the
+// authenticated deadline is 30 s, so this bound still tells the two deadlines apart. The exact values are pinned without a clock by the "deadline values" test.
+const DEADLINE_SLACK_MS = 3_000;
 const HEADERS = {
   "content-type": "application/json",
   accept: "application/json, text/event-stream",
@@ -232,8 +236,13 @@ describe("POST /mcp body bounds", () => {
     expect(res.headers.get("connection")).toBe("close");
   });
 
+  it("deadline values: 10 s for an anonymous candidate, 30 s for an authenticated caller", () => {
+    expect(ANONYMOUS_BODY_BOUNDS.deadlineMs).toBe(ANONYMOUS_DEADLINE_MS);
+    expect(AUTHENTICATED_BODY_BOUNDS.deadlineMs).toBe(30_000);
+  });
+
   it(
-    "anonymous discovery: a body that stalls gets 408 within the 10 s deadline (+200 ms)",
+    "anonymous discovery: a body that stalls gets 408 at the 10 s anonymous deadline, not the 30 s one",
     async () => {
       const { app } = mcpApp("list");
       const started = Date.now();
@@ -242,7 +251,7 @@ describe("POST /mcp body bounds", () => {
       expect(res.status).toBe(408);
       expect(res.headers.get("connection")).toBe("close");
       expect(elapsed).toBeGreaterThanOrEqual(ANONYMOUS_DEADLINE_MS - 50);
-      expect(elapsed).toBeLessThan(ANONYMOUS_DEADLINE_MS + 200);
+      expect(elapsed).toBeLessThan(ANONYMOUS_DEADLINE_MS + DEADLINE_SLACK_MS);
     },
     stallTimeout(ANONYMOUS_DEADLINE_MS + 5_000),
   );
