@@ -1,5 +1,7 @@
 # Reliquary-TC
 
+[Project page](https://the40thieves.dev/reliquary-tc/) · [Docs](https://docs.the40thieves.dev/reliquary-tc) · [Install](https://the40thieves.dev/reliquary-tc/#install) · [Releases](https://github.com/The-40-Thieves/reliquary-tc/releases) · [Issues](https://github.com/The-40-Thieves/reliquary-tc/issues)
+
 ![reliquary-tc quickstart demo](docs/public/demo/quickstart-storyboard.svg)
 
 > Governed, agent-ready Obsidian vault access over MCP.
