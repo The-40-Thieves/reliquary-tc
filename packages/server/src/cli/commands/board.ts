@@ -4,10 +4,11 @@
 //
 // Same boundary as `auth`: filesystem access to the cache directory is the credential, so the
 // operator's shell decides and no agent token can. A missing auth.db is never created here: it
-// holds no hold, so `holds` lists none and a decision names an unknown reference.
+// holds no hold, so `holds` lists none and a decision names an unknown reference. `holds` opens
+// read-only and lists none on an auth.db from before the board_holds table.
 import { existsSync } from "node:fs";
 import { version as VERSION } from "../../../package.json";
-import { decideBoardHold, listBoardHolds } from "../../auth/board-approvals";
+import { BOARD_DECISION_TTL_MS, decideBoardHold, listBoardHolds } from "../../auth/board-approvals";
 import { authDbPath } from "../../auth/registry";
 import { openConfiguredDatabase } from "../../db/open";
 import { provisionAuthDb } from "../../db/provision";
@@ -27,7 +28,8 @@ export async function run_board(cmd: Cmd<"board">): Promise<void> {
     }
     const db = await openConfiguredDatabase(cfg, "auth.db", { readonly: true });
     try {
-      const holds = listBoardHolds(db, { all: cmd.all });
+      const now = Date.now();
+      const holds = listBoardHolds(db, { all: cmd.all, now });
       if (cmd.json) {
         process.stdout.write(`${JSON.stringify(holds, null, 2)}\n`);
       } else if (holds.length === 0) {
@@ -37,7 +39,7 @@ export async function run_board(cmd: Cmd<"board">): Promise<void> {
           const state =
             h.decision === null
               ? "pending"
-              : `${h.decision === "allow" ? "approved" : "denied"} ${iso(h.decidedAt)}${h.consumedAt === null ? "" : `, used ${iso(h.consumedAt)}`}`;
+              : `${h.decision === "allow" ? "approved" : "denied"} ${iso(h.decidedAt)}${h.consumedAt !== null ? `, used ${iso(h.consumedAt)}` : (h.decidedAt ?? 0) + BOARD_DECISION_TTL_MS <= now ? ", expired unused" : ""}`;
           process.stdout.write(
             `${h.ref}\n  board ${h.board}  ${h.kind} from ${h.sender} (${h.messageId})  held ${iso(h.heldAt)}  ${state}\n`,
           );

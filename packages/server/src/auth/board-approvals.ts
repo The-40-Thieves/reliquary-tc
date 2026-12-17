@@ -54,6 +54,15 @@ function text(stored: unknown, key: string): string | undefined {
   return typeof v === "string" ? v : undefined;
 }
 
+/** A decision that still answers the next retry: made, not yet used, and under 24 hours old. */
+function liveDecision(hold: BoardHold, t: number): boolean {
+  return (
+    hold.decision !== null &&
+    hold.consumedAt === null &&
+    (hold.decidedAt ?? 0) + BOARD_DECISION_TTL_MS > t
+  );
+}
+
 function readHold(db: Database, ref: string): BoardHold | undefined {
   return db.prepare(`SELECT ${COLUMNS} FROM board_holds WHERE ref = ?`).get(ref) as
     | BoardHold
@@ -79,18 +88,15 @@ export function boardApprovalGate(
     const t = now();
     return inWriteTransaction(db, "board_approval", (): BoardApproval => {
       const hold = readHold(db, ref);
-      if (
-        hold?.decision != null &&
-        hold.consumedAt === null &&
-        (hold.decidedAt ?? 0) + BOARD_DECISION_TTL_MS > t
-      ) {
+      if (hold?.decision != null && liveDecision(hold, t)) {
         db.prepare("UPDATE board_holds SET consumed_at = ? WHERE ref = ?").run(t, ref);
         return { approval: hold.decision };
       }
       if (hold === undefined) {
-        db.prepare(
-          "DELETE FROM board_holds WHERE held_at < ?1 AND coalesce(decided_at, held_at) < ?1",
-        ).run(t - RETENTION_MS);
+        // Only old decisions go: a pending hold stays until a human decides it.
+        db.prepare("DELETE FROM board_holds WHERE decision IS NOT NULL AND decided_at < ?").run(
+          t - RETENTION_MS,
+        );
         db.prepare(
           `INSERT INTO board_holds (ref, board, sender, message_id, kind, held_at)
            VALUES (?, ?, ?, ?, ?, ?)`,
@@ -107,7 +113,10 @@ export function boardApprovalGate(
   };
 }
 
-/** Decide a held write. Refuses a reference that names no hold, or a hold already decided. */
+/**
+ * Decide a held write. Refuses a reference that names no hold, or a hold whose decision still
+ * answers the next retry. A decision that was used or expired can be replaced.
+ */
 export function decideBoardHold(
   db: Database,
   ref: string,
@@ -118,20 +127,34 @@ export function decideBoardHold(
   return inWriteTransaction(db, "board_approval", () => {
     const hold = readHold(db, ref);
     if (hold === undefined) throw new Error(`no held board write has reference ${ref}`);
-    if (hold.decision !== null) {
+    if (liveDecision(hold, opts.now)) {
       throw new Error(`held board write ${ref} is already decided (${hold.decision})`);
     }
     db.prepare(
-      "UPDATE board_holds SET decision = ?, decided_at = ?, decided_by = ? WHERE ref = ?",
+      `UPDATE board_holds SET decision = ?, decided_at = ?, decided_by = ?, consumed_at = NULL
+       WHERE ref = ?`,
     ).run(decision, opts.now, opts.by, ref);
-    return { ...hold, decision, decidedAt: opts.now, decidedBy: opts.by };
+    return { ...hold, decision, decidedAt: opts.now, decidedBy: opts.by, consumedAt: null };
   });
 }
 
-/** Held writes awaiting a decision, oldest first; with `all`, every recorded hold. */
-export function listBoardHolds(db: Database, opts: { all?: boolean } = {}): BoardHold[] {
-  const where = opts.all ? "" : "WHERE decision IS NULL";
+/**
+ * Held writes awaiting a decision, oldest first: undecided, or decided but expired unused. With
+ * `all`, every recorded hold. An auth.db from before the board_holds table holds none.
+ */
+export function listBoardHolds(
+  db: Database,
+  opts: { all?: boolean; now?: number } = {},
+): BoardHold[] {
+  const table = db
+    .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'board_holds'")
+    .get();
+  if (table === undefined) return [];
+  const where = opts.all
+    ? ""
+    : "WHERE decision IS NULL OR (consumed_at IS NULL AND decided_at + ? <= ?)";
+  const args = opts.all ? [] : [BOARD_DECISION_TTL_MS, opts.now ?? Date.now()];
   return db
     .prepare(`SELECT ${COLUMNS} FROM board_holds ${where} ORDER BY held_at, ref`)
-    .all() as BoardHold[];
+    .all(...args) as BoardHold[];
 }

@@ -32,6 +32,9 @@ export function parseBoard(rest: string[]): BoardCommand | { kind: "error"; mess
   if (sub === "approve" || sub === "deny") {
     const ref = positionals[0];
     if (ref === undefined) return { kind: "error", message: `board ${sub} needs a reference` };
+    if (positionals.length > 1) {
+      return { kind: "error", message: `board ${sub} takes one reference` };
+    }
     return { kind: "board", sub, ref, ...config };
   }
   return { kind: "error", message: `unknown board subcommand: ${sub ?? "(none)"}` };

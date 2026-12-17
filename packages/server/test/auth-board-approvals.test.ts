@@ -118,6 +118,18 @@ describe("boardApprovalGate", () => {
     ]);
   });
 
+  it("keeps a pending hold past retention; prunes only old decided ones", () => {
+    const f = fixture();
+    const { ref: pending } = f.gate(envelope()) as { ref: string };
+    const { ref: decided } = f.gate(envelope({ message_id: "m2" })) as { ref: string };
+    decideBoardHold(f.db, decided, "deny", { by: "cli", now: T0 });
+    f.clock.t = T0 + 31 * DAY;
+    f.gate(envelope({ message_id: "m3" }));
+    const refs = listBoardHolds(f.db, { all: true }).map((h) => h.ref);
+    expect(refs).toContain(pending);
+    expect(refs).not.toContain(decided);
+  });
+
   it("asks the board which kinds it holds", () => {
     const db = openMemoryDb();
     provisionAuthDb(db);
@@ -147,6 +159,18 @@ describe("decideBoardHold", () => {
     expect(() => decideBoardHold(f.db, ref, "allow", { by: "cli", now: T0 })).toThrow(
       /already decided/,
     );
+  });
+
+  it("decides again once a decision expired unused, and lists it as pending", () => {
+    const f = fixture();
+    const { ref } = f.gate(envelope()) as { ref: string };
+    decideBoardHold(f.db, ref, "allow", { by: "cli", now: T0 });
+    const later = T0 + DAY + 1;
+    expect(listBoardHolds(f.db, { now: later }).map((h) => h.ref)).toEqual([ref]);
+    expect(listBoardHolds(f.db, { now: T0 + 1 })).toEqual([]);
+    decideBoardHold(f.db, ref, "deny", { by: "cli", now: later });
+    f.clock.t = later + 1;
+    expect(f.gate(envelope())).toEqual({ approval: "deny" });
   });
 
   it("refuses a malformed reference", () => {
@@ -179,5 +203,12 @@ describe("reliquary-tc board", () => {
   it("refuses an unknown subcommand or a missing reference", () => {
     expect(parseCliArgs(["board", "merge"])).toMatchObject({ kind: "error" });
     expect(parseCliArgs(["board", "approve"])).toMatchObject({ kind: "error" });
+    expect(parseCliArgs(["board", "approve", ref, ref])).toMatchObject({ kind: "error" });
+  });
+});
+
+describe("listBoardHolds", () => {
+  it("lists none on an auth.db that predates the board_holds table", () => {
+    expect(listBoardHolds(openMemoryDb())).toEqual([]);
   });
 });
