@@ -56,7 +56,7 @@ export async function run_board(cmd: Cmd<"board">): Promise<void> {
   const db = await openConfiguredDatabase(cfg, "auth.db", { ownerOnly: true });
   try {
     provisionAuthDb(db, { version: VERSION });
-    decideBoardHold(db, cmd.ref, decision, { by: "cli", now: Date.now() });
+    decideBoardHold(db, cmd.ref, decision, { by: "cli" });
   } catch (e) {
     throw new CliError(e instanceof Error ? e.message : String(e));
   } finally {
