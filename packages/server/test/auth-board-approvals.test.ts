@@ -118,6 +118,24 @@ describe("boardApprovalGate", () => {
     ]);
   });
 
+  it("checks expiry at the time the write lock is held, not before waiting for it", () => {
+    const db = openMemoryDb();
+    provisionAuthDb(db);
+    // `wait` is how long the gate waited for the write lock: the clock reads `t` outside the
+    // transaction and `t + wait` inside it.
+    const clock = { t: T0, wait: 0 };
+    const gate = boardApprovalGate(db, {
+      holdKinds: () => ["card.complete"],
+      now: () => (db.isTransaction ? clock.t + clock.wait : clock.t),
+    });
+    const { ref } = gate(envelope()) as { ref: string };
+    decideBoardHold(db, ref, "allow", { by: "cli", now: T0 });
+    // Live when the call starts; expired by the time the lock is held.
+    clock.t = T0 + DAY - 1000;
+    clock.wait = 2000;
+    expect(gate(envelope())).toEqual({ approval: "hold", ref });
+  });
+
   it("keeps a pending hold past retention; prunes only old decided ones", () => {
     const f = fixture();
     const { ref: pending } = f.gate(envelope()) as { ref: string };

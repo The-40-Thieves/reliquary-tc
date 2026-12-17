@@ -86,8 +86,10 @@ export function boardApprovalGate(
     if (kind === undefined || board === undefined) return { approval: "deny" };
     if (!opts.holdKinds(board).includes(kind)) return { approval: "allow" };
     const ref = boardEnvelopeRef(stored);
-    const t = now();
     return inWriteTransaction(db, "board_approval", (): BoardApproval => {
+      // Read the clock once the write lock is held: a wait for it must not stretch a decision's
+      // 24 hours.
+      const t = now();
       const hold = readHold(db, ref);
       if (hold?.decision != null && liveDecision(hold, t)) {
         db.prepare("UPDATE board_holds SET consumed_at = ? WHERE ref = ?").run(t, ref);
