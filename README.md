@@ -1,6 +1,6 @@
 # Reliquary-TC
 
-[![reliquary-tc project overview](https://the40thieves.dev/og/card/reliquary-tc.svg?v=glass-1)](https://the40thieves.dev/reliquary-tc/)
+![Reliquary-TC](https://the40thieves.dev/og/card/reliquary-tc.svg)
 
 [Project page](https://the40thieves.dev/reliquary-tc/) · [Docs](https://docs.the40thieves.dev/reliquary-tc) · [Install](https://the40thieves.dev/reliquary-tc/#install) · [Releases](https://github.com/The-40-Thieves/reliquary-tc/releases) · [Issues](https://github.com/The-40-Thieves/reliquary-tc/issues)
 
