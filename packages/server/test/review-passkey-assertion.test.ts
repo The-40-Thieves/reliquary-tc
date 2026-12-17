@@ -1,6 +1,4 @@
-import { ServerConfigSchema } from "@the-40-thieves/reliquary-tc-shared";
 import { expect, it, vi } from "vitest";
-import { FolderAcl } from "../src/acl";
 import type { relyingPartyOf } from "../src/auth/as-passkey";
 import { findCredential, removeCredential } from "../src/auth/as-passkey-store";
 import { appendReviewAudit, commitReviewAuditWith } from "../src/auth/review-audit";
@@ -12,10 +10,9 @@ import { createReviewPasskeyOptions } from "../src/auth/review-passkey-options";
 import { PendingReviewStore } from "../src/auth/review-pending";
 import { provisionCacheDb } from "../src/db/provision";
 import type { Database } from "../src/db/types";
-import { ToolRegistry } from "../src/mcp/registry";
-import { createHttpApp, type HttpApp } from "../src/transports/http";
+import type { HttpApp } from "../src/transports/http";
 import { openMemoryDb } from "./helpers";
-import { enrolledReviewerFixture, preparedReviewFixture } from "./review-fixture";
+import { enrolledReviewerFixture, preparedReviewFixture, reviewHttpApp } from "./review-fixture";
 import type { VirtualAuthenticator } from "./webauthn-authenticator";
 
 // Isolate lifecycle unit fixtures; managed-review-effect.test.ts covers the real baseline check.
@@ -199,22 +196,7 @@ it.each([0, 899_999])(
 );
 
 function mountComposition(cache: Database, db: Database, rp: Rp, store: PendingReviewStore) {
-  return createHttpApp({
-    name: "review-fixture",
-    version: "test",
-    registry: new ToolRegistry({ rootResolver: () => undefined }),
-    auth: ServerConfigSchema.shape.auth.parse({
-      mode: "jwt",
-      requireJti: true,
-      resource: `${rp.origin}/mcp`,
-      as: { enabled: true, issuer: rp.origin },
-    }),
-    db: cache,
-    oauthDb: db,
-    vaultId: "main",
-    acl: new FolderAcl({ readOnly: false, defaultScopes: [], rules: [] }),
-    privateReviewBrowser: { store, active: () => true },
-  });
+  return reviewHttpApp(cache, db, rp.origin, { store, active: () => true });
 }
 
 async function expectInbox(

@@ -12,6 +12,7 @@ import {
 } from "../src/auth/board-approvals";
 import { parseCliArgs } from "../src/cli/args";
 import { provisionAuthDb } from "../src/db/provision";
+import { canonicalJson } from "../src/hash";
 import { openMemoryDb } from "./helpers";
 
 const T0 = 1_800_000_000_000;
@@ -77,6 +78,7 @@ describe("boardApprovalGate", () => {
         decidedAt: null,
         decidedBy: null,
         consumedAt: null,
+        envelope: canonicalJson(envelope()),
       },
     ]);
   });
@@ -116,6 +118,18 @@ describe("boardApprovalGate", () => {
     expect(listBoardHolds(f.db).map((h) => [h.ref, h.decision, h.heldAt])).toEqual([
       [ref, null, T0 + DAY + 1],
     ]);
+  });
+
+  it("stores the held envelope's canonical bytes, which hash to its reference", () => {
+    const f = fixture();
+    const { ref } = f.gate(envelope()) as { ref: string };
+    const [hold] = listBoardHolds(f.db);
+    expect(hold?.envelope).toBe(canonicalJson(envelope()));
+    expect(
+      `sha256:${createHash("sha256")
+        .update(hold?.envelope ?? "", "utf8")
+        .digest("hex")}`,
+    ).toBe(ref);
   });
 
   it("checks expiry at the time the write lock is held, not before waiting for it", () => {

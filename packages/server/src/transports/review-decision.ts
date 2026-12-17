@@ -1,12 +1,39 @@
 import type { Context } from "hono";
-import { relyingPartyOf } from "../auth/as-passkey";
+import type { SessionGuard } from "../auth/as-operator-store";
+import { type RelyingParty, relyingPartyOf } from "../auth/as-passkey";
 import type { AsBrowser } from "../auth/as-session";
 import { REVIEW_RESPONSE_HEADERS } from "../auth/review-page";
-import type { PendingReviewStore } from "../auth/review-pending";
 import { readBoundedBody } from "./bounded-body";
 
 type Choice = "approve" | "decline";
 type Stage = "options" | "finish";
+
+/** What a decision route drives: a passkey ceremony, then a recorded decision. Implemented by the
+ *  note review store (handles are UUIDs) and by held board writes (handles are envelope hashes). */
+export interface ReviewDecider {
+  beginVerification(
+    handle: string,
+    session: Readonly<SessionGuard>,
+    choice: Choice,
+    rp: RelyingParty,
+    now: () => number,
+  ): Promise<object | undefined>;
+  finishApproval(
+    handle: string,
+    session: Readonly<SessionGuard>,
+    body: unknown,
+    now: () => number,
+  ): Promise<boolean>;
+  finishDecline(
+    handle: string,
+    session: Readonly<SessionGuard>,
+    body: unknown,
+    now: () => number,
+  ): Promise<boolean>;
+}
+
+/** A note review's handle. */
+export const REVIEW_HANDLE = /^[a-f0-9-]{36}$/;
 
 const WINDOW_MS = 60_000;
 const MAX_REVIEW_ATTEMPTS = 8;
@@ -62,6 +89,7 @@ function refusesDecisionRequest(
   browser: AsBrowser,
   isActive: (c: Context) => boolean,
   reviewId: string,
+  handle: RegExp,
 ): boolean {
   return (
     !isActive(c) ||
@@ -69,7 +97,7 @@ function refusesDecisionRequest(
     c.req.method !== "POST" ||
     c.req.header("origin") !== browser.issuer.origin ||
     !browser.claimed() ||
-    !/^[a-f0-9-]{36}$/.test(reviewId)
+    !handle.test(reviewId)
   );
 }
 
@@ -95,8 +123,9 @@ function decisionClock(
  * ingress limits. Not mounted. */
 export function createReviewDecisionAdapter(
   browser: AsBrowser,
-  reviews: PendingReviewStore,
+  reviews: ReviewDecider,
   active: (c: Context) => boolean = () => true,
+  handle: RegExp = REVIEW_HANDLE,
 ) {
   const budget = new ReviewDecisionBudget();
   const rp = relyingPartyOf(browser.issuer.href);
@@ -108,7 +137,7 @@ export function createReviewDecisionAdapter(
     const unavailable = () => c.json({ error: "review_unavailable" }, 404);
     try {
       if (choice !== "approve" && choice !== "decline") return unavailable();
-      if (refusesDecisionRequest(c, browser, isActive, reviewId)) return unavailable();
+      if (refusesDecisionRequest(c, browser, isActive, reviewId, handle)) return unavailable();
       const csrf = c.req.header("x-review-csrf") ?? "";
       const session = browser.sessionOf(c);
       if (

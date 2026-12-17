@@ -1,5 +1,6 @@
+import { ServerConfigSchema } from "@the-40-thieves/reliquary-tc-shared";
 import { expect } from "vitest";
-import type { FolderAcl } from "../src/acl";
+import { FolderAcl } from "../src/acl";
 import { claimOperator, createSession, lookupSession } from "../src/auth/as-operator-store";
 import {
   parseRegistrationBody,
@@ -11,9 +12,38 @@ import { addCredential } from "../src/auth/as-passkey-store";
 import { provisionOauthDb } from "../src/db/provision";
 import type { Database } from "../src/db/types";
 import { ToolRegistry } from "../src/mcp/registry";
+import { createHttpApp } from "../src/transports/http";
 import type { ExactNoteReplacement } from "../src/vault/persist-note";
 import type { VaultRegistry } from "../src/vault/registry";
 import { VirtualAuthenticator } from "./webauthn-authenticator";
+
+type ReviewBrowserOptions = Parameters<typeof createHttpApp>[0]["privateReviewBrowser"];
+
+// The HTTP composition the review pages run in: the authorization server at `origin`, its operator
+// sessions in `oauthDb`, and the private review browser when one is given.
+export function reviewHttpApp(
+  cache: Database,
+  oauthDb: Database,
+  origin: string,
+  privateReviewBrowser?: ReviewBrowserOptions,
+) {
+  return createHttpApp({
+    name: "review-fixture",
+    version: "test",
+    registry: new ToolRegistry({ rootResolver: () => undefined }),
+    auth: ServerConfigSchema.shape.auth.parse({
+      mode: "jwt",
+      requireJti: true,
+      resource: `${origin}/mcp`,
+      as: { enabled: true, issuer: origin },
+    }),
+    db: cache,
+    oauthDb,
+    vaultId: "main",
+    acl: new FolderAcl({ readOnly: false, defaultScopes: [], rules: [] }),
+    ...(privateReviewBrowser ? { privateReviewBrowser } : {}),
+  });
+}
 
 export function managedReviewRegistryFixture(vaults: VaultRegistry, acl: () => FolderAcl) {
   return new ToolRegistry({

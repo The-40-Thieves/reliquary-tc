@@ -225,7 +225,10 @@ export type WriteTxnLabel =
   | "orphan_first_seen"
   // A coordination board's approval gate (auth.db): read a hold, then consume its decision or
   // record the hold, so two hosts answering the same retry cannot both spend one approval.
-  | "board_approval";
+  | "board_approval"
+  // A board hold decided from the review page (oauth.db): spend the passkey's signature counter so
+  // one assertion decides once.
+  | "board_review";
 
 /** Busy-class outcomes, split because they mean different things operationally: `busy` is
  *  contention that outlived `busy_timeout` (tune the timeout, or reduce writer overlap), while

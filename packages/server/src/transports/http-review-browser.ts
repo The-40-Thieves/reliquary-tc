@@ -1,16 +1,22 @@
 import type { ServerConfig } from "@the-40-thieves/reliquary-tc-shared";
 import type { Context, Hono } from "hono";
 import { enabledAs } from "../auth/as-metadata";
+import { relyingPartyOf } from "../auth/as-passkey";
 import type { ReviewCallerIdentity } from "../auth/as-review-identity";
 import { createAsBrowser } from "../auth/as-session";
+import { BoardReviewDecisions } from "../auth/board-review";
 import type { PendingReviewStore } from "../auth/review-pending";
 import type { Database } from "../db/types";
+import { mountBoardReviewRoutes } from "./board-review-routes";
 import { mountPrivateReviewRoutes } from "./review-routes";
 
 /** Internal composition. Mounting the routes does not admit or execute operations. */
 export interface PrivateReviewBrowserOptions {
   store: PendingReviewStore;
   active: () => boolean;
+  /** auth.db, holding the coordination board's held writes. Present only when a board host is
+   *  mounted; then `/oauth/review/board` lets an `admin:board` operator decide them. */
+  boardHolds?: Database;
 }
 
 export function mountHttpReviewBrowser(
@@ -41,14 +47,24 @@ export function mountHttpReviewBrowser(
   // These routes have their own smaller presentation/body guards and ingress
   // budget, registered ahead of the generic OAuth body-buffering middleware.
   const routes = mountPrivateReviewRoutes(app, browser, store, sourceOf, available, requesterOf);
-  return routes
-    ? {
-        browser,
-        available,
-        close: () => {
-          closed = true;
-          routes.close();
-        },
-      }
-    : undefined;
+  if (!routes) return undefined;
+  const board =
+    options.boardHolds === undefined
+      ? undefined
+      : mountBoardReviewRoutes(
+          app,
+          browser,
+          db,
+          new BoardReviewDecisions(db, options.boardHolds, relyingPartyOf(browser.issuer.href)),
+          available,
+        );
+  return {
+    browser,
+    available,
+    close: () => {
+      closed = true;
+      routes.close();
+      board?.close();
+    },
+  };
 }
