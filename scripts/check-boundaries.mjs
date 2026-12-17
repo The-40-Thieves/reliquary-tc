@@ -78,6 +78,11 @@ const UNREACHABLE_ALLOWLIST = new Map([
   // Refs #1331: the conventions engine (src/conventions/) landed dark and held four entries here. The
   // note-write check (mcp/registry/conventions-scope.ts) and get_conventions now reach every module,
   // so the entries are gone.
+  [
+    "packages/server/src/auth/board-keys.ts",
+    "Refs #1716: the board key store lands ahead of the board host that takes it as its key store; " +
+      "remove this entry when the host is mounted",
+  ],
 ]);
 
 function run(cmd, args) {
