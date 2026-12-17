@@ -78,6 +78,7 @@ export function boardKeyStore(keysDir: string): BoardKeyStore {
     remove(board) {
       const file = path(board);
       try {
+        // eslint-disable-next-line security/detect-non-literal-fs-filename -- keysDir joined with a ULID-checked board id: one plain file name in the keys directory.
         unlinkSync(file);
       } catch (e) {
         if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
