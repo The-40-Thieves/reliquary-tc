@@ -222,7 +222,10 @@ export type WriteTxnLabel =
   | "provenance_append"
   // find_orphans' per-caller first-seen ledger: read the last run, upsert the scan, prune. A write
   // issued from a read tool, so it takes the lock before its first read.
-  | "orphan_first_seen";
+  | "orphan_first_seen"
+  // A coordination board's approval gate (auth.db): read a hold, then consume its decision or
+  // record the hold, so two hosts answering the same retry cannot both spend one approval.
+  | "board_approval";
 
 /** Busy-class outcomes, split because they mean different things operationally: `busy` is
  *  contention that outlived `busy_timeout` (tune the timeout, or reduce writer overlap), while

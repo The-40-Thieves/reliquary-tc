@@ -155,6 +155,9 @@ export const AUTH_MIGRATION_FILES = [
   // 20261003_904 adds auth_keys.purpose (`mint`/`as`) and makes the active-key index per purpose.
   // See the migration header.
   "20261003_904_auth_keys_purpose.sql",
+  // 20261217_905 adds board_holds: coordination board writes held for a human decision, and the
+  // single-use decisions that answer them (auth/board-approvals.ts). See the migration header.
+  "20261217_905_board_holds.sql",
 ] as const;
 
 /**

@@ -20,6 +20,7 @@ import { resolve } from "node:path";
 import { parseCliArgs } from "./cli/args";
 import { run_activation_recompute } from "./cli/commands/activation-recompute";
 import { run_auth } from "./cli/commands/auth";
+import { run_board } from "./cli/commands/board";
 import { run_citation_infer } from "./cli/commands/citation-infer";
 import { run_cluster } from "./cli/commands/cluster";
 import { run_compact } from "./cli/commands/compact";
@@ -186,6 +187,8 @@ async function main(): Promise<void> {
       return run_auth(cmd);
     case "provenance":
       return run_provenance(cmd);
+    case "board":
+      return run_board(cmd);
     case "version":
       return run_version(cmd);
     case "git-sync":
