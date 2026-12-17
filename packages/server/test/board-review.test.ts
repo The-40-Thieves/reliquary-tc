@@ -35,6 +35,19 @@ async function fixture(scopes: string | null = "admin:board") {
   return { ...reviewer, oauth, holds, gate, ref, decisions, now };
 }
 
+type Fixture = Awaited<ReturnType<typeof fixture>>;
+
+// Begins the passkey ceremony for `choice` and returns the authenticator's signed assertion.
+async function signed(f: Fixture, choice: "approve" | "decline") {
+  const options = await f.decisions.beginVerification(f.ref, f.session, choice, f.rp, () => f.now);
+  if (!options) throw new Error("no ceremony");
+  expect(options.userVerification).toBe("required");
+  return f.authenticator.assert(options);
+}
+
+const approve = (f: Fixture, assertion: Awaited<ReturnType<typeof signed>>) =>
+  f.decisions.finishApproval(f.ref, f.session, assertion, () => f.now);
+
 describe("mayDecideBoardHolds", () => {
   it("needs admin:board listed explicitly on an enabled account", async () => {
     const f = await fixture(null);
@@ -64,58 +77,26 @@ describe("BoardReviewDecisions", () => {
 
   it("approves with a passkey, and the identical retry commits once", async () => {
     const f = await fixture();
-    const options = await f.decisions.beginVerification(
-      f.ref,
-      f.session,
-      "approve",
-      f.rp,
-      () => f.now,
-    );
-    if (!options) throw new Error("no ceremony");
-    expect(options.userVerification).toBe("required");
-    const assertion = f.authenticator.assert(options);
-    expect(await f.decisions.finishApproval(f.ref, f.session, assertion, () => f.now)).toBe(true);
+    const assertion = await signed(f, "approve");
+    expect(await approve(f, assertion)).toBe(true);
     const [hold] = listBoardHolds(f.holds, { all: true });
     expect([hold?.decision, hold?.decidedBy]).toEqual(["allow", f.user.sub]);
     expect(f.gate(envelope)).toEqual({ approval: "allow" });
     expect(f.gate(envelope)).toEqual({ approval: "hold", ref: f.ref });
     // The same assertion cannot decide again.
-    expect(await f.decisions.finishApproval(f.ref, f.session, assertion, () => f.now)).toBe(false);
+    expect(await approve(f, assertion)).toBe(false);
   });
 
   it("declines with a passkey, and the identical retry is refused", async () => {
     const f = await fixture();
-    const options = await f.decisions.beginVerification(
-      f.ref,
-      f.session,
-      "decline",
-      f.rp,
-      () => f.now,
-    );
-    if (!options) throw new Error("no ceremony");
-    expect(
-      await f.decisions.finishDecline(
-        f.ref,
-        f.session,
-        f.authenticator.assert(options),
-        () => f.now,
-      ),
-    ).toBe(true);
+    const assertion = await signed(f, "decline");
+    expect(await f.decisions.finishDecline(f.ref, f.session, assertion, () => f.now)).toBe(true);
     expect(f.gate(envelope)).toEqual({ approval: "deny" });
   });
 
   it("refuses a choice that does not match its ceremony", async () => {
     const f = await fixture();
-    const options = await f.decisions.beginVerification(
-      f.ref,
-      f.session,
-      "decline",
-      f.rp,
-      () => f.now,
-    );
-    if (!options) throw new Error("no ceremony");
-    const assertion = f.authenticator.assert(options);
-    expect(await f.decisions.finishApproval(f.ref, f.session, assertion, () => f.now)).toBe(false);
+    expect(await approve(f, await signed(f, "decline"))).toBe(false);
     expect(listBoardHolds(f.holds)[0]?.decision).toBeNull();
   });
 
@@ -125,45 +106,17 @@ describe("BoardReviewDecisions", () => {
       await f.decisions.beginVerification(f.ref, f.session, "approve", f.rp, () => f.now),
     ).toBeUndefined();
     setScopes(f.oauth, f.user.sub, "admin:board");
-    const options = await f.decisions.beginVerification(
-      f.ref,
-      f.session,
-      "approve",
-      f.rp,
-      () => f.now,
-    );
-    if (!options) throw new Error("no ceremony");
+    const assertion = await signed(f, "approve");
     setScopes(f.oauth, f.user.sub, "read:notes");
-    expect(
-      await f.decisions.finishApproval(
-        f.ref,
-        f.session,
-        f.authenticator.assert(options),
-        () => f.now,
-      ),
-    ).toBe(false);
+    expect(await approve(f, assertion)).toBe(false);
     expect(listBoardHolds(f.holds)[0]?.decision).toBeNull();
   });
 
   it("cannot also apply a decision once the CLI has decided the hold", async () => {
     const f = await fixture();
-    const options = await f.decisions.beginVerification(
-      f.ref,
-      f.session,
-      "approve",
-      f.rp,
-      () => f.now,
-    );
-    if (!options) throw new Error("no ceremony");
+    const assertion = await signed(f, "approve");
     decideBoardHold(f.holds, f.ref, "deny", { by: "cli", now: () => f.now });
-    expect(
-      await f.decisions.finishApproval(
-        f.ref,
-        f.session,
-        f.authenticator.assert(options),
-        () => f.now,
-      ),
-    ).toBe(false);
+    expect(await approve(f, assertion)).toBe(false);
     const [hold] = listBoardHolds(f.holds, { all: true });
     expect([hold?.decision, hold?.decidedBy]).toEqual(["deny", "cli"]);
   });

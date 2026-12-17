@@ -2,16 +2,12 @@
 // opens the hold, sees its envelope, approves with a passkey, and the board's identical retry
 // commits once. Anything without that operator's session (an agent's bearer token included) gets
 // 404 and decides nothing.
-import { ServerConfigSchema } from "@the-40-thieves/reliquary-tc-shared";
 import { afterEach, describe, expect, it } from "vitest";
-import { FolderAcl } from "../src/acl";
 import { boardApprovalGate, listBoardHolds } from "../src/auth/board-approvals";
 import { PendingReviewStore } from "../src/auth/review-pending";
 import { provisionAuthDb, provisionCacheDb } from "../src/db/provision";
-import { ToolRegistry } from "../src/mcp/registry";
-import { createHttpApp, type HttpApp } from "../src/transports/http";
 import { openMemoryDb } from "./helpers";
-import { enrolledReviewerFixture } from "./review-fixture";
+import { enrolledReviewerFixture, reviewHttpApp } from "./review-fixture";
 
 const envelope = {
   board: "01JF0000000000000000000000",
@@ -40,25 +36,10 @@ async function composition(scopes: string | null = "admin:board") {
   const gate = boardApprovalGate(holds, { holdKinds: () => ["card.complete"] });
   const { ref } = gate(envelope) as { ref: string };
   const { rp } = reviewer;
-  const handle: HttpApp = createHttpApp({
-    name: "board-review-fixture",
-    version: "test",
-    registry: new ToolRegistry({ rootResolver: () => undefined }),
-    auth: ServerConfigSchema.shape.auth.parse({
-      mode: "jwt",
-      requireJti: true,
-      resource: `${rp.origin}/mcp`,
-      as: { enabled: true, issuer: rp.origin },
-    }),
-    db: cache,
-    oauthDb: oauth,
-    vaultId: "main",
-    acl: new FolderAcl({ readOnly: false, defaultScopes: [], rules: [] }),
-    privateReviewBrowser: {
-      store: new PendingReviewStore(oauth),
-      active: () => true,
-      boardHolds: holds,
-    },
+  const handle = reviewHttpApp(cache, oauth, rp.origin, {
+    store: new PendingReviewStore(oauth),
+    active: () => true,
+    boardHolds: holds,
   });
   opened.push(handle);
   const browser = {
@@ -92,7 +73,9 @@ function decide(f: Fixture, html: string, choice: "approve" | "decline") {
     body: unknown,
     headers: Record<string, string> = f.browser,
   ) => {
-    const csrf = new RegExp(`data-${choice}-${stage}="([A-Za-z0-9_-]{43})"`).exec(html)?.[1] ?? "";
+    const attribute = `data-${choice}-${stage}="`;
+    const at = html.indexOf(attribute);
+    const csrf = at < 0 ? "" : html.slice(at + attribute.length, at + attribute.length + 43);
     return f.app.request(`${f.rp.origin}/oauth/review/board/${choice}/${stage}`, {
       method: "POST",
       headers: {
@@ -155,21 +138,7 @@ describe("/oauth/review/board", () => {
   it("is not mounted without the board holds database", async () => {
     const f = await composition();
     const { rp } = f;
-    const bare = createHttpApp({
-      name: "no-board",
-      version: "test",
-      registry: new ToolRegistry({ rootResolver: () => undefined }),
-      auth: ServerConfigSchema.shape.auth.parse({
-        mode: "jwt",
-        requireJti: true,
-        resource: `${rp.origin}/mcp`,
-        as: { enabled: true, issuer: rp.origin },
-      }),
-      db: openMemoryDb(),
-      oauthDb: openMemoryDb(),
-      vaultId: "main",
-      acl: new FolderAcl({ readOnly: false, defaultScopes: [], rules: [] }),
-    });
+    const bare = reviewHttpApp(openMemoryDb(), openMemoryDb(), rp.origin);
     opened.push(bare);
     expect(
       (await bare.app.request(`${rp.origin}/oauth/review/board`, { headers: f.browser })).status,

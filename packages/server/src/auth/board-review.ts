@@ -40,8 +40,10 @@ export function mayDecideBoardHolds(oauthDb: Database, sub: string): boolean {
   const row = oauthDb
     .prepare("SELECT scopes_allowed FROM users WHERE sub = ? AND disabled_at IS NULL")
     .get(sub) as { scopes_allowed: string | null } | undefined;
-  if (row === undefined || row.scopes_allowed === null) return false;
-  return (allowedList(row.scopes_allowed) ?? []).includes(BOARD_REVIEW_SCOPE);
+  // NULL means unbounded, which does not grant admin:board; it must be listed.
+  const bound = row?.scopes_allowed;
+  if (!bound) return false;
+  return (allowedList(bound) ?? []).includes(BOARD_REVIEW_SCOPE);
 }
 
 export class BoardReviewDecisions {
@@ -72,7 +74,6 @@ export class BoardReviewDecisions {
     rp: RelyingParty,
     now: () => number,
   ) {
-    if (choice !== "approve" && choice !== "decline") return undefined;
     if (rp.origin !== this.rp.origin || rp.rpID !== this.rp.rpID) return undefined;
     try {
       const started = now();

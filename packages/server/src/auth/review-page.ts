@@ -189,8 +189,11 @@ export function renderDecisionPanel(
     if (!/^[A-Za-z0-9_-]{43}$/.test(value)) throw new Error("review unavailable");
     return escapeHtml(value);
   };
-  if (text.endpoint !== undefined && !/^\/oauth\/review(\/[a-z]+)?$/.test(text.endpoint))
-    throw new Error("review unavailable");
+  const endpointValid =
+    text.endpoint === undefined ||
+    text.endpoint === "/oauth/review" ||
+    /^\/oauth\/review\/[a-z]+$/.test(text.endpoint);
+  if (!endpointValid) throw new Error("review unavailable");
   const optional = [
     text.endpoint && `data-endpoint="${escapeHtml(text.endpoint)}"`,
     text.approveRecorded && `data-approve-recorded="${escapeHtml(text.approveRecorded)}"`,
