@@ -169,30 +169,59 @@ export interface DecisionPageBinding {
   decline: ChoiceTokens;
 }
 
+/** Where a decision panel posts and what it says. The note review is the default. */
+export interface DecisionPanelText {
+  /** A route base under /oauth/review the script posts `/{choice}/{stage}` to. */
+  endpoint?: string;
+  intro: string;
+  approveRecorded?: string;
+  declineRecorded?: string;
+}
+
+/** The passkey decision controls and their script, bound to one handle and server-minted tokens. */
+export function renderDecisionPanel(
+  handle: string,
+  tokens: Omit<DecisionPageBinding, "reviewId">,
+  expiresAt: number,
+  text: DecisionPanelText,
+): string {
+  const token = (value: string) => {
+    if (!/^[A-Za-z0-9_-]{43}$/.test(value)) throw new Error("review unavailable");
+    return escapeHtml(value);
+  };
+  if (text.endpoint !== undefined && !/^\/oauth\/review(\/[a-z]+)?$/.test(text.endpoint))
+    throw new Error("review unavailable");
+  const optional = [
+    text.endpoint && `data-endpoint="${escapeHtml(text.endpoint)}"`,
+    text.approveRecorded && `data-approve-recorded="${escapeHtml(text.approveRecorded)}"`,
+    text.declineRecorded && `data-decline-recorded="${escapeHtml(text.declineRecorded)}"`,
+  ].filter(Boolean);
+  return `<section class="decision" id="review-decision"
+data-review="${escapeHtml(handle)}" data-expires="${expiresAt}"${optional.map((a) => `\n${a}`).join("")}
+data-approve-options="${token(tokens.approve.options)}" data-approve-finish="${token(tokens.approve.finish)}"
+data-decline-options="${token(tokens.decline.options)}" data-decline-finish="${token(tokens.decline.finish)}">
+<h2>Record a decision</h2>
+<p>${escapeHtml(text.intro)}</p>
+<div class="choices"><button type="button" id="review-approve" disabled>Approve with passkey</button>
+<button type="button" id="review-decline" disabled>Decline with passkey</button></div>
+<p id="review-status" role="status" aria-live="polite">Passkey verification is unavailable until the page is ready.</p>
+<p id="review-time-alert" role="status" aria-live="polite"></p>
+</section><script src="${REVIEW_JS_PATH}" defer></script>`;
+}
+
 /** Called only after authenticated presentation, with server-minted session tokens. */
 export function renderDecisionReviewPage(
   input: ReviewPageInput,
   binding: DecisionPageBinding,
   now: number,
 ): string {
-  const token = (value: string) => {
-    if (!/^[A-Za-z0-9_-]{43}$/.test(value)) throw new Error("review unavailable");
-    return escapeHtml(value);
-  };
   if (!/^[a-f0-9-]{36}$/.test(binding.reviewId)) throw new Error("review unavailable");
   return renderPage(
     input,
     now,
-    `<section class="decision" id="review-decision"
-data-review="${escapeHtml(binding.reviewId)}" data-expires="${input.expiresAt}"
-data-approve-options="${token(binding.approve.options)}" data-approve-finish="${token(binding.approve.finish)}"
-data-decline-options="${token(binding.decline.options)}" data-decline-finish="${token(binding.decline.finish)}">
-<h2>Record a decision</h2>
-<p>Either choice requires your passkey. Approval only records a decision for this replacement; decline refuses it.</p>
-<div class="choices"><button type="button" id="review-approve" disabled>Approve with passkey</button>
-<button type="button" id="review-decline" disabled>Decline with passkey</button></div>
-<p id="review-status" role="status" aria-live="polite">Passkey verification is unavailable until the page is ready.</p>
-<p id="review-time-alert" role="status" aria-live="polite"></p>
-</section><script src="${REVIEW_JS_PATH}" defer></script>`,
+    renderDecisionPanel(binding.reviewId, binding, input.expiresAt, {
+      intro:
+        "Either choice requires your passkey. Approval only records a decision for this replacement; decline refuses it.",
+    }),
   );
 }

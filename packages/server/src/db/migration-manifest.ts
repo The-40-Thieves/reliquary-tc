@@ -158,6 +158,9 @@ export const AUTH_MIGRATION_FILES = [
   // 20261217_905 adds board_holds: coordination board writes held for a human decision, and the
   // single-use decisions that answer them (auth/board-approvals.ts). See the migration header.
   "20261217_905_board_holds.sql",
+  // 20261217_906 adds board_holds.envelope: the held envelope's RFC 8785 bytes, shown to the human
+  // who decides it. See the migration header.
+  "20261217_906_board_hold_envelope.sql",
 ] as const;
 
 /**

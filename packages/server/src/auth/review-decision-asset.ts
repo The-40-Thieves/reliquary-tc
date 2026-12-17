@@ -18,6 +18,12 @@ export const REVIEW_DECISION_JS = `"use strict";
   }
   const review = panel.getAttribute("data-review");
   const expires = Number(panel.getAttribute("data-expires"));
+  // A page may route its decision elsewhere under /oauth/review (held board writes do).
+  const endpoint = panel.getAttribute("data-endpoint") || "/oauth/review";
+  if (!/^\\/oauth\\/review(\\/[a-z]+)?$/.test(endpoint)) {
+    say("This review is unavailable or expired.");
+    return;
+  }
   if (!review || !Number.isFinite(expires) || expires <= Date.now()) {
     say("This review is unavailable or expired.");
     return;
@@ -45,7 +51,7 @@ export const REVIEW_DECISION_JS = `"use strict";
   async function post(choice, stage, body) {
     const csrf = panel.getAttribute("data-" + choice + "-" + stage);
     if (!csrf || controller.signal.aborted || Date.now() >= expires) throw new Error("unavailable");
-    const result = await fetch("/oauth/review/" + choice + "/" + stage, {
+    const result = await fetch(endpoint + "/" + choice + "/" + stage, {
       method: "POST",
       credentials: "same-origin",
       cache: "no-store",
@@ -78,9 +84,9 @@ export const REVIEW_DECISION_JS = `"use strict";
       const result = await post(choice, "finish", { response: response });
       if (result.state !== (choice === "approve" ? "approved" : "declined")) throw new Error("unavailable");
       finished = true;
-      say(choice === "approve"
+      say(panel.getAttribute("data-" + choice + "-recorded") || (choice === "approve"
         ? "Approval recorded. The requesting client must still complete the operation. The note has not been written by this page."
-        : "Decline recorded. This review cannot authorize a write.");
+        : "Decline recorded. This review cannot authorize a write."));
     } catch {
       say(submitted
         ? "Decision status is unknown. Check with the requester before trying again."

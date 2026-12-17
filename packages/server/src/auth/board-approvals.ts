@@ -31,6 +31,9 @@ export interface BoardHold {
   decidedAt: number | null;
   decidedBy: string | null;
   consumedAt: number | null;
+  /** The held envelope's RFC 8785 bytes, which hash to `ref`. Null only on a row held before the
+   *  column existed and not retried since. */
+  envelope: string | null;
 }
 
 /** How long a decision waits for the retry it answers. */
@@ -40,12 +43,15 @@ const RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 const REF = /^sha256:[0-9a-f]{64}$/;
 
 const COLUMNS = `ref, board, sender, message_id AS messageId, kind, held_at AS heldAt,
-  decision, decided_at AS decidedAt, decided_by AS decidedBy, consumed_at AS consumedAt`;
+  decision, decided_at AS decidedAt, decided_by AS decidedBy, consumed_at AS consumedAt, envelope`;
+
+const refOf = (bytes: string) =>
+  `sha256:${createHash("sha256").update(bytes, "utf8").digest("hex")}`;
 
 /** H(stored envelope): `sha256:` and the hex SHA-256 of its RFC 8785 bytes. `canonicalJson`
  *  matches RFC 8785 for any value parsed from JSON, which is all a stored envelope can be. */
 export function boardEnvelopeRef(stored: unknown): string {
-  return `sha256:${createHash("sha256").update(canonicalJson(stored), "utf8").digest("hex")}`;
+  return refOf(canonicalJson(stored));
 }
 
 function text(stored: unknown, key: string): string | undefined {
@@ -85,7 +91,8 @@ export function boardApprovalGate(
     // Fail closed: the core only stores shaped envelopes, so this is never a real write.
     if (kind === undefined || board === undefined) return { approval: "deny" };
     if (!opts.holdKinds(board).includes(kind)) return { approval: "allow" };
-    const ref = boardEnvelopeRef(stored);
+    const bytes = canonicalJson(stored);
+    const ref = refOf(bytes);
     return inWriteTransaction(db, "board_approval", (): BoardApproval => {
       // Read the clock once the write lock is held: a wait for it must not stretch a decision's
       // 24 hours.
@@ -101,15 +108,26 @@ export function boardApprovalGate(
           t - RETENTION_MS,
         );
         db.prepare(
-          `INSERT INTO board_holds (ref, board, sender, message_id, kind, held_at)
-           VALUES (?, ?, ?, ?, ?, ?)`,
-        ).run(ref, board, text(stored, "sender") ?? "", text(stored, "message_id") ?? "", kind, t);
+          `INSERT INTO board_holds (ref, board, sender, message_id, kind, held_at, envelope)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        ).run(
+          ref,
+          board,
+          text(stored, "sender") ?? "",
+          text(stored, "message_id") ?? "",
+          kind,
+          t,
+          bytes,
+        );
       } else if (hold.decision !== null) {
         // Consumed or expired: the envelope waits for a new decision.
         db.prepare(
           `UPDATE board_holds SET held_at = ?, decision = NULL, decided_at = NULL,
-             decided_by = NULL, consumed_at = NULL WHERE ref = ?`,
-        ).run(t, ref);
+             decided_by = NULL, consumed_at = NULL, envelope = ? WHERE ref = ?`,
+        ).run(t, bytes, ref);
+      } else if (hold.envelope === null) {
+        // Held before the envelope column existed: the same ref, so the same bytes.
+        db.prepare("UPDATE board_holds SET envelope = ? WHERE ref = ?").run(bytes, ref);
       }
       return { approval: "hold", ref };
     });
