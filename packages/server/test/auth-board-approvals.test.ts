@@ -84,7 +84,7 @@ describe("boardApprovalGate", () => {
   it("commits the identical retry once approved, and only once", () => {
     const f = fixture();
     const { ref } = f.gate(envelope()) as { ref: string };
-    decideBoardHold(f.db, ref, "allow", { by: "cli", now: T0 + 1000 });
+    decideBoardHold(f.db, ref, "allow", { by: "cli", now: () => T0 + 1000 });
     expect(f.gate(envelope())).toEqual({ approval: "allow" });
     // Single-use: the decision was consumed by the retry it answered.
     expect(f.gate(envelope())).toEqual({ approval: "hold", ref });
@@ -93,7 +93,7 @@ describe("boardApprovalGate", () => {
   it("refuses the retry once denied, and holds it again after that", () => {
     const f = fixture();
     const { ref } = f.gate(envelope()) as { ref: string };
-    decideBoardHold(f.db, ref, "deny", { by: "cli", now: T0 + 1000 });
+    decideBoardHold(f.db, ref, "deny", { by: "cli", now: () => T0 + 1000 });
     expect(f.gate(envelope())).toEqual({ approval: "deny" });
     expect(f.gate(envelope())).toEqual({ approval: "hold", ref });
   });
@@ -101,7 +101,7 @@ describe("boardApprovalGate", () => {
   it("holds a changed envelope again: an approval covers exactly the bytes it was given", () => {
     const f = fixture();
     const { ref } = f.gate(envelope()) as { ref: string };
-    decideBoardHold(f.db, ref, "allow", { by: "cli", now: T0 });
+    decideBoardHold(f.db, ref, "allow", { by: "cli", now: () => T0 });
     const changed = envelope({ payload: { card_id: "T", note: "done, and more" } });
     expect(f.gate(changed)).toEqual({ approval: "hold", ref: boardEnvelopeRef(changed) });
     expect(f.gate(envelope())).toEqual({ approval: "allow" });
@@ -110,7 +110,7 @@ describe("boardApprovalGate", () => {
   it("holds the retry again when the decision is more than 24 hours old", () => {
     const f = fixture();
     const { ref } = f.gate(envelope()) as { ref: string };
-    decideBoardHold(f.db, ref, "allow", { by: "cli", now: T0 });
+    decideBoardHold(f.db, ref, "allow", { by: "cli", now: () => T0 });
     f.clock.t = T0 + DAY + 1;
     expect(f.gate(envelope())).toEqual({ approval: "hold", ref });
     expect(listBoardHolds(f.db).map((h) => [h.ref, h.decision, h.heldAt])).toEqual([
@@ -129,7 +129,7 @@ describe("boardApprovalGate", () => {
       now: () => (db.isTransaction ? clock.t + clock.wait : clock.t),
     });
     const { ref } = gate(envelope()) as { ref: string };
-    decideBoardHold(db, ref, "allow", { by: "cli", now: T0 });
+    decideBoardHold(db, ref, "allow", { by: "cli", now: () => T0 });
     // Live when the call starts; expired by the time the lock is held.
     clock.t = T0 + DAY - 1000;
     clock.wait = 2000;
@@ -140,7 +140,7 @@ describe("boardApprovalGate", () => {
     const f = fixture();
     const { ref: pending } = f.gate(envelope()) as { ref: string };
     const { ref: decided } = f.gate(envelope({ message_id: "m2" })) as { ref: string };
-    decideBoardHold(f.db, decided, "deny", { by: "cli", now: T0 });
+    decideBoardHold(f.db, decided, "deny", { by: "cli", now: () => T0 });
     f.clock.t = T0 + 31 * DAY;
     f.gate(envelope({ message_id: "m3" }));
     const refs = listBoardHolds(f.db, { all: true }).map((h) => h.ref);
@@ -166,15 +166,15 @@ describe("decideBoardHold", () => {
   it("refuses a reference that names no hold", () => {
     const f = fixture();
     expect(() =>
-      decideBoardHold(f.db, `sha256:${"0".repeat(64)}`, "allow", { by: "cli", now: T0 }),
+      decideBoardHold(f.db, `sha256:${"0".repeat(64)}`, "allow", { by: "cli", now: () => T0 }),
     ).toThrow(/no held board write/);
   });
 
   it("refuses a hold that is already decided", () => {
     const f = fixture();
     const { ref } = f.gate(envelope()) as { ref: string };
-    decideBoardHold(f.db, ref, "deny", { by: "cli", now: T0 });
-    expect(() => decideBoardHold(f.db, ref, "allow", { by: "cli", now: T0 })).toThrow(
+    decideBoardHold(f.db, ref, "deny", { by: "cli", now: () => T0 });
+    expect(() => decideBoardHold(f.db, ref, "allow", { by: "cli", now: () => T0 })).toThrow(
       /already decided/,
     );
   });
@@ -182,18 +182,30 @@ describe("decideBoardHold", () => {
   it("decides again once a decision expired unused, and lists it as pending", () => {
     const f = fixture();
     const { ref } = f.gate(envelope()) as { ref: string };
-    decideBoardHold(f.db, ref, "allow", { by: "cli", now: T0 });
+    decideBoardHold(f.db, ref, "allow", { by: "cli", now: () => T0 });
     const later = T0 + DAY + 1;
     expect(listBoardHolds(f.db, { now: later }).map((h) => h.ref)).toEqual([ref]);
     expect(listBoardHolds(f.db, { now: T0 + 1 })).toEqual([]);
-    decideBoardHold(f.db, ref, "deny", { by: "cli", now: later });
+    decideBoardHold(f.db, ref, "deny", { by: "cli", now: () => later });
     f.clock.t = later + 1;
     expect(f.gate(envelope())).toEqual({ approval: "deny" });
   });
 
+  it("reads its clock once the write lock is held", () => {
+    const f = fixture();
+    const { ref } = f.gate(envelope()) as { ref: string };
+    decideBoardHold(f.db, ref, "allow", { by: "cli", now: () => T0 });
+    // Before the lock the first decision is still live; once held, it has expired.
+    const decided = decideBoardHold(f.db, ref, "deny", {
+      by: "cli",
+      now: () => (f.db.isTransaction ? T0 + DAY + 1000 : T0 + DAY - 1000),
+    });
+    expect([decided.decision, decided.decidedAt]).toEqual(["deny", T0 + DAY + 1000]);
+  });
+
   it("refuses a malformed reference", () => {
     const f = fixture();
-    expect(() => decideBoardHold(f.db, "m1", "allow", { by: "cli", now: T0 })).toThrow(
+    expect(() => decideBoardHold(f.db, "m1", "allow", { by: "cli", now: () => T0 })).toThrow(
       /not an envelope hash/,
     );
   });

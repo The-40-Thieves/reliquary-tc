@@ -124,20 +124,23 @@ export function decideBoardHold(
   db: Database,
   ref: string,
   decision: BoardDecision,
-  opts: { by: string; now: number },
+  opts: { by: string; now?: () => number },
 ): BoardHold {
   if (!REF.test(ref)) throw new Error(`${JSON.stringify(ref)} is not an envelope hash`);
+  const now = opts.now ?? Date.now;
   return inWriteTransaction(db, "board_approval", () => {
+    // As in the gate: the clock is read once the write lock is held.
+    const t = now();
     const hold = readHold(db, ref);
     if (hold === undefined) throw new Error(`no held board write has reference ${ref}`);
-    if (liveDecision(hold, opts.now)) {
+    if (liveDecision(hold, t)) {
       throw new Error(`held board write ${ref} is already decided (${hold.decision})`);
     }
     db.prepare(
       `UPDATE board_holds SET decision = ?, decided_at = ?, decided_by = ?, consumed_at = NULL
        WHERE ref = ?`,
-    ).run(decision, opts.now, opts.by, ref);
-    return { ...hold, decision, decidedAt: opts.now, decidedBy: opts.by, consumedAt: null };
+    ).run(decision, t, opts.by, ref);
+    return { ...hold, decision, decidedAt: t, decidedBy: opts.by, consumedAt: null };
   });
 }
 
