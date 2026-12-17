@@ -18,6 +18,7 @@ import {
   ensureKeysDir,
   existsNoFollow,
   KeyFileError,
+  keysDirProblem,
   readKeyFile,
 } from "./key-files";
 import { BOARD_KEY_FILE_PREFIX } from "./registry-markers";
@@ -46,6 +47,19 @@ function checkBoard(board: string): void {
   if (!ULID.test(board)) throw new Error(`board id ${JSON.stringify(board)} is not a ULID`);
 }
 
+/** Delete a board key file, if there is one. `keysDir` is checked first: a symlink in its place
+ *  is refused, never followed to delete a file of the same name wherever it points. */
+function unlinkKeyFile(keysDir: string, file: string): void {
+  const problem = keysDirProblem(keysDir);
+  if (problem !== undefined) throw new KeyFileError(problem, undefined, "not-regular");
+  try {
+    // eslint-disable-next-line security/detect-non-literal-fs-filename -- keysDir (checked above) joined with a ULID-checked board id: one plain file name in the keys directory.
+    unlinkSync(file);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+  }
+}
+
 /** Board seeds kept in `keysDir`, the registry's `auth-keys` directory. */
 export function boardKeyStore(keysDir: string): BoardKeyStore {
   const path = (board: string) => {
@@ -57,12 +71,16 @@ export function boardKeyStore(keysDir: string): BoardKeyStore {
       const file = path(board);
       if (seed.length !== 32) throw new Error("a board seed must be 32 bytes");
       ensureKeysDir(keysDir, { create: true });
+      const taken = () => new Error(`board ${board} already has a signing key`);
+      if (existsNoFollow(file)) throw taken();
       try {
         createKeyFile(file, `${Buffer.from(seed).toString("hex")}\n`);
       } catch (e) {
-        if ((e as NodeJS.ErrnoException).code === "EEXIST") {
-          throw new Error(`board ${board} already has a signing key`, { cause: e });
-        }
+        if ((e as NodeJS.ErrnoException).code === "EEXIST")
+          throw Object.assign(taken(), { cause: e });
+        // The file was absent a moment ago, so a file there now is this call's partial write:
+        // remove it, or the board could never be created again and `load` would call it corrupt.
+        unlinkKeyFile(keysDir, file);
         throw e;
       }
     },
@@ -76,13 +94,7 @@ export function boardKeyStore(keysDir: string): BoardKeyStore {
       return new Uint8Array(Buffer.from(text, "hex"));
     },
     remove(board) {
-      const file = path(board);
-      try {
-        // eslint-disable-next-line security/detect-non-literal-fs-filename -- keysDir joined with a ULID-checked board id: one plain file name in the keys directory.
-        unlinkSync(file);
-      } catch (e) {
-        if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
-      }
+      unlinkKeyFile(keysDir, path(board));
     },
   };
 }

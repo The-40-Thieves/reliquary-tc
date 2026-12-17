@@ -2,9 +2,25 @@
 // the same file trust, but never a registry key. A board key signs the board's receipts for as long
 // as the board exists, so nothing rotates it, it is never published in the JWKS, and no token can
 // name it.
-import { existsSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
+
+// A write that fails after the key file was created: the real createKeyFile runs, then the
+// failure is thrown, as an fsync error on a full disk would be.
+const failAfterCreate = vi.hoisted(() => ({ on: false }));
+vi.mock("../src/auth/key-files", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../src/auth/key-files")>();
+  return {
+    ...real,
+    createKeyFile(path: string, contents: string) {
+      real.createKeyFile(path, failAfterCreate.on ? contents.slice(0, 5) : contents);
+      if (failAfterCreate.on)
+        throw Object.assign(new Error("ENOSPC: no space left"), { code: "ENOSPC" });
+    },
+  };
+});
+
 import { BOARD_KEY_FILE_PREFIX, boardKeyId, boardKeyStore } from "../src/auth/board-keys";
 import { KeyFileError } from "../src/auth/key-files";
 import { authKeysDir, createAuthRegistry, registryInitState } from "../src/auth/registry";
@@ -71,6 +87,34 @@ describe("boardKeyStore", () => {
       expect(statSync(file).mode & 0o777).toBe(0o600);
       expect(statSync(dir).mode & 0o777).toBe(0o700);
     }
+  });
+
+  it("leaves no key file behind when writing the seed fails, so the board can be created again", () => {
+    const dir = keysDir();
+    const store = boardKeyStore(dir);
+    failAfterCreate.on = true;
+    try {
+      expect(() => store.create(BOARD, seed(11))).toThrow(/ENOSPC/);
+    } finally {
+      failAfterCreate.on = false;
+    }
+    expect(existsSync(join(dir, `${BOARD_KEY_FILE_PREFIX}${BOARD}.key`))).toBe(false);
+    store.create(BOARD, seed(12));
+    expect(store.load(BOARD)).toEqual(seed(12));
+  });
+
+  it.skipIf(!posix)("refuses to remove through a symlinked keys directory", () => {
+    const root = makeTempDir("auth-board-keys-link-");
+    dirs.push(root);
+    const target = join(root, "elsewhere");
+    mkdirSync(target, { mode: 0o700 });
+    const victim = join(target, `${BOARD_KEY_FILE_PREFIX}${BOARD}.key`);
+    writeFileSync(victim, "keep me\n", { mode: 0o600 });
+    const link = join(root, "auth-keys");
+    symlinkSync(target, link, "dir");
+
+    expect(() => boardKeyStore(link).remove(BOARD)).toThrow(/symlink/);
+    expect(existsSync(victim)).toBe(true);
   });
 
   it("refuses a board id that is not a ULID", () => {

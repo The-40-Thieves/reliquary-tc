@@ -3,11 +3,11 @@
   "sites": [
     {
       "file": "packages/server/src/auth/board-keys.ts",
-      "function": "boardKeyStore.remove",
+      "function": "unlinkKeyFile",
       "call": "fs.unlinkSync",
       "count": 1,
       "class": "private-state",
-      "note": "A board's signing-key file: auth-keys/board-<board>.key under the cache directory, with the board id checked as a ULID."
+      "note": "A board's signing-key file: auth-keys/board-<board>.key under the cache directory, with the board id checked as a ULID and a symlinked keys directory refused. Called by remove, and by create to clear its own partial write."
     },
     {
       "file": "packages/server/src/auth/key-files.ts",
