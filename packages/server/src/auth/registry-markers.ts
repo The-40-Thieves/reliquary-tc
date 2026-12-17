@@ -22,6 +22,10 @@ export type RegistryTable = "keys" | "as-keys" | "tokens";
  *  purpose without opening it or the database. */
 export const AS_KEY_FILE_PREFIX = "as-";
 
+/** File-name prefix of a board signing key (`board-<board>.key`, board-keys.ts). Not a registry
+ *  key: such a file says nothing about whether the registry was initialised. */
+export const BOARD_KEY_FILE_PREFIX = "board-";
+
 const MARKER_FILES: Record<RegistryTable, string> = {
   keys: ".keys-initialized",
   "as-keys": ".as-keys-initialized",
@@ -37,7 +41,8 @@ export function registryMarkerPath(keysDir: string, table: RegistryTable): strin
 }
 
 export interface RegistryInitState {
-  /** A `mint` key was ever rotated in: the keys marker, or any `*.key` file that is not an `as` key's. */
+  /** A `mint` key was ever rotated in: the keys marker, or any `*.key` file that is not an `as` or
+   *  board key's. */
   keys: boolean;
   /** An `as` key was ever created: the as-keys marker, or any `as-*.key` file. */
   asKeys: boolean;
@@ -55,8 +60,10 @@ export function registryInitState(keysDir: string): RegistryInitState {
   if (dirProblem !== undefined) return { keys: true, asKeys: true, tokens: true, dirProblem };
   const files = keyFileNames(keysDir);
   const isAsFile = (f: string) => f.startsWith(AS_KEY_FILE_PREFIX);
+  // Board keys live here too but are not registry keys (board-keys.ts): they never count.
+  const isMintFile = (f: string) => !isAsFile(f) && !f.startsWith(BOARD_KEY_FILE_PREFIX);
   return {
-    keys: existsNoFollow(registryMarkerPath(keysDir, "keys")) || files.some((f) => !isAsFile(f)),
+    keys: existsNoFollow(registryMarkerPath(keysDir, "keys")) || files.some(isMintFile),
     asKeys: existsNoFollow(registryMarkerPath(keysDir, "as-keys")) || files.some(isAsFile),
     tokens: existsNoFollow(registryMarkerPath(keysDir, "tokens")),
   };
