@@ -326,6 +326,14 @@ Usage:
                                           any failure. An unsigned record FAILS unless
                                           --allow-unsigned (recording signs only with an active
                                           EdDSA registry key: auth rotate-key --alg EdDSA).
+  reliquary-tc board holds [path] [--all] [--json]
+                                          List coordination board writes held for a human decision
+                                          (--all: decided and used ones too). Each line starts with
+                                          the reference to approve or deny.
+  reliquary-tc board approve|deny <ref> [--config <path>]
+                                          Decide one held board write. The sender's next identical
+                                          retry, within 24 hours, commits (approve) or is refused
+                                          (deny); the decision answers that one retry only.
   reliquary-tc auth revoke <jti> [path] [--reason <text>]
                                           Revoke one token before it expires; a jti never issued
                                           here (pre-registry, or an external issuer's) gets a

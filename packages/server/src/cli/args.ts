@@ -1,6 +1,7 @@
 import { CliError } from "./cli-error";
 import { flagValue, positional } from "./flag-value";
 import { type AuthCommand, parseAuth } from "./parse-auth";
+import { type BoardCommand, parseBoard } from "./parse-board";
 import { type CompactCommand, parseCompact } from "./parse-compact";
 import { type ConsolidateCommand, parseConsolidate } from "./parse-consolidate";
 import { type ElicitMintCommand, parseElicitMint } from "./parse-elicit";
@@ -115,6 +116,7 @@ export type CliCommand =
   | CompactCommand // THE-1039 (GH #930): compaction. Parser: ./parse-compact.ts.
   | AuthCommand // `auth rotate-key|list|revoke`. Parser: ./parse-auth.ts.
   | ProvenanceCommand // `provenance verify`. Parser: ./parse-provenance.ts.
+  | BoardCommand // `board holds|approve|deny`. Parser: ./parse-board.ts.
   | TelemetryCommand // THE-1125: `telemetry preview|status|reset-id`. Parser: ./parse-telemetry.ts.
   | SetupCommand // GH #995 PR A: `setup` — detect the environment once, write an explicit config.
   | { kind: "error"; message: string };
@@ -249,6 +251,7 @@ export function parseCliArgs(argv: string[]): CliCommand {
     }
     if (first === "auth") return parseAuth(rest); // parser: ./parse-auth.ts
     if (first === "provenance") return parseProvenance(rest); // parser: ./parse-provenance.ts
+    if (first === "board") return parseBoard(rest); // parser: ./parse-board.ts
     if (first === "telemetry") return parseTelemetry(rest); // parser: ./parse-telemetry.ts
     if (first === "setup") return parseSetup(rest); // GH #995 PR A: parser: ./parse-setup.ts
     if (first === "doctor") {
