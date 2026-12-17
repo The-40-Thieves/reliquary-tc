@@ -50,6 +50,7 @@ export function boardEnvelopeRef(stored: unknown): string {
 
 function text(stored: unknown, key: string): string | undefined {
   if (stored === null || typeof stored !== "object" || Array.isArray(stored)) return undefined;
+  // eslint-disable-next-line security/detect-object-injection -- key is always a fixed envelope field name ("kind", "board", "sender", "message_id") passed by this module.
   const v = (stored as Record<string, unknown>)[key];
   return typeof v === "string" ? v : undefined;
 }

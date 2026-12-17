@@ -20,6 +20,7 @@ const iso = (t: number | null) => (t === null ? "-" : new Date(t).toISOString())
 
 export async function run_board(cmd: Cmd<"board">): Promise<void> {
   const cfg = resolveOrUsageExit(cmd.configPath);
+  // eslint-disable-next-line security/detect-non-literal-fs-filename -- auth.db under the operator's configured cache directory, the same path every auth command opens.
   const present = existsSync(authDbPath(cfg.cacheDir));
   if (cmd.sub === "holds") {
     if (!present) {

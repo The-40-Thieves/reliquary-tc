@@ -9,12 +9,13 @@ export type BoardCommand =
 const VALUE_FLAGS = ["--config"];
 
 export function parseBoard(rest: string[]): BoardCommand | { kind: "error"; message: string } {
-  const sub = rest[0];
+  // Indexing past the end gives undefined; the annotations say so (no noUncheckedIndexedAccess).
+  const sub: string | undefined = rest[0];
   const args = rest.slice(1);
   // A value-taking flag's VALUE is never mistaken for a positional.
   const positionals = args.filter((a, i) => {
     if (a.startsWith("-")) return false;
-    const prev = args[i - 1];
+    const prev: string | undefined = args[i - 1];
     return !(prev !== undefined && VALUE_FLAGS.includes(prev));
   });
   const configPath = flagValue(args, "--config");
@@ -30,7 +31,7 @@ export function parseBoard(rest: string[]): BoardCommand | { kind: "error"; mess
     };
   }
   if (sub === "approve" || sub === "deny") {
-    const ref = positionals[0];
+    const ref: string | undefined = positionals[0];
     if (ref === undefined) return { kind: "error", message: `board ${sub} needs a reference` };
     if (positionals.length > 1) {
       return { kind: "error", message: `board ${sub} takes one reference` };
