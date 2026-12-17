@@ -2,7 +2,7 @@
 // operator lists held board writes, decides one, and the board's next identical retry gets it.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { boardApprovalGate, boardEnvelopeRef } from "../src/auth/board-approvals";
 import { run_board } from "../src/cli/commands/board";
 import { openDatabase } from "../src/db/open";
@@ -49,35 +49,34 @@ async function withGate(
   }
 }
 
-let out = "";
-beforeEach(() => {
-  out = "";
-  vi.spyOn(process.stdout, "write").mockImplementation((c) => {
-    out += String(c);
+type BoardCmd = Parameters<typeof run_board>[0];
+
+/** Runs one board command and returns what it printed. */
+async function board(cmd: BoardCmd): Promise<string> {
+  const printed: string[] = [];
+  const spy = vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
+    printed.push(String(chunk));
     return true;
   });
-  vi.spyOn(process.stderr, "write").mockImplementation(() => true);
-});
-afterEach(() => vi.restoreAllMocks());
+  try {
+    await run_board(cmd);
+  } finally {
+    spy.mockRestore();
+  }
+  return printed.join("");
+}
 
-const holds = async (configPath: string, over: { all?: boolean; json?: boolean } = {}) => {
-  out = "";
-  await run_board({ kind: "board", sub: "holds", all: false, configPath, ...over });
-  return out;
-};
+const holds = (configPath: string, over: { all?: boolean; json?: boolean } = {}) =>
+  board({ kind: "board", sub: "holds", all: false, configPath, ...over });
 
 describe("reliquary-tc board", () => {
   it("lists no holds, and decides nothing, before auth.db exists", async () => {
     const d = deployment();
     expect(await holds(d.configPath)).toBe("no held board writes\n");
     expect(await holds(d.configPath, { json: true })).toBe("[]\n");
+    const unknown = `sha256:${"0".repeat(64)}`;
     await expect(
-      run_board({
-        kind: "board",
-        sub: "approve",
-        ref: `sha256:${"0".repeat(64)}`,
-        configPath: d.configPath,
-      }),
+      board({ kind: "board", sub: "approve", ref: unknown, configPath: d.configPath }),
     ).rejects.toThrow(/no held board write/);
   });
 
@@ -101,13 +100,13 @@ describe("reliquary-tc board", () => {
     const json = JSON.parse(await holds(d.configPath, { json: true })) as { ref: string }[];
     expect(json.map((h) => h.ref)).toEqual([ref]);
 
-    out = "";
-    await run_board({ kind: "board", sub: "approve", ref, configPath: d.configPath });
-    expect(out).toContain(`approved ${ref}`);
+    expect(await board({ kind: "board", sub: "approve", ref, configPath: d.configPath })).toContain(
+      `approved ${ref}`,
+    );
     expect(await holds(d.configPath)).toBe("no held board writes\n");
     expect(await holds(d.configPath, { all: true })).toContain("approved");
     await expect(
-      run_board({ kind: "board", sub: "deny", ref, configPath: d.configPath }),
+      board({ kind: "board", sub: "deny", ref, configPath: d.configPath }),
     ).rejects.toThrow(/already decided/);
 
     await withGate(d.cacheDir, (gate) => expect(gate(envelope)).toEqual({ approval: "allow" }));
@@ -118,9 +117,9 @@ describe("reliquary-tc board", () => {
     const d = deployment();
     const ref = boardEnvelopeRef(envelope);
     await withGate(d.cacheDir, (gate) => gate(envelope));
-    out = "";
-    await run_board({ kind: "board", sub: "deny", ref, configPath: d.configPath });
-    expect(out).toContain(`denied ${ref}`);
+    expect(await board({ kind: "board", sub: "deny", ref, configPath: d.configPath })).toContain(
+      `denied ${ref}`,
+    );
     await withGate(d.cacheDir, (gate) => expect(gate(envelope)).toEqual({ approval: "deny" }));
   });
 });
