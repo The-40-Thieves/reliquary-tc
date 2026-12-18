@@ -243,6 +243,13 @@ Generated (`bun run docgen:render`); do not hand-edit the region between the mar
 | `indexing.writeConcurrencyPerVault` | `number` | `4` |  | Ceiling on concurrent index/embed calls for a single vault. |
 | `indexing.writePreparation` | `enum(legacy\|modular)` | `"legacy"` |  | Single-note preparation: "legacy" (default) keeps the existing path; "modular" opts into isolated preparation. Both use the same index format and configured limits. Change the selection and restart to roll back without rebuilding the index. |
 
+### `ledger` {#ledger}
+
+| Key | Type | Default | Required | Description |
+|---|---|---|---|---|
+| `ledger.intervalMinutes` | `number` | `15` |  | Minutes between anchors. A chain whose head has not moved since its last anchor is not anchored again. The server also anchors once on shutdown. |
+| `ledger.vaults` | `array<string>` | — | **yes** | Vaults that anchor their chain heads in `.reliquary/ledger.jsonl`, committed through the companion plugin's git bridge. Anchoring makes commits in the vault's repo, so it is off for every vault not listed here. |
+
 ### `maintenance` {#maintenance}
 
 | Key | Type | Default | Required | Description |
