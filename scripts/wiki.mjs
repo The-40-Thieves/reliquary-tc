@@ -7,6 +7,9 @@ const links = [
   "https://docs.the40thieves.dev/reliquary-tc/getting-started/install",
 ];
 const url = "https://github.com/The-40-Thieves/reliquary-tc/wiki";
+// A missing link or a 404 can be a cached pre-publication response. Allow
+// bounded propagation time. Redirects (including an uninitialized Wiki
+// returning to the repo) must never count as a successful public read.
 for (let attempt = 0; attempt < 6; attempt++) {
   try {
     const response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(10000) });

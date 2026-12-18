@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
+// Offline source check. The ci-wiki job runs scripts/wiki.mjs against the live page.
 const overview = "https://docs.the40thieves.dev/reliquary-tc";
 const project = "https://the40thieves.dev/reliquary-tc/";
 for (const [page, md] of Object.entries({
