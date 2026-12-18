@@ -4,7 +4,7 @@
 
 [Project and releases](https://the40thieves.dev/reliquary-tc/) · [Documentation](https://docs.the40thieves.dev/reliquary-tc)
 
-New here? [Connect your first vault](https://docs.the40thieves.dev/reliquary-tc/getting-started/install). If you used obsidian-tc, read the [2.x migration guide](https://github.com/The-40-Thieves/reliquary-tc/blob/main/docs/UPGRADING-2.0.md) before changing command names or environment variables.
+New here? [Connect your first vault](https://docs.the40thieves.dev/reliquary-tc/getting-started/install). If you are upgrading from 1.x, read the [2.x migration guide](https://github.com/The-40-Thieves/reliquary-tc/blob/main/docs/UPGRADING-2.0.md) before changing command names or environment variables.
 
 ## At a glance
 
