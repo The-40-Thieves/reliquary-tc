@@ -15,7 +15,7 @@ import {
 import { boardEdges, boardRole, type HostedBoard, personaBoardAccess } from "../src/boards/access";
 import { namedBoards } from "../src/boards/routes";
 
-const SECRET = "test-only-secret-not-a-real-credential-0123456789";
+const SECRET = "s".repeat(48);
 const R = "https://boards.test/mcp";
 const RB = "https://boards.test/mcp/boards";
 const BOARD = "01J0000000000000000000000A";
@@ -100,7 +100,7 @@ describe("boards config", () => {
 });
 
 describe("boards resource", () => {
-  it("is <auth.resource>/boards, issued by the AS but never accepted at /mcp", () => {
+  it("is {auth.resource}/boards, issued by the AS but never accepted at /mcp", () => {
     expect(boardsResource(R)).toBe(RB);
     expect(issuableResources(R)).toContain(RB);
     expect(allowedResources(R)).not.toContain(RB);

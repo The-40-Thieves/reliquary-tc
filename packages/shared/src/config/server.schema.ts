@@ -174,7 +174,7 @@ export const ServerConfigObject = z.object({
   ),
   // Coordination boards served under /boards (caravanserai design 0004). Absent: no board routes.
   boards: BoardsConfigSchema.optional().describe(
-    "Coordination boards this server hosts under `/boards`, with board tokens bound to `<auth.resource>/boards`. Needs the Bun runtime.",
+    "Coordination boards this server hosts under `/boards`, with board tokens bound to `{auth.resource}/boards`. Needs the Bun runtime.",
   ),
   // show_file_in_obsidian's OS-handler fallback. Inline rather than a leaf export: the facade's
   // export surface is pinned (check:facade-parity), and nothing outside this object reads it.

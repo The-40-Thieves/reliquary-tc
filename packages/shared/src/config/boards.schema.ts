@@ -58,7 +58,7 @@ export const BoardsConfigSchema = z
       .string()
       .min(1)
       .optional()
-      .describe("Directory holding the boards' stores. Default: `<cacheDir>/boards`."),
+      .describe("Directory holding the boards' stores. Default: `{cacheDir}/boards`."),
     hosted: z
       .array(HostedBoardSchema)
       .min(1)
@@ -76,7 +76,7 @@ interface BoardsContext {
 }
 
 /**
- * Cross-section checks for `boards`: board tokens are audience-bound to `<auth.resource>/boards`
+ * Cross-section checks for `boards`: board tokens are audience-bound to `{auth.resource}/boards`
  * and verified as `/mcp` tokens are, so boards need `auth.mode: jwt` with `auth.resource`; each
  * board names a configured vault; ids are unique.
  */
@@ -86,7 +86,7 @@ export function refineBoards(cfg: BoardsContext, ctx: z.RefinementCtx): void {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
       path: ["boards"],
-      message: `boards need auth.mode "jwt" with auth.resource set: board tokens are bound to <auth.resource>/boards and checked by this server's own verifier. auth.mode is "${cfg.auth.mode}"${cfg.auth.resource === undefined ? " and auth.resource is not set" : ""}.`,
+      message: `boards need auth.mode "jwt" with auth.resource set: board tokens are bound to {auth.resource}/boards and checked by this server's own verifier. auth.mode is "${cfg.auth.mode}"${cfg.auth.resource === undefined ? " and auth.resource is not set" : ""}.`,
     });
   }
   const vaults = new Set(cfg.vaults.map((v) => v.id));

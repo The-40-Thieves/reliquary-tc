@@ -20,6 +20,7 @@ type PartialFetch = (req: Request) => Promise<Response | undefined>;
 type WakeFetch = (req: Request, server: unknown) => Promise<Response | null | undefined>;
 
 export interface BoardRoutesOptions {
+  // eslint-disable-next-line @typescript-eslint/no-redundant-type-constituents -- both are object types under tsc; an analyzer that cannot resolve the board package reads them as any.
   host: McpOptions["host"] & A2aOptions["host"];
   access: BoardAccess;
   /** The board's home locator, `https://{host}/boards/{board}`. */

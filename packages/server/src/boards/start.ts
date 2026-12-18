@@ -76,7 +76,9 @@ interface WasmModule {
 const CORE = "@the-40-thieves/caravanserai-core";
 /** Load a Bun-only module of the board package. The specifier is a value, not a literal, so the
  *  compiler never reads its declarations (see the header). */
-const load = <T>(subpath: string): Promise<T> => import(`${CORE}/${subpath}`) as Promise<T>;
+const load = <T>(subpath: string): Promise<T> =>
+  // eslint-disable-next-line no-unsanitized/method -- CORE and a fixed subpath from this module, never input; non-literal so tsc skips the Bun-only declarations.
+  import(`${CORE}/${subpath}`) as Promise<T>;
 
 /** True under the Bun runtime, the only one the board host runs on. */
 export const onBun = (): boolean => typeof (globalThis as { Bun?: unknown }).Bun !== "undefined";
@@ -169,7 +171,7 @@ export async function startBoards(o: StartBoardsOptions): Promise<StartedBoards>
   }
   if (resource === undefined || boardsResource(resource) === undefined) {
     throw new Error(
-      `boards need an auth.resource with a path (for example https://host/mcp), so board tokens can be bound to <auth.resource>/boards`,
+      `boards need an auth.resource with a path (for example https://host/mcp), so board tokens can be bound to {auth.resource}/boards`,
     );
   }
   const origin = new URL(resource).origin;

@@ -456,7 +456,7 @@ export function createHttpApp(opts: HttpAppOptions): HttpApp {
 
   // Coordination boards (caravanserai design 0004 section 2): MCP, A2A, the Agent Card, the home
   // record and the wake stream under /boards, never sharing /mcp. The board package checks tokens
-  // itself (bound to <auth.resource>/boards); this edge adds the Host guard and the body cap /mcp has.
+  // itself (bound to {auth.resource}/boards); this edge adds the Host guard and the body cap /mcp has.
   if (opts.boards !== undefined) {
     const boards = opts.boards;
     app.all("/boards/*", async (c) => {

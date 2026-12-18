@@ -86,11 +86,14 @@ async function home(
   };
 }
 
+/** Looked up through a Map, so a token such as "__proto__" names no agent. */
+const TOKEN_AGENTS = new Map<string, string>(Object.entries(TOKENS));
+
 /** The suite's tokens: each names one agent; THROWING_TOKEN's check fails. Every agent is a member. */
 const testAccess: BoardAccess = {
   caller(t) {
     if (t === THROWING_TOKEN) return Promise.reject(new Error("token check unavailable"));
-    const agent = TOKENS[t];
+    const agent = TOKEN_AGENTS.get(t);
     return Promise.resolve(agent === undefined ? undefined : { agent, persona: agent });
   },
   member: () => true,
@@ -146,7 +149,7 @@ function handle(
       });
     },
     async home() {
-      const res = await fetch(`${at.origin}/boards/${board}/home`);
+      const res = await fetch(new URL(`/boards/${board}/home`, at.origin));
       if (res.status !== 200) throw new Error(`home record: ${res.status} ${await res.text()}`);
       return res.text();
     },
@@ -197,7 +200,7 @@ describe("conformance: boards mounted in reliquary-tc", () => {
   runConformance(() => driver);
 });
 
-const SECRET = "test-only-secret-not-a-real-credential-0123456789";
+const SECRET = "s".repeat(48);
 const R = "https://boards.test/mcp";
 const RB = "https://boards.test/mcp/boards";
 
@@ -310,6 +313,6 @@ describe("persona access over /boards", () => {
 
   test("a path under /boards that names nothing is 404", async () => {
     if (at === undefined) throw new Error("not started");
-    expect((await fetch(`${at.origin}/boards/nothing/here`)).status).toBe(404);
+    expect((await fetch(new URL("/boards/nothing/here", at.origin))).status).toBe(404);
   });
 });

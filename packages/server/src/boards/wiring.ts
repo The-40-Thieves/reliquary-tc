@@ -1,5 +1,5 @@
 // Opening the configured boards at server start: a verifier of its own, bound to
-// <auth.resource>/boards so a vault-endpoint token never reaches a board (and a board token never
+// {auth.resource}/boards so a vault-endpoint token never reaches a board (and a board token never
 // reaches /mcp), and an auth.db handle for the held writes a human decides.
 import type { ServerConfig } from "@the-40-thieves/reliquary-tc-shared";
 import { version as VERSION } from "../../package.json";
@@ -28,7 +28,7 @@ export async function openBoards(
   const boardsAt = resource === undefined ? undefined : boardsResource(resource);
   if (boardsAt === undefined) {
     throw new Error(
-      "boards need an auth.resource with a path, so board tokens can be bound to <auth.resource>/boards",
+      "boards need an auth.resource with a path, so board tokens can be bound to {auth.resource}/boards",
     );
   }
   const verifier = buildJwtVerifier(

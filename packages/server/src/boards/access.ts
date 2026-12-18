@@ -16,6 +16,8 @@ import type { TokenVerifier } from "../auth/verifier";
 import { evaluatePathAcl } from "../vault/acl-path";
 
 export type HostedBoard = NonNullable<ServerConfig["boards"]>["hosted"][number];
+/** The server's personas section; undefined when the config has none. */
+type Personas = ServerConfig["personas"];
 type Persona = NonNullable<PersonasConfig>[string];
 
 /** A verified board token: the agent it speaks as and the persona that names it. */
@@ -66,7 +68,7 @@ export function boardRole(
  */
 export function boardEdges(
   board: HostedBoard,
-  personas: PersonasConfig | undefined,
+  personas: Personas,
   aclFor: (vault: string) => FolderAcl | undefined,
 ): EdgeRule[] {
   const members = Object.values(personas ?? {})
@@ -93,7 +95,7 @@ export function boardEdges(
  */
 export function personaBoardAccess(
   verifier: TokenVerifier,
-  personas: PersonasConfig | undefined,
+  personas: Personas,
   hosted: readonly HostedBoard[],
   aclFor: (vault: string) => FolderAcl | undefined,
 ): BoardAccess {

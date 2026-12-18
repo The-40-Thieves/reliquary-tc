@@ -2461,11 +2461,11 @@
       }
     },
     "boards": {
-      "description": "Coordination boards this server hosts under `/boards`, with board tokens bound to `<auth.resource>/boards`. Needs the Bun runtime.",
+      "description": "Coordination boards this server hosts under `/boards`, with board tokens bound to `{auth.resource}/boards`. Needs the Bun runtime.",
       "type": "object",
       "properties": {
         "dir": {
-          "description": "Directory holding the boards' stores. Default: `<cacheDir>/boards`.",
+          "description": "Directory holding the boards' stores. Default: `{cacheDir}/boards`.",
           "type": "string",
           "minLength": 1
         },
