@@ -88,10 +88,10 @@ async function home(
 
 /** The suite's tokens: each names one agent; THROWING_TOKEN's check fails. Every agent is a member. */
 const testAccess: BoardAccess = {
-  async caller(t) {
-    if (t === THROWING_TOKEN) throw new Error("token check unavailable");
+  caller(t) {
+    if (t === THROWING_TOKEN) return Promise.reject(new Error("token check unavailable"));
     const agent = TOKENS[t];
-    return agent === undefined ? undefined : { agent, persona: agent };
+    return Promise.resolve(agent === undefined ? undefined : { agent, persona: agent });
   },
   member: () => true,
 };
@@ -112,10 +112,11 @@ function handle(
     agentCard: new URL(`${at.origin}/boards/${board}/.well-known/agent-card.json`),
     agent: (name) => mcpAgent(mcp, token(name)),
     withToken: (t) => mcpAgent(mcp, t),
-    async knobs(k) {
+    knobs(k) {
       knobs.set(board, k);
+      return Promise.resolve();
     },
-    async dump() {
+    dump() {
       const db = new Database(join(at.dir, `${board}.sqlite`), { readonly: true });
       try {
         const receipts = db.query("SELECT body FROM receipts ORDER BY seq").all() as {
@@ -124,20 +125,25 @@ function handle(
         const envelopes = db.query("SELECT envelope FROM messages ORDER BY seq").all() as {
           envelope: string;
         }[];
-        return {
+        return Promise.resolve({
           receipts: receipts.map((r) => r.body),
           envelopes: envelopes.map((e) => e.envelope),
-        };
+        });
       } finally {
         db.close();
       }
     },
-    async wake(agent): Promise<Wake> {
+    wake(agent): Promise<Wake> {
       const events: WakeEvent[] = [];
       const stop = at.boards.host.subscribe((e) => {
         if (e.board === board && e.recipient === agent) events.push(e as WakeEvent);
       });
-      return { events, close: () => void stop() };
+      return Promise.resolve({
+        events,
+        close: () => {
+          stop();
+        },
+      });
     },
     async home() {
       const res = await fetch(`${at.origin}/boards/${board}/home`);
@@ -212,7 +218,7 @@ describe("persona access over /boards", () => {
   });
   const acl = new FolderAcl({ readOnly: false, defaultScopes: [], rules: [] });
 
-  const jwt = async (claims: Record<string, unknown>, aud = RB) => {
+  const jwt = (claims: Record<string, unknown>, aud = RB) => {
     const now = Math.floor(Date.now() / 1000);
     return new SignJWT({ aud, iat: now, exp: now + 600, sub: "someone", ...claims })
       .setProtectedHeader({ alg: "HS256", typ: "JWT" })

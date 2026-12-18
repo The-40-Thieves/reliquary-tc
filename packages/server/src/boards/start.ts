@@ -57,17 +57,17 @@ interface HostModule {
   };
 }
 interface WakeModule {
-  wakeHandler(options: {
+  wakeHandler: (options: {
     host: Host;
     authenticate: (token: string, board: string) => Promise<string | undefined>;
     onError?: (error: unknown, during: string) => void;
-  }): {
+  }) => {
     fetch: (req: Request, server: unknown) => Promise<Response | null | undefined>;
     websocket: unknown;
   };
 }
 interface HomeModule {
-  homeHandler(host: Host): (req: Request) => Promise<Response | undefined>;
+  homeHandler: (host: Host) => (req: Request) => Promise<Response | undefined>;
 }
 interface WasmModule {
   wasmUrl: URL;
