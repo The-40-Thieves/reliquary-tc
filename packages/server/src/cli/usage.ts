@@ -326,6 +326,11 @@ Usage:
                                           any failure. An unsigned record FAILS unless
                                           --allow-unsigned (recording signs only with an active
                                           EdDSA registry key: auth rotate-key --alg EdDSA).
+  reliquary-tc ledger verify --vault <id> [path] [--json]
+                                          Check the vault's .reliquary/ledger.jsonl: each anchor's
+                                          signature, and that the provenance chain still holds every
+                                          anchored head, so a chain rewritten, truncated or forked
+                                          after an anchor fails. Read-only. Exits 1 on any failure.
   reliquary-tc board holds [path] [--all] [--json]
                                           List coordination board writes held for a human decision
                                           (--all: decided and used ones too). Each line starts with
