@@ -1,1 +1,3 @@
 **reliquary-tc** — Reliquary-TC · Apache-2.0 · [Repo](https://github.com/The-40-Thieves/reliquary-tc) · [Releases](https://github.com/The-40-Thieves/reliquary-tc/releases) · [Issues](https://github.com/The-40-Thieves/reliquary-tc/issues). Not affiliated with Obsidian.md.
+
+[Project and releases](https://the40thieves.dev/reliquary-tc/) · [Documentation](https://docs.the40thieves.dev/reliquary-tc)

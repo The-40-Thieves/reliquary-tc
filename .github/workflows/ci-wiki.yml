@@ -11,13 +11,14 @@ name: ci-wiki
 #   2. Create a Home page once in the web UI so the .wiki.git remote exists.
 #   3. (Recommended) Add a repo secret WIKI_TOKEN — a fine-grained PAT / App token with wiki write.
 #      The default GITHUB_TOKEN cannot push to a wiki on many repos.
-# Until (1)+(2) are done this job SKIPS cleanly (no red X) — it never fails a push for a repo whose
-# wiki isn't enabled yet.
+# An unavailable Wiki or a rejected push fails the job. Check the public page even on a no-op.
 on:
   push:
     branches: [main]
     paths:
       - 'docs/wiki/**'
+      - 'scripts/wiki.mjs'
+      - 'scripts/check-public-guides.mjs'
       # The published pages embed generated content, so a change to what feeds it republishes them.
       - 'packages/server/src/**'
       - 'packages/shared/src/**'
@@ -37,49 +38,62 @@ concurrency:
 
 jobs:
   publish:
+    if: github.repository == 'The-40-Thieves/reliquary-tc' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # A delayed or rerun job must not republish an earlier revision.
+          ref: refs/heads/main
+          persist-credentials: false
       - uses: ./.github/actions/setup-repo
-      - name: fill generated regions in docs/wiki
-        # Fails (non-zero) on a broken extractor or orphan marker, so a wiki page can never be
-        # published with an empty reference table.
+      - name: Check guide links
+        run: node scripts/check-public-guides.mjs
+      - name: Fill generated regions in docs/wiki
         working-directory: packages/server
         run: bun run docgen:render
-      - name: publish docs/wiki -> GitHub wiki
+      # Require public readability before introducing any publishing credentials.
+      - name: Clone the public Wiki
         env:
-          # Prefer a dedicated wiki-write token; fall back to GITHUB_TOKEN (works on repos that allow it).
-          WIKI_TOKEN: ${{ secrets.WIKI_TOKEN || github.token }}
-          REPO: ${{ github.repository }}
-          SHA: ${{ github.sha }}
+          GIT_TERMINAL_PROMPT: '0'
+        run: git clone --depth 1 "https://github.com/${GITHUB_REPOSITORY}.wiki.git" "$RUNNER_TEMP/public-wiki"
+      - name: Stage reviewed pages
         run: |
           set -euo pipefail
-          WIKI_URL="https://x-access-token:${WIKI_TOKEN}@github.com/${REPO}.wiki.git"
-
-          if ! git ls-remote "$WIKI_URL" >/dev/null 2>&1; then
-            echo "::notice title=Wiki not enabled::No ${REPO}.wiki.git yet. Enable Wikis + create a Home page once to activate publishing (see this workflow's header). Skipping."
+          for page in docs/wiki/*.md; do
+            target="$RUNNER_TEMP/public-wiki/${page##*/}"
+            [[ -f "$page" && ! -L "$page" && ! -L "$target" ]]
+            cp -T -- "$page" "$target"
+          done
+      - name: Publish changes
+        env:
+          WIKI_TOKEN: ${{ secrets.WIKI_TOKEN || github.token }}
+        run: |
+          set -euo pipefail
+          source_sha=$(git rev-parse HEAD)
+          cd "$RUNNER_TEMP/public-wiki"
+          for page in "$GITHUB_WORKSPACE"/docs/wiki/*.md; do
+            git add -- "${page##*/}"
+          done
+          if git diff --cached --quiet; then
+            echo 'No page changes. Checking the public Wiki.'
             exit 0
           fi
-
-          if ! git clone --depth 1 "$WIKI_URL" wiki 2>/dev/null; then
-            echo "::warning title=Wiki clone failed::check the WIKI_TOKEN secret has wiki-write access. Skipping (best-effort)."
-            exit 0
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -m "docs(wiki): sync from $source_sha"
+          # Keep the token out of the remote URL, process arguments and Git config.
+          push_wiki() {
+            git -c credential.helper= -c "credential.helper=!f() { echo username=x-access-token; echo \"password=\$WIKI_TOKEN\"; }; f" push origin HEAD
+          }
+          if ! push_wiki; then
+            # Replay only non-conflicting edits. Never overwrite an editor's changes.
+            git fetch origin HEAD
+            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' rebase FETCH_HEAD
+            if ! push_wiki; then
+              echo "::error::Wiki push failed. Check Wiki write permission and the repository WIKI_TOKEN override."
+              exit 1
+            fi
           fi
-          # Additive sync: copy the seed pages over; never delete pages authored directly in the wiki.
-          cp docs/wiki/*.md wiki/
-
-          cd wiki
-          git config user.name  "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if [ -z "$(git status --porcelain)" ]; then
-            echo "::notice::wiki already up to date"
-            exit 0
-          fi
-          git add -A
-          git commit -m "docs(wiki): sync from docs/wiki @ ${SHA}"
-          # Best-effort: a push-permission failure warns rather than redding the push to main.
-          if ! git push 2>/dev/null; then
-            echo "::warning title=Wiki push failed::add a fine-grained WIKI_TOKEN secret with wiki write (the default GITHUB_TOKEN may lack it)."
-            exit 0
-          fi
-          echo "::notice title=Wiki published::synced $(find ../docs/wiki -maxdepth 1 -name '*.md' | wc -l) pages"
+      - name: Verify public Home even after a skipped or failed update
+        if: always()
+        run: node scripts/wiki.mjs verify
