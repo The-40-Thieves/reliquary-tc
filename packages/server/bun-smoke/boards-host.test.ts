@@ -149,6 +149,8 @@ function handle(
       });
     },
     async home() {
+      // The test's own local server at an origin it chose; no request input reaches the URL.
+      // nosemgrep
       const res = await fetch(new URL(`/boards/${board}/home`, at.origin));
       if (res.status !== 200) throw new Error(`home record: ${res.status} ${await res.text()}`);
       return res.text();
@@ -313,6 +315,8 @@ describe("persona access over /boards", () => {
 
   test("a path under /boards that names nothing is 404", async () => {
     if (at === undefined) throw new Error("not started");
+    // The test's own local server at an origin it chose; no request input reaches the URL.
+    // nosemgrep
     expect((await fetch(new URL("/boards/nothing/here", at.origin))).status).toBe(404);
   });
 });
