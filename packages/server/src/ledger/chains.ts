@@ -1,0 +1,109 @@
+// The chains a vault's ledger anchors. A chain gives its current head, the hash it holds at a seq
+// (so the verifier can check an old anchor), and signs and checks anchors with its own key.
+import {
+  type BoardKeyStore,
+  boardKeyId,
+  signWithBoardSeed,
+  verifyBoardSignature,
+} from "../auth/board-keys";
+import type { Database } from "../db/types";
+import type { KeyResolver, ProvenanceSigner } from "../provenance/signer";
+import { verifyMessage } from "../provenance/signer";
+import { checkHead } from "../provenance/store";
+
+export interface ChainHead {
+  seq: number;
+  hash: string;
+}
+
+/** What a chain holds at a seq: its hash, `pruned` for a record retention removed, or `missing`
+ *  for a seq past the chain's end. */
+export type ChainRecord = { hash: string } | "pruned" | "missing";
+
+export interface LedgerChain {
+  /** `provenance:<vault>` or `board:<id>`. */
+  readonly chain: string;
+  /** The head to anchor, or undefined when the chain is empty or its head cannot be trusted. */
+  head(): ChainHead | undefined;
+  recordAt(seq: number): ChainRecord;
+  /** Sign an anchor, or undefined when the chain's key is not available. */
+  sign(message: string): { kid: string; sig: string } | undefined;
+  /** Whether `sig` over `message` is this chain's key at work. */
+  verify(kid: string, message: string, sig: string): boolean;
+}
+
+export interface ProvenanceChainOptions {
+  db: Database;
+  vaultId: string;
+  /** The provenance signer the next record would use. */
+  signer: () => ProvenanceSigner | undefined;
+  /** Every registry key in any state, by kid: a rotated-out key still vouches for its anchors. */
+  keys: () => KeyResolver | undefined;
+}
+
+/** A vault's write-provenance chain. Its head is anchored only when `checkHead` finds no fault, so
+ *  the ledger never vouches for a head the provenance verifier would refuse. */
+export function provenanceChain(o: ProvenanceChainOptions): LedgerChain {
+  return {
+    chain: `provenance:${o.vaultId}`,
+    head() {
+      const view = checkHead(o.db, o.vaultId, o.signer());
+      if (view.fault !== undefined || view.tip.seq === 0) return undefined;
+      return { seq: view.tip.seq, hash: view.tip.hash };
+    },
+    recordAt(seq) {
+      const row = o.db
+        .prepare("SELECT hash FROM write_provenance WHERE vault_id = ? AND seq = ?")
+        .get(o.vaultId, seq) as { hash: string } | undefined;
+      if (row) return { hash: row.hash };
+      const head = o.db
+        .prepare(
+          "SELECT head_seq, pruned_seq, pruned_hash FROM write_provenance_heads WHERE vault_id = ?",
+        )
+        .get(o.vaultId) as
+        | { head_seq: number; pruned_seq: number; pruned_hash: string }
+        | undefined;
+      if (head === undefined || seq > head.head_seq) return "missing";
+      if (seq === head.pruned_seq) return { hash: head.pruned_hash };
+      return seq < head.pruned_seq ? "pruned" : "missing";
+    },
+    sign(message) {
+      const s = o.signer();
+      return s ? { kid: s.kid, sig: s.sign(message) } : undefined;
+    },
+    verify(kid, message, sig) {
+      const jwk = o.keys()?.(kid);
+      return jwk !== undefined && verifyMessage(jwk, message, sig);
+    },
+  };
+}
+
+/** A board's receipts, as the board host gives them to the ledger. */
+export interface BoardReceipts {
+  head(): ChainHead | undefined;
+  recordAt(seq: number): ChainRecord;
+}
+
+/** A hosted board's receipt chain, anchored with the board's own key. An anchor verifies only
+ *  under the key the board holds now: a board key never changes (design 0004, section 5). */
+export function boardChain(o: {
+  board: string;
+  keys: BoardKeyStore;
+  receipts: BoardReceipts;
+}): LedgerChain {
+  return {
+    chain: `board:${o.board}`,
+    head: () => o.receipts.head(),
+    recordAt: (seq) => o.receipts.recordAt(seq),
+    sign(message) {
+      const seed = o.keys.load(o.board);
+      return seed ? { kid: boardKeyId(seed), sig: signWithBoardSeed(seed, message) } : undefined;
+    },
+    verify(kid, message, sig) {
+      const seed = o.keys.load(o.board);
+      return (
+        seed !== undefined && kid === boardKeyId(seed) && verifyBoardSignature(kid, message, sig)
+      );
+    },
+  };
+}

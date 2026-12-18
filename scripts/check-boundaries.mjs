@@ -79,8 +79,9 @@ const UNREACHABLE_ALLOWLIST = new Map([
   // note-write check (mcp/registry/conventions-scope.ts) and get_conventions now reach every module,
   // so the entries are gone.
   //
-  // Refs #1716: auth/board-keys.ts held an entry here, landed ahead of the board host that takes it
-  // as its key store. boards/start.ts mounts that host now, so the entry is gone.
+  // Refs #1716: auth/board-keys.ts held an entry here until something took the board key store. The
+  // board host (boards/start.ts) keeps its keys there and the vault ledger (ledger/chains.ts) signs
+  // board anchors with it, so the entry is gone.
 ]);
 
 function run(cmd, args) {

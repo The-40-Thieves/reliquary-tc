@@ -15,6 +15,7 @@ import { experientialMigrations } from "../cli/shared";
 import { plainHttpEndpointDeprecations } from "../doctor/plain-http";
 import { createStdioElicitCodec } from "../elicit";
 import { providerResolveHost } from "../gateway/provider-fetch";
+import { startLedger } from "../ledger/wiring";
 import { healthToolsWiringFields, mcpServerFacadeOptions } from "../mcp/facade-auto";
 import type { ToolRegistry } from "../mcp/registry";
 import { createMcpServer } from "../mcp/server";
@@ -413,11 +414,9 @@ export async function buildServerRuntime(
       metrics,
     });
 
-    // `session_rerun` (m6/admin-tools.ts) — build a SECOND, disposable runtime scoped to a staged
-    // copy of one session's own vault, run its re-issue there, then dispose it. Extracted to
-    // session-rerun-sandbox.ts (biome's 700-line noExcessiveLinesPerFile cap); `buildServerRuntime`
-    // is passed in BY REFERENCE rather than imported there, so nothing downstream of
-    // `wireDomainTools` needs to import this file at all — see that module's own doc comment.
+    // `session_rerun` (m6/admin-tools.ts): re-issue in a SECOND, disposable runtime over a staged copy
+    // of one session's vault. In session-rerun-sandbox.ts for biome's 700-line cap; buildServerRuntime
+    // goes in BY REFERENCE, so nothing downstream of `wireDomainTools` imports this file (see there).
     const runSandboxSessionRerun = makeSandboxRerun(config, configPath, buildServerRuntime);
 
     wireDomainTools({
@@ -504,6 +503,7 @@ export async function buildServerRuntime(
     });
     httpConstructSeconds = transports.httpConstructSeconds;
     postCoreLayers.push({ name: "transports", close: () => transports.close() });
+    startLedger(config, { db, vaultRegistry, bridges, governance, leaderElection }, postCoreLayers);
 
     // THE-458 item 6: re-sync the search index with the vault, both at boot (fire-and-forget, see
     // start() below) and on the scheduler.

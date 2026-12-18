@@ -363,6 +363,9 @@ export function buildGitRoutes(
           });
           ok(res, {
             paths_relative_to_vault: true,
+            // Staged rows left out above: elsewhere in a repository the vault sits inside. A commit
+            // takes them too, so a caller committing only its own file must see that they exist.
+            staged_outside_vault: (s.staged ?? []).length - staged.length,
             changed,
             staged,
             conflicted,

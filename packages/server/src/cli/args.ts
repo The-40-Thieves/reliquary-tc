@@ -7,6 +7,7 @@ import { type ConsolidateCommand, parseConsolidate } from "./parse-consolidate";
 import { type ElicitMintCommand, parseElicitMint } from "./parse-elicit";
 import { type ImportAmbientCommand, parseImportAmbient } from "./parse-import-ambient";
 import { type ImportHighlightsCommand, parseImportHighlights } from "./parse-import-highlights";
+import { type LedgerCommand, parseLedgerCommand } from "./parse-ledger";
 import { type MemoryImportCommand, parseMemoryImport } from "./parse-memory-import";
 import { type NoteQualityCommand, parseNoteQuality } from "./parse-note-quality";
 import { type ProvenanceCommand, parseProvenance } from "./parse-provenance";
@@ -116,6 +117,7 @@ export type CliCommand =
   | CompactCommand // THE-1039 (GH #930): compaction. Parser: ./parse-compact.ts.
   | AuthCommand // `auth rotate-key|list|revoke`. Parser: ./parse-auth.ts.
   | ProvenanceCommand // `provenance verify`. Parser: ./parse-provenance.ts.
+  | LedgerCommand // `ledger verify`. Parser: ./parse-ledger.ts.
   | BoardCommand // `board holds|approve|deny`. Parser: ./parse-board.ts.
   | TelemetryCommand // THE-1125: `telemetry preview|status|reset-id`. Parser: ./parse-telemetry.ts.
   | SetupCommand // GH #995 PR A: `setup` — detect the environment once, write an explicit config.
@@ -251,6 +253,7 @@ export function parseCliArgs(argv: string[]): CliCommand {
     }
     if (first === "auth") return parseAuth(rest); // parser: ./parse-auth.ts
     if (first === "provenance") return parseProvenance(rest); // parser: ./parse-provenance.ts
+    if (first === "ledger") return parseLedgerCommand(rest); // parser: ./parse-ledger.ts
     if (first === "board") return parseBoard(rest); // parser: ./parse-board.ts
     if (first === "telemetry") return parseTelemetry(rest); // parser: ./parse-telemetry.ts
     if (first === "setup") return parseSetup(rest); // GH #995 PR A: parser: ./parse-setup.ts

@@ -866,6 +866,24 @@
       "note": "Only the git-sync launcher command reaches this code, and a marked runtime refuses this command (cli/managed-review-cli.ts); the command also refuses the marker itself. It writes the vault working tree and the git-sync state directory."
     },
     {
+      "file": "packages/server/src/ledger/anchor.ts",
+      "function": "appendLedger",
+      "call": "fs.appendFileSync",
+      "count": 1,
+      "class": "vault-guarded",
+      "guard": ["packages/server/src/ledger/anchor.ts#appendLedger"],
+      "note": "Appends anchors to .reliquary/ledger.jsonl in the vault root, refusing a symlinked folder or file. The guard call is in the same function."
+    },
+    {
+      "file": "packages/server/src/ledger/anchor.ts",
+      "function": "appendLedger",
+      "call": "fs.mkdirSync",
+      "count": 1,
+      "class": "vault-guarded",
+      "guard": ["packages/server/src/ledger/anchor.ts#appendLedger"],
+      "note": "Creates the vault's .reliquary folder for the ledger. The guard call is in the same function."
+    },
+    {
       "file": "packages/server/src/morgiana/emitter.ts",
       "function": "MorgianaEmitter.write",
       "call": "fs.appendFileSync",
