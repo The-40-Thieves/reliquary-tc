@@ -622,7 +622,8 @@ export function sandboxRuntimeConfig(
   const vault = cfg.vaults.find((v) => v.id === vaultId);
   if (!vault) throw new Error(`sandboxRuntimeConfig: vault is no longer in config: ${vaultId}`);
   // A disposable copy anchors nothing, and its ledger list may name vaults it does not have.
-  const { ledger: _ledger, ...kept } = cfg;
+  const kept = { ...cfg };
+  delete kept.ledger;
   return {
     ...kept,
     cacheDir: staged.cacheDir,

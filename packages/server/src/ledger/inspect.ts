@@ -35,7 +35,7 @@ function uncheckable(ledger: ParsedLedger, chain: string, report: LedgerReport):
       problem: "cache.db is missing, so this anchor cannot be checked against the chain",
     });
   }
-  delete report.unknown[chain];
+  report.unknown = Object.fromEntries(Object.entries(report.unknown).filter(([c]) => c !== chain));
 }
 
 export async function inspectLedger(

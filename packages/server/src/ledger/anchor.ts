@@ -155,22 +155,21 @@ export class Anchorer {
     return undefined;
   }
 
-  private async anchorVault(v: LedgerVault): Promise<void> {
-    const git = v.git();
-    if (typeof git === "string") {
-      this.once(`${v.id}:off`, `[ledger] anchoring is off for vault ${v.id}: ${git}`);
-      return;
-    }
-    if (!this.recovered.has(v.id)) {
-      // Before this round writes: a ledger that is already changed holds lines an earlier
-      // process wrote and never committed, and the in-memory list of them died with it.
-      const s = await git.status();
-      const dirty =
-        readLedger(v.root) !== "" &&
-        (s.changed.includes(LEDGER_PATH) || s.staged.includes(LEDGER_PATH));
-      if (dirty && !this.uncommitted.has(v.id)) this.uncommitted.set(v.id, [EARLIER]);
-      this.recovered.add(v.id);
-    }
+  /** Once per vault, before the first round writes: a ledger that is already changed holds lines
+   *  an earlier process wrote and never committed, and the in-memory list of them died with it. */
+  private async recover(v: LedgerVault, git: LedgerGit): Promise<void> {
+    if (this.recovered.has(v.id)) return;
+    const s = await git.status();
+    const dirty =
+      readLedger(v.root) !== "" &&
+      (s.changed.includes(LEDGER_PATH) || s.staged.includes(LEDGER_PATH));
+    if (dirty && !this.uncommitted.has(v.id)) this.uncommitted.set(v.id, [EARLIER]);
+    this.recovered.add(v.id);
+  }
+
+  /** Appends a signed line for each chain whose head moved since its last anchor, and returns
+   *  their labels. */
+  private appendMovedHeads(v: LedgerVault): string[] {
     const anchored = new Map<string, { seq: number; hash: string }>();
     for (const a of parseLedger(readLedger(v.root)).lines) {
       anchored.set(a.chain, { seq: a.head_seq, hash: a.head_hash });
@@ -196,6 +195,17 @@ export class Anchorer {
       written.push(`${chain.chain}@${head.seq}`);
     }
     if (text !== "") appendLedger(v.root, text);
+    return written;
+  }
+
+  private async anchorVault(v: LedgerVault): Promise<void> {
+    const git = v.git();
+    if (typeof git === "string") {
+      this.once(`${v.id}:off`, `[ledger] anchoring is off for vault ${v.id}: ${git}`);
+      return;
+    }
+    await this.recover(v, git);
+    const written = this.appendMovedHeads(v);
     const labels = [...(this.uncommitted.get(v.id) ?? []), ...written];
     if (labels.length === 0) return;
     this.uncommitted.set(v.id, labels);
