@@ -1,16 +1,18 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-const read = (file) => readFileSync(new URL("../" + file, import.meta.url), "utf8");
 const overview = "https://docs.the40thieves.dev/reliquary-tc";
 const project = "https://the40thieves.dev/reliquary-tc/";
-for (const page of ["Home", "_Sidebar", "_Footer"]) {
-  const md = read("docs/wiki/" + page + ".md");
+for (const [page, md] of Object.entries({
+  Home: readFileSync("docs/wiki/Home.md", "utf8"),
+  Sidebar: readFileSync("docs/wiki/_Sidebar.md", "utf8"),
+  Footer: readFileSync("docs/wiki/_Footer.md", "utf8"),
+})) {
   for (const url of [overview, project])
     assert.ok(md.includes("](" + url + ")"), page + " needs " + url);
 }
-const hub = JSON.parse(read("hub.json"));
-const { goldenSetSize } = JSON.parse(read("docs/project-facts.json"));
+const hub = JSON.parse(readFileSync("hub.json", "utf8"));
+const { goldenSetSize } = JSON.parse(readFileSync("docs/project-facts.json", "utf8"));
 assert.ok(Number.isSafeInteger(goldenSetSize) && goldenSetSize > 0);
 assert.equal(hub.docs_url, overview);
 assert.equal(
