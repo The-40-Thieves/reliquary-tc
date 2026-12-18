@@ -79,7 +79,7 @@ jobs:
             commit -m "docs(wiki): sync from $GITHUB_SHA"
           # Keep the token out of the remote URL, process arguments and Git config.
           push_wiki() {
-            git -c credential.helper= -c 'credential.helper=!f() { printf "username=x-access-token\npassword=%s\n" "$WIKI_TOKEN"; }; f' push origin HEAD
+            git -c credential.helper= -c "credential.helper=!f() { echo username=x-access-token; echo \"password=\$WIKI_TOKEN\"; }; f" push origin HEAD
           }
           if ! push_wiki; then
             # Replay only non-conflicting edits. Never overwrite an editor's changes.
