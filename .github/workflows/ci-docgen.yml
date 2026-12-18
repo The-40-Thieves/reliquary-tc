@@ -38,6 +38,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-repo
+      - name: Check project evidence and Wiki destinations
+        run: node scripts/check-public-guides.mjs
       - name: docs drift gate (generated regions committed empty, every target renders)
         # Generated content is NOT committed: a filled region is what two tool- or config-adding PRs
         # conflicted on. --check asserts every committed region is canonical-EMPTY and every target
