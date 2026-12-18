@@ -11,6 +11,7 @@ import { AclConfigSchema, AuthConfigSchema } from "./auth-acl.schema";
 import { refineAuthAs } from "./auth-as.schema";
 import { GatewayConfigSchema } from "./gateway.schema";
 import { EmbeddingsConfigSchema, IndexingConfigSchema } from "./indexing-embeddings.schema";
+import { LedgerConfigSchema, refineLedger } from "./ledger.schema";
 import { NetworkConfigSchema } from "./network.schema";
 import {
   EgressConfigSchema,
@@ -195,6 +196,9 @@ export const ServerConfigObject = z.object({
   provenance: ProvenanceConfigSchema.describe(
     "Signed write provenance: one hash-chained, signed record per committed mutating tool call.",
   ),
+  ledger: LedgerConfigSchema.optional().describe(
+    "Anchor chain heads in git: each listed vault records its provenance head in `.reliquary/ledger.jsonl` and commits it through the companion plugin. Off when absent.",
+  ),
   plane: PlaneConfigSchema.describe("Ambient sleep-time consolidation jobs."),
   egress: EgressConfigSchema.describe(
     "Paths withheld from the inference gateway and the embedding provider — a different question from auth.acl.readPaths, which governs read visibility.",
@@ -321,6 +325,7 @@ export const ServerConfigSchema = ServerConfigObject.superRefine((cfg, ctx) => {
   // The bundled authorization server (`auth.as`): refused where it would protect nothing (`none`) or
   // double an issuer (`oidc`), and where its tokens could not verify (see refineAuthAs).
   refineAuthAs(cfg.auth, ctx);
+  refineLedger(cfg, ctx);
   // `anonymousDiscovery: "list"` opens initialize / tools/list to a caller with no token. Under `none`
   // every caller is already anonymous (nothing to discover), and without `resource` the challenge a
   // tool error carries has no `resource_metadata` for ChatGPT to link from: refuse both.

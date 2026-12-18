@@ -1,0 +1,368 @@
+// The vault ledger (caravanserai design 0004, section 7): anchors are written and committed, nothing
+// is anchored when no head moved, the user's staged work is never swept into an anchor commit, and
+// the verifier catches a chain rewritten, truncated or forked after it was anchored.
+import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { ServerConfigSchema } from "@the-40-thieves/reliquary-tc-shared";
+import { afterEach, describe, expect, it } from "vitest";
+import type { BoardKeyStore } from "../src/auth/board-keys";
+import { Anchorer, type LedgerGit, type LedgerVault, readLedger } from "../src/ledger/anchor";
+import {
+  boardChain,
+  type ChainRecord,
+  type LedgerChain,
+  provenanceChain,
+} from "../src/ledger/chains";
+import { formatLine, LEDGER_PATH, ledgerMessage, parseLedger } from "../src/ledger/line";
+import { verifyLedger } from "../src/ledger/verify";
+import { registrySignerSource } from "../src/provenance/signer";
+import { appendProvenance } from "../src/provenance/store";
+import { provenanceFixture } from "./provenance-helpers";
+import { makeTempDir, rmTemp } from "./tmp";
+
+const BOARD = "01J0000000000000000000000A";
+const T0 = new Date("2026-12-18T00:00:00.000Z");
+
+const temps: string[] = [];
+afterEach(() => {
+  for (const d of temps.splice(0)) rmTemp(d);
+});
+const tempRoot = () => {
+  const d = makeTempDir("obtc-ledger-");
+  temps.push(d);
+  return d;
+};
+
+/** An in-memory board key store holding one seed per board. */
+function memoryKeys(seeds: Record<string, Uint8Array> = {}): BoardKeyStore {
+  const map = new Map(Object.entries(seeds));
+  return {
+    create: (b, s) => void map.set(b, s),
+    load: (b) => map.get(b),
+    remove: (b) => void map.delete(b),
+  };
+}
+
+/** A board's receipt chain as a plain list of hashes, seq 1 first. */
+function receipts(hashes: string[]) {
+  return {
+    hashes,
+    head: () =>
+      hashes.length === 0
+        ? undefined
+        : { seq: hashes.length, hash: hashes[hashes.length - 1] as string },
+    recordAt: (seq: number): ChainRecord => {
+      const h = hashes[seq - 1];
+      return h === undefined ? "missing" : { hash: h };
+    },
+  };
+}
+
+const hash = (n: number) => n.toString(16).padStart(64, "0");
+
+function fakeGit(staged: string[] = []) {
+  const calls: string[] = [];
+  const git: LedgerGit = {
+    staged: async () => [...staged],
+    stage: async (p) => void calls.push(`stage ${p}`),
+    commit: async (m) => void calls.push(`commit ${m}`),
+  };
+  return { git, calls, staged };
+}
+
+function setup(opts: { git?: LedgerGit | string; chains?: LedgerChain[]; leader?: boolean } = {}) {
+  const root = tempRoot();
+  const seed = new Uint8Array(randomBytes(32));
+  const keys = memoryKeys({ [BOARD]: seed });
+  const chain = receipts([hash(1), hash(2)]);
+  const board = boardChain({ board: BOARD, keys, receipts: chain });
+  const g = fakeGit();
+  const logs: string[] = [];
+  const vault: LedgerVault = {
+    id: "team",
+    root,
+    chains: () => opts.chains ?? [board],
+    git: () => opts.git ?? g.git,
+  };
+  let clock = T0.getTime();
+  const anchorer = new Anchorer({
+    vaults: [vault],
+    intervalMs: 3_600_000,
+    log: (m) => logs.push(m),
+    now: () => {
+      clock += 1000;
+      return new Date(clock);
+    },
+    ...(opts.leader === undefined ? {} : { isLeader: () => opts.leader as boolean }),
+  });
+  const ledger = () => parseLedger(readLedger(root));
+  return { root, keys, chain, board, g, logs, anchorer, ledger };
+}
+
+describe("anchoring chain heads", () => {
+  it("writes a signed anchor for a moved head and commits only the ledger", async () => {
+    const s = setup();
+    await s.anchorer.anchor();
+    const { lines, bad } = s.ledger();
+    expect(bad).toEqual([]);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatchObject({ chain: `board:${BOARD}`, head_seq: 2, head_hash: hash(2) });
+    expect(s.g.calls).toEqual([
+      `stage ${LEDGER_PATH}`,
+      `commit reliquary-tc: anchor board:${BOARD}@2`,
+    ]);
+    const report = verifyLedger(s.ledger(), new Map([[s.board.chain, s.board]]));
+    expect(report).toMatchObject({ checked: 1, issues: [] });
+  });
+
+  it("anchors nothing when no head moved, and anchors again once one does", async () => {
+    const s = setup();
+    await s.anchorer.anchor();
+    await s.anchorer.anchor();
+    expect(s.ledger().lines).toHaveLength(1);
+    expect(s.g.calls).toHaveLength(2);
+    s.chain.hashes.push(hash(3));
+    await s.anchorer.anchor();
+    expect(s.ledger().lines.map((l) => l.head_seq)).toEqual([2, 3]);
+    expect(s.g.calls.at(-1)).toBe(`commit reliquary-tc: anchor board:${BOARD}@3`);
+  });
+
+  it("leaves the commit for later while other files are staged", async () => {
+    const s = setup();
+    s.g.staged.push("notes/draft.md");
+    await s.anchorer.anchor();
+    await s.anchorer.anchor();
+    expect(s.ledger().lines).toHaveLength(1);
+    expect(s.g.calls).toEqual([]);
+    expect(s.logs.filter((l) => l.includes("other staged file"))).toHaveLength(1);
+    s.g.staged.splice(0);
+    await s.anchorer.anchor();
+    expect(s.ledger().lines).toHaveLength(1);
+    expect(s.g.calls).toEqual([
+      `stage ${LEDGER_PATH}`,
+      `commit reliquary-tc: anchor board:${BOARD}@2`,
+    ]);
+  });
+
+  it("is off, with one log line, when the vault has no git bridge", async () => {
+    const s = setup({ git: "plugin git is not installed" });
+    await s.anchorer.anchor();
+    await s.anchorer.anchor();
+    expect(readLedger(s.root)).toBe("");
+    expect(s.logs).toEqual([
+      "[ledger] anchoring is off for vault team: plugin git is not installed",
+    ]);
+  });
+
+  it("does not anchor a chain whose key it does not hold", async () => {
+    const s = setup();
+    s.keys.remove(BOARD);
+    await s.anchorer.anchor();
+    await s.anchorer.anchor();
+    expect(readLedger(s.root)).toBe("");
+    expect(s.logs).toHaveLength(1);
+    expect(s.logs[0]).toContain("no signing key");
+  });
+
+  it("anchors one last time on close", async () => {
+    const s = setup();
+    s.anchorer.start();
+    await s.anchorer.close();
+    expect(s.ledger().lines).toHaveLength(1);
+    expect(s.g.calls).toHaveLength(2);
+  });
+
+  it("anchors only on the leader", async () => {
+    const s = setup({ leader: false });
+    await s.anchorer.anchor();
+    expect(readLedger(s.root)).toBe("");
+  });
+
+  it("logs a git failure once and commits the waiting anchor on a later round", async () => {
+    const s = setup();
+    let fail = true;
+    const git: LedgerGit = {
+      ...s.g.git,
+      commit: async (m) => {
+        if (fail) throw new Error("git_error: index.lock exists");
+        s.g.calls.push(`commit ${m}`);
+      },
+    };
+    const t = setup({ git });
+    await t.anchorer.anchor();
+    await t.anchorer.anchor();
+    expect(t.logs).toEqual(["[ledger] vault team: git_error: index.lock exists"]);
+    fail = false;
+    await t.anchorer.anchor();
+    expect(s.g.calls.at(-1)).toBe(`commit reliquary-tc: anchor board:${BOARD}@2`);
+    expect(t.ledger().lines).toHaveLength(1);
+  });
+});
+
+describe("verifying a ledger", () => {
+  async function anchored() {
+    const s = setup();
+    await s.anchorer.anchor();
+    s.chain.hashes.push(hash(3), hash(4));
+    await s.anchorer.anchor();
+    return s;
+  }
+  const check = (s: Awaited<ReturnType<typeof anchored>>) =>
+    verifyLedger(s.ledger(), new Map([[s.board.chain, s.board]]));
+
+  it("accepts anchors that match the chain", async () => {
+    const s = await anchored();
+    expect(check(s)).toMatchObject({ checked: 2, pruned: 0, unknown: {}, issues: [] });
+  });
+
+  it("catches a chain rewritten after it was anchored", async () => {
+    const s = await anchored();
+    s.chain.hashes[1] = hash(99);
+    expect(check(s).issues).toEqual([
+      expect.objectContaining({
+        line: 1,
+        problem: expect.stringContaining("history was rewritten"),
+      }),
+    ]);
+  });
+
+  it("catches a chain truncated after it was anchored", async () => {
+    const s = await anchored();
+    s.chain.hashes.splice(2);
+    expect(check(s).issues).toEqual([
+      expect.objectContaining({ line: 2, problem: expect.stringContaining("truncated") }),
+    ]);
+  });
+
+  it("refuses an anchor signed by any key but the board's own", async () => {
+    const s = await anchored();
+    const other = boardChain({
+      board: BOARD,
+      keys: memoryKeys({ [BOARD]: new Uint8Array(randomBytes(32)) }),
+      receipts: s.chain,
+    });
+    const fields = {
+      ts: "2026-12-18T01:00:00.000Z",
+      chain: s.board.chain,
+      head_seq: 4,
+      head_hash: hash(4),
+    };
+    const forged = formatLine({
+      ...fields,
+      ...(other.sign(ledgerMessage(fields)) as { kid: string; sig: string }),
+    });
+    const report = verifyLedger(
+      parseLedger(readLedger(s.root) + forged),
+      new Map([[s.board.chain, s.board]]),
+    );
+    expect(report.issues).toEqual([
+      expect.objectContaining({ line: 3, problem: expect.stringContaining("does not verify") }),
+    ]);
+  });
+
+  it("catches a fork from an earlier anchor", async () => {
+    const s = await anchored();
+    // The chain forks at seq 2: a different record there, and the head then anchored again.
+    s.chain.hashes.splice(1, 3, hash(20), hash(30), hash(40));
+    await s.anchorer.anchor();
+    const issues = check(s).issues.map((i) => [i.line, i.problem]);
+    expect(issues).toEqual([
+      [1, expect.stringContaining("history was rewritten")],
+      [2, expect.stringContaining("history was rewritten")],
+      [3, expect.stringContaining("forked")],
+    ]);
+  });
+
+  it("reports a line that is not an anchor and a chain it was given no source for", () => {
+    const text = `not json\n${formatLine({ ts: "t", chain: "board:other", head_seq: 1, head_hash: hash(1), kid: "k", sig: "s" })}`;
+    const report = verifyLedger(parseLedger(text), new Map());
+    expect(report).toMatchObject({
+      checked: 0,
+      unknown: { "board:other": 1 },
+      issues: [{ line: 1, problem: "not a ledger anchor" }],
+    });
+  });
+});
+
+describe("the provenance chain", () => {
+  const input = (i: number) => ({
+    vaultId: "team",
+    ts: 1_800_000_000_000 + i,
+    tool: "write_note",
+    outcome: "ok" as const,
+    paths: [{ path: `n${i}.md`, before: "absent" as const, after: "a".repeat(64) }],
+    pathsOmitted: 0,
+    verified: { host: "h", server_version: "0" },
+    unauthenticated: {},
+    self_reported: {},
+  });
+
+  it("anchors the vault's provenance head under the registry key and verifies it", async () => {
+    const f = await provenanceFixture();
+    const signer = registrySignerSource(f.registry);
+    for (let i = 1; i <= 3; i++) appendProvenance(f.db, input(i), signer());
+    const chain = provenanceChain({ db: f.db, vaultId: "team", signer, keys: f.resolveKey });
+    const s = setup({ chains: [chain] });
+    await s.anchorer.anchor();
+    expect(s.ledger().lines).toEqual([
+      expect.objectContaining({ chain: "provenance:team", head_seq: 3, kid: signer()?.kid }),
+    ]);
+    expect(verifyLedger(s.ledger(), new Map([[chain.chain, chain]]))).toMatchObject({
+      checked: 1,
+      issues: [],
+    });
+    // Rewriting the anchored record shows.
+    f.db
+      .prepare("UPDATE write_provenance SET hash = ? WHERE vault_id = 'team' AND seq = 3")
+      .run(hash(7));
+    expect(verifyLedger(s.ledger(), new Map([[chain.chain, chain]])).issues).toHaveLength(1);
+  });
+
+  it("does not anchor a head the provenance check refuses", async () => {
+    const f = await provenanceFixture();
+    const signer = registrySignerSource(f.registry);
+    for (let i = 1; i <= 2; i++) appendProvenance(f.db, input(i), signer());
+    f.db.prepare("DELETE FROM write_provenance WHERE vault_id = 'team' AND seq = 2").run();
+    const chain = provenanceChain({ db: f.db, vaultId: "team", signer, keys: f.resolveKey });
+    expect(chain.head()).toBeUndefined();
+  });
+});
+
+describe("the ledger config", () => {
+  const base = { vaults: [{ id: "team", path: "/tmp/team" }] };
+
+  it("defaults the interval to 15 minutes", () => {
+    const cfg = ServerConfigSchema.parse({ ...base, ledger: { vaults: ["team"] } });
+    expect(cfg.ledger).toEqual({ vaults: ["team"], intervalMinutes: 15 });
+  });
+
+  it("refuses a vault that is not configured, or one listed twice", () => {
+    const r = ServerConfigSchema.safeParse({
+      ...base,
+      ledger: { vaults: ["team", "team", "nope"] },
+    });
+    expect(r.success).toBe(false);
+    const messages = r.success ? [] : r.error.issues.map((i) => i.message);
+    expect(messages).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining('"team" is listed twice'),
+        expect.stringContaining('"nope" is not a configured vault id'),
+      ]),
+    );
+  });
+
+  it("is absent unless configured", () => {
+    expect(ServerConfigSchema.parse(base).ledger).toBeUndefined();
+  });
+});
+
+describe("the ledger file", () => {
+  it("lives at .reliquary/ledger.jsonl in the vault", async () => {
+    const s = setup();
+    await s.anchorer.anchor();
+    expect(readFileSync(join(s.root, ".reliquary", "ledger.jsonl"), "utf8")).toMatch(
+      /^\{"ts":"2026-12-18T00:00:01\.000Z","chain":"board:01J0000000000000000000000A","head_seq":2,/,
+    );
+  });
+});

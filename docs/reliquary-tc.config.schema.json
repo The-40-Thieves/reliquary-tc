@@ -3148,6 +3148,32 @@
         }
       }
     },
+    "ledger": {
+      "description": "Anchor chain heads in git: each listed vault records its provenance head in `.reliquary/ledger.jsonl` and commits it through the companion plugin. Off when absent.",
+      "type": "object",
+      "properties": {
+        "vaults": {
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Vaults that anchor their chain heads in `.reliquary/ledger.jsonl`, committed through the companion plugin's git bridge. Anchoring makes commits in the vault's repo, so it is off for every vault not listed here."
+        },
+        "intervalMinutes": {
+          "default": 15,
+          "description": "Minutes between anchors. A chain whose head has not moved since its last anchor is not anchored again. The server also anchors once on shutdown.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1440
+        }
+      },
+      "required": [
+        "vaults"
+      ],
+      "additionalProperties": false
+    },
     "plane": {
       "description": "Ambient sleep-time consolidation jobs.",
       "default": {},

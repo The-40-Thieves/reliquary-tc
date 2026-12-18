@@ -42,6 +42,7 @@ import { run_help } from "./cli/commands/help";
 import { run_import_ambient } from "./cli/commands/import-ambient";
 import { run_import_highlights } from "./cli/commands/import-highlights";
 import { run_index } from "./cli/commands/index";
+import { run_ledger } from "./cli/commands/ledger";
 import { run_memory_import } from "./cli/commands/memory-import";
 import { run_metrics } from "./cli/commands/metrics";
 import { run_note_quality } from "./cli/commands/note-quality";
@@ -129,7 +130,7 @@ async function run_serve(cmd: Cmd<"serve">): Promise<void> {
 
 // THE-605 audit classification of every one-shot CLI command dispatched below (verified against
 // this exact switch, not re-derived from a grep): 8 are read-only/display (version, help, error,
-// plugin-install, config-show/-validate, config-explain, doctor, provenance verify) — nothing to audit. ~9 recompute
+// plugin-install, config-show/-validate, config-explain, doctor, provenance verify, ledger verify) — nothing to audit. ~9 recompute
 // DERIVED state (cluster, activation-recompute, densify-llm, citation-infer, contribution-report,
 // note-quality, gaps, metrics, reflect) — real writes, but of RECOMPUTABLE state: a re-run
 // reproduces it, so an audit row would be noise (a rewritten cluster assignment is not a loss
@@ -187,6 +188,8 @@ async function main(): Promise<void> {
       return run_auth(cmd);
     case "provenance":
       return run_provenance(cmd);
+    case "ledger":
+      return run_ledger(cmd);
     case "board":
       return run_board(cmd);
     case "version":
