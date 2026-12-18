@@ -2428,6 +2428,30 @@
                 "type": "boolean"
               }
             }
+          },
+          "agent": {
+            "description": "The coordination-board agent id this persona speaks as on `/boards` (for example `codex@cave`). Absent: the persona's tokens are not board tokens.",
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:/+-][A-Za-z0-9._:@/+-]{0,255}$"
+          },
+          "board": {
+            "description": "Narrows the edges a board grants this persona's agent.",
+            "type": "object",
+            "properties": {
+              "to": {
+                "minItems": 1,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9._:/+-][A-Za-z0-9._:@/+-]{0,255}$"
+                },
+                "description": "The only agents this persona may message on a board. Card writes are unaffected."
+              }
+            },
+            "required": [
+              "to"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
@@ -2435,6 +2459,88 @@
           "scopes"
         ]
       }
+    },
+    "boards": {
+      "description": "Coordination boards this server hosts under `/boards`, with board tokens bound to `<auth.resource>/boards`. Needs the Bun runtime.",
+      "type": "object",
+      "properties": {
+        "dir": {
+          "description": "Directory holding the boards' stores. Default: `<cacheDir>/boards`.",
+          "type": "string",
+          "minLength": 1
+        },
+        "hosted": {
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$",
+                "description": "The board id (a ULID). The board is created with this id on first start."
+              },
+              "vault": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The vault whose personas and folder ACL decide who may use this board. A persona not bound to this vault gets no access."
+              },
+              "folder": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The folder in `vault` this board stands for. A persona whose scopes the vault's ACL lets write here may send on the board; read-only gets no edges."
+              },
+              "approval": {
+                "default": [],
+                "description": "Message kinds held for a human decision (`reliquary-tc board approve|deny`, or the review pages). Empty: nothing is held.",
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "peers": {
+                "default": [],
+                "description": "Peer policy for federation: which machines may speak for which agents. Empty: no machine may.",
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "machine": {
+                      "type": "string",
+                      "pattern": "^ed25519:[A-Za-z0-9_-]{43}$"
+                    },
+                    "agents": {
+                      "minItems": 1,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "pattern": "^(\\*@[A-Za-z0-9._:/+-]+|[A-Za-z0-9._:/+-][A-Za-z0-9._:@/+-]{0,255})$"
+                      }
+                    }
+                  },
+                  "required": [
+                    "machine",
+                    "agents"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "id",
+              "vault",
+              "folder"
+            ],
+            "additionalProperties": false
+          },
+          "description": "The boards this server hosts under `/boards`."
+        }
+      },
+      "required": [
+        "hosted"
+      ],
+      "additionalProperties": false
     },
     "uri": {
       "description": "Host-side URI launching.",

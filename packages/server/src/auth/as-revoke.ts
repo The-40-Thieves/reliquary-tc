@@ -23,7 +23,7 @@ import { type AsRouteDeps, enabledAs } from "./as-metadata";
 import { loadRefresh, REFRESH_TOKEN_RE } from "./as-refresh";
 import { socketClientIp } from "./client-ip";
 import { familyRevocationTelemetry } from "./family-revocation-telemetry";
-import { allowedResources } from "./resource-set";
+import { issuableResources } from "./resource-set";
 import { importVerificationKey } from "./signing-keys";
 
 type AuthConfig = ServerConfig["auth"];
@@ -64,7 +64,7 @@ export function mountRevokeRoute(app: Hono, auth: AuthConfig, deps?: AsRouteDeps
     return true;
   };
 
-  /** The jti of `token` if it is a valid access token of `clientId`'s: signed by an `as` key, for this resource or one of its profile URLs. */
+  /** The jti of `token` if it is a valid access token of `clientId`'s: signed by an `as` key, for this resource, one of its profile URLs or its boards resource. */
   const accessJti = async (token: string, clientId: string): Promise<string | undefined> => {
     try {
       const { kid } = decodeProtectedHeader(token);
@@ -76,7 +76,7 @@ export function mountRevokeRoute(app: Hono, auth: AuthConfig, deps?: AsRouteDeps
         algorithms: [m.alg],
         typ: "at+jwt",
         issuer: as.issuer,
-        audience: allowedResources(resource),
+        audience: issuableResources(resource),
         currentDate: new Date(now()),
       });
       return payload.client_id === clientId && typeof payload.jti === "string"

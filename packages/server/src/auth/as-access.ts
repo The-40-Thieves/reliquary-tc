@@ -27,7 +27,7 @@ export interface AccessSubject {
   /** The refresh-token family (the code's hash for the first token) its jti is recorded under. */
   familyId: string;
   grantId: string;
-  /** The `aud`: one of `allowedResources(ctx.resource)`. Defaults to `ctx.resource`. */
+  /** The `aud`: one of `issuableResources(ctx.resource)`. Defaults to `ctx.resource`. */
   resource?: string;
 }
 

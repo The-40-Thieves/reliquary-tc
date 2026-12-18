@@ -1,0 +1,122 @@
+// Who may use a hosted coordination board, and what they may send (caravanserai design 0004,
+// sections 3 and 4). The agent id comes from the persona the token resolves to, never from a claim
+// the user controls; the edges come from the personas bound to the board's vault and that vault's
+// folder ACL on the board's folder. Node-safe: only the standalone package's pure parts are used.
+
+import type { EdgeRule } from "@the-40-thieves/caravanserai-standalone/policy";
+import { isAgentId } from "@the-40-thieves/caravanserai-standalone/tokens";
+import {
+  grantsScope,
+  type PersonasConfig,
+  type ServerConfig,
+} from "@the-40-thieves/reliquary-tc-shared";
+import type { FolderAcl } from "../acl";
+import { resolvePersona } from "../auth/persona";
+import type { TokenVerifier } from "../auth/verifier";
+import { evaluatePathAcl } from "../vault/acl-path";
+
+export type HostedBoard = NonNullable<ServerConfig["boards"]>["hosted"][number];
+type Persona = NonNullable<PersonasConfig>[string];
+
+/** A verified board token: the agent it speaks as and the persona that names it. */
+export interface BoardCaller {
+  agent: string;
+  persona: string;
+}
+
+/** How a host decides who a token is and whether it may use a board. */
+export interface BoardAccess {
+  /** The caller a bearer token speaks as, or undefined to refuse it. */
+  caller(token: string): Promise<BoardCaller | undefined>;
+  /** Whether `caller` may use `board` at all (read its inbox, ready list, wake stream). */
+  member(caller: BoardCaller, board: string): boolean;
+}
+
+/** What a persona may do on a board: send (write), only read, or nothing. */
+export type BoardRole = "write" | "read" | "none";
+
+/** The scopes a persona needs to read, or to send on, a board standing for a vault folder. */
+const READ_SCOPE = "read:notes";
+const WRITE_SCOPE = "write:notes";
+
+/**
+ * A persona's role on a board. `none` unless the persona names an agent and is bound to the board's
+ * vault; then `write` when its scopes grant writing notes and the vault's ACL lets it write the
+ * board's folder, `read` when it may only read there, and `none` when it may not even read.
+ */
+export function boardRole(
+  persona: Persona,
+  board: HostedBoard,
+  aclFor: (vault: string) => FolderAcl | undefined,
+): BoardRole {
+  if (persona.agent === undefined || !isAgentId(persona.agent)) return "none";
+  if (!persona.vaults.includes(board.vault)) return "none";
+  const acl = aclFor(board.vault);
+  const may = (op: "read" | "write", scope: string) =>
+    grantsScope(persona.scopes, scope) &&
+    evaluatePathAcl(acl, op, board.folder, persona.scopes).allowed;
+  if (may("write", WRITE_SCOPE)) return "write";
+  return may("read", READ_SCOPE) ? "read" : "none";
+}
+
+/**
+ * The edge rows for one board (design 0004 section 4). A writer may send every card kind to
+ * `@board` and may message every other agent on the board, or only those its `board.to` names.
+ * A reader gets no rows. Anything no row allows is denied by the standalone evaluator.
+ */
+export function boardEdges(
+  board: HostedBoard,
+  personas: PersonasConfig | undefined,
+  aclFor: (vault: string) => FolderAcl | undefined,
+): EdgeRule[] {
+  const members = Object.values(personas ?? {})
+    .map((p) => ({ persona: p, role: boardRole(p, board, aclFor) }))
+    .filter((m) => m.role !== "none");
+  const agents = [...new Set(members.map((m) => m.persona.agent as string))];
+  const rows: EdgeRule[] = [];
+  for (const { persona, role } of members) {
+    if (role !== "write") continue;
+    const agent = persona.agent as string;
+    rows.push({ subject: agent, action: "send:*", resource: "@board" });
+    const reach = persona.board?.to ?? agents;
+    for (const other of reach) {
+      if (other !== agent) rows.push({ subject: agent, action: "send:message", resource: other });
+    }
+  }
+  return rows;
+}
+
+/**
+ * Board access from this server's own verifier and personas (design 0004 section 3). `verifier`
+ * must be bound to the boards resource, so a token minted for the vault endpoint never verifies.
+ * Every verifier failure refuses, as on `/mcp`.
+ */
+export function personaBoardAccess(
+  verifier: TokenVerifier,
+  personas: PersonasConfig | undefined,
+  hosted: readonly HostedBoard[],
+  aclFor: (vault: string) => FolderAcl | undefined,
+): BoardAccess {
+  const boards = new Map(hosted.map((b) => [b.id, b]));
+  return {
+    async caller(token) {
+      let verified: Awaited<ReturnType<TokenVerifier["verify"]>>;
+      try {
+        verified = await verifier.verify(token);
+      } catch {
+        return undefined;
+      }
+      if (verified.persona === undefined) return undefined;
+      if (!resolvePersona(verified.persona, verified.vault, personas).ok) return undefined;
+      const agent = personas?.[verified.persona]?.agent;
+      if (agent === undefined || !isAgentId(agent)) return undefined;
+      return { agent, persona: verified.persona };
+    },
+    member(caller, board) {
+      const hostedBoard = boards.get(board);
+      const persona = personas?.[caller.persona];
+      if (hostedBoard === undefined || persona === undefined) return false;
+      return boardRole(persona, hostedBoard, aclFor) !== "none";
+    },
+  };
+}
