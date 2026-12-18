@@ -159,6 +159,7 @@ describe("obsidian-git — /git/status path basis", () => {
       ok: true,
       result: {
         paths_relative_to_vault: true,
+        staged_outside_vault: 1,
         changed: [
           {
             path: "Notes/a.md",
@@ -194,6 +195,7 @@ describe("obsidian-git — /git/status path basis", () => {
       ok: true,
       result: {
         paths_relative_to_vault: true,
+        staged_outside_vault: 0,
         changed: [{ path: "sub/a.md", working_dir: "M", index: "" }],
         staged: [{ path: "sub/a.md", index: "A" }],
         conflicted: ["sub/a.md"],
@@ -221,6 +223,7 @@ describe("obsidian-git — /git/status path basis", () => {
       ok: true,
       result: {
         paths_relative_to_vault: true,
+        staged_outside_vault: 0,
         changed: [{ path: "Notes/a.md", working_dir: "M", index: "" }],
         staged: rootStatus.staged,
         conflicted: rootStatus.conflicted,
@@ -264,6 +267,7 @@ describe("obsidian-git — /git/status path basis", () => {
       ok: true,
       result: {
         paths_relative_to_vault: true,
+        staged_outside_vault: 0,
         changed: [{ path: "sub/a.md", working_dir: "M", index: "" }],
         staged: [{ path: "sub/a.md", index: "A" }],
         conflicted: ["sub/a.md"],
@@ -352,6 +356,7 @@ describe("obsidian-git — path comparison: case, Unicode, realpath and settings
         ok: true,
         result: {
           paths_relative_to_vault: true,
+          staged_outside_vault: 0,
           changed: [{ path: "Notes/A.md", working_dir: "M", index: "" }],
           staged: [],
           conflicted: [],
@@ -372,7 +377,13 @@ describe("obsidian-git — path comparison: case, Unicode, realpath and settings
 
     expect(seen.body).toEqual({
       ok: true,
-      result: { paths_relative_to_vault: true, changed: [], staged: [], conflicted: [] },
+      result: {
+        paths_relative_to_vault: true,
+        staged_outside_vault: 0,
+        changed: [],
+        staged: [],
+        conflicted: [],
+      },
     });
   });
 
@@ -392,6 +403,7 @@ describe("obsidian-git — path comparison: case, Unicode, realpath and settings
         ok: true,
         result: {
           paths_relative_to_vault: true,
+          staged_outside_vault: 0,
           changed: [{ path: "a.md", working_dir: "M", index: "" }],
           staged: [],
           conflicted: [],
@@ -439,6 +451,7 @@ describe("obsidian-git — path comparison: case, Unicode, realpath and settings
       ok: true,
       result: {
         paths_relative_to_vault: true,
+        staged_outside_vault: 0,
         changed: [{ path: "secret.env", working_dir: "M", index: "" }],
         staged: [],
         conflicted: [],
@@ -482,6 +495,7 @@ describe("obsidian-git — path comparison: case, Unicode, realpath and settings
         ok: true,
         result: {
           paths_relative_to_vault: true,
+          staged_outside_vault: 0,
           changed: [{ path: "a.md", working_dir: "M", index: "" }],
           staged: [],
           conflicted: [],

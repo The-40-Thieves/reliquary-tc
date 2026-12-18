@@ -6,7 +6,12 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ServerConfigSchema } from "@the-40-thieves/reliquary-tc-shared";
 import { afterEach, describe, expect, it } from "vitest";
-import type { BoardKeyStore } from "../src/auth/board-keys";
+import {
+  type BoardKeyStore,
+  boardKeyId,
+  signWithBoardSeed,
+  verifyBoardSignature,
+} from "../src/auth/board-keys";
 import { Anchorer, type LedgerGit, type LedgerVault, readLedger } from "../src/ledger/anchor";
 import {
   boardChain,
@@ -18,6 +23,7 @@ import { formatLine, LEDGER_PATH, ledgerMessage, parseLedger } from "../src/ledg
 import { verifyLedger } from "../src/ledger/verify";
 import { registrySignerSource } from "../src/provenance/signer";
 import { appendProvenance } from "../src/provenance/store";
+import { installManagedWriteOwnership } from "../src/vault/managed-write-ownership";
 import { provenanceFixture } from "./provenance-helpers";
 import { makeTempDir, rmTemp } from "./tmp";
 
@@ -63,12 +69,18 @@ const hash = (n: number) => n.toString(16).padStart(64, "0");
 
 function fakeGit(staged: string[] = []) {
   const calls: string[] = [];
+  const changed: string[] = [];
+  const outside = { n: 0 };
   const git: LedgerGit = {
-    staged: async () => [...staged],
+    status: async () => ({
+      staged: [...staged],
+      changed: [...changed],
+      stagedOutside: outside.n,
+    }),
     stage: async (p) => void calls.push(`stage ${p}`),
     commit: async (m) => void calls.push(`commit ${m}`),
   };
-  return { git, calls, staged };
+  return { git, calls, staged, changed, outside };
 }
 
 function setup(opts: { git?: LedgerGit | string; chains?: LedgerChain[]; leader?: boolean } = {}) {
@@ -143,6 +155,65 @@ describe("anchoring chain heads", () => {
       `stage ${LEDGER_PATH}`,
       `commit reliquary-tc: anchor board:${BOARD}@2`,
     ]);
+  });
+
+  it("leaves the commit for later while files outside the vault are staged in its repository", async () => {
+    const s = setup();
+    s.g.outside.n = 2;
+    await s.anchorer.anchor();
+    await s.anchorer.anchor();
+    expect(s.g.calls).toEqual([]);
+    expect(s.logs.filter((l) => l.includes("outside the vault"))).toHaveLength(1);
+    s.g.outside.n = 0;
+    await s.anchorer.anchor();
+    expect(s.g.calls.at(-1)).toBe(`commit reliquary-tc: anchor board:${BOARD}@2`);
+  });
+
+  it("does not sweep a staged edit to the ledger file into an anchor commit", async () => {
+    const s = setup();
+    s.g.staged.push(LEDGER_PATH);
+    await s.anchorer.anchor();
+    expect(s.g.calls).toEqual([]);
+    expect(s.logs.filter((l) => l.includes("ledger file is staged"))).toHaveLength(1);
+    s.g.staged.splice(0);
+    await s.anchorer.anchor();
+    expect(s.g.calls.at(-1)).toBe(`commit reliquary-tc: anchor board:${BOARD}@2`);
+  });
+
+  it("commits ledger lines an earlier process wrote and never committed", async () => {
+    const s = setup();
+    s.g.staged.push("notes/draft.md");
+    await s.anchorer.anchor();
+    expect(s.g.calls).toEqual([]);
+    // A restart: a fresh anchorer over the same vault, the user's file no longer staged.
+    s.g.staged.splice(0);
+    s.g.changed.push(LEDGER_PATH);
+    const fresh = new Anchorer({
+      vaults: [{ id: "team", root: s.root, chains: () => [s.board], git: () => s.g.git }],
+      intervalMs: 3_600_000,
+      log: (m) => s.logs.push(m),
+    });
+    await fresh.anchor();
+    expect(s.ledger().lines).toHaveLength(1);
+    expect(s.g.calls).toEqual([
+      `stage ${LEDGER_PATH}`,
+      "commit reliquary-tc: anchor uncommitted ledger lines",
+    ]);
+  });
+
+  it("writes nothing once a managed runtime has lost vault write ownership", async () => {
+    const s = setup();
+    let owned = false;
+    installManagedWriteOwnership(s.root, () => owned);
+    try {
+      await s.anchorer.anchor();
+      expect(readLedger(s.root)).toBe("");
+      expect(s.logs).toEqual(["[ledger] vault team: managed write ownership unavailable"]);
+    } finally {
+      owned = true;
+    }
+    await s.anchorer.anchor();
+    expect(s.ledger().lines).toHaveLength(1);
   });
 
   it("is off, with one log line, when the vault has no git bridge", async () => {
@@ -282,6 +353,25 @@ describe("verifying a ledger", () => {
       unknown: { "board:other": 1 },
       issues: [{ line: 1, problem: "not a ledger anchor" }],
     });
+  });
+});
+
+describe("board signatures", () => {
+  const B64URL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+  /** The same bytes spelled with the last character's unused low bit set. */
+  const respell = (s: string) => {
+    const i = B64URL.indexOf(s.at(-1) as string);
+    return s.slice(0, -1) + (B64URL[i ^ 1] as string);
+  };
+
+  it("accepts only the canonical spelling of a signature and of a key id", () => {
+    const seed = new Uint8Array(randomBytes(32));
+    const kid = boardKeyId(seed);
+    const sig = signWithBoardSeed(seed, "m");
+    expect(verifyBoardSignature(kid, "m", sig)).toBe(true);
+    expect(Buffer.from(respell(sig), "base64url")).toEqual(Buffer.from(sig, "base64url"));
+    expect(verifyBoardSignature(kid, "m", respell(sig))).toBe(false);
+    expect(verifyBoardSignature(respell(kid), "m", sig)).toBe(false);
   });
 });
 

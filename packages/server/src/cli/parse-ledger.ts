@@ -20,11 +20,9 @@ export function parseLedgerCommand(
   }
   const args = rest.slice(1);
   // A value-taking flag's VALUE is never mistaken for the config path.
-  const scan = args.filter((a, i) => {
-    if (a.startsWith("-")) return false;
-    const prev = args[i - 1];
-    return !(prev !== undefined && VALUE_FLAGS.includes(prev));
-  });
+  const scan = args.filter(
+    (a, i) => !a.startsWith("-") && (i === 0 || !VALUE_FLAGS.includes(args[i - 1] as string)),
+  );
   const vault = flagValue(args, "--vault");
   if (vault === undefined) return { kind: "error", message: "ledger verify needs --vault <id>" };
   const configPath = flagValue(args, "--config") ?? positional(scan);

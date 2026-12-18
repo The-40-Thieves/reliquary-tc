@@ -1,20 +1,35 @@
 // Anchoring chain heads in a vault's git repo (caravanserai design 0004, section 7). Each round, a
 // chain whose head moved since its last anchor gets a signed line in `.reliquary/ledger.jsonl`, and
 // the ledger is staged and committed through the companion plugin's git bridge. The bridge commits
-// whatever is staged, so a round that finds any other file staged leaves the commit for a later
-// round: an anchor never sweeps the user's own staged work into a server commit.
+// whatever is staged, so a round that finds any other file staged (in the vault or elsewhere in the
+// repository it sits in), or finds the ledger staged by someone else, leaves the commit for a later
+// round: an anchor never sweeps the user's own staged work into a server commit. The bridge cannot
+// check and commit in one step, so a file staged in the moment between the two still goes in.
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { notifyManagedWrite, requireManagedWriteOwnership } from "../vault/managed-write-ownership";
 import type { LedgerChain } from "./chains";
 import { formatLine, LEDGER_PATH, ledgerMessage, parseLedger } from "./line";
 
+export interface LedgerStatus {
+  /** Staged paths inside the vault. */
+  staged: string[];
+  /** Paths inside the vault with changes not staged, untracked ones included. */
+  changed: string[];
+  /** How many staged paths lie outside the vault, in the repository it sits in. */
+  stagedOutside: number;
+}
+
 /** The git operations anchoring needs, on paths relative to the vault root. */
 export interface LedgerGit {
-  /** The staged paths. Throws when the repo cannot be read. */
-  staged(): Promise<string[]>;
+  /** Throws when the repo cannot be read. */
+  status(): Promise<LedgerStatus>;
   stage(path: string): Promise<void>;
   commit(message: string): Promise<void>;
 }
+
+/** The commit label for ledger lines found uncommitted at startup, written by an earlier process. */
+const EARLIER = "uncommitted ledger lines";
 
 export interface LedgerVault {
   id: string;
@@ -59,6 +74,8 @@ export function readLedger(root: string): string {
 
 function appendLedger(root: string, text: string): void {
   const file = join(root, LEDGER_PATH);
+  requireManagedWriteOwnership();
+  notifyManagedWrite([file]);
   // eslint-disable-next-line security/detect-non-literal-fs-filename -- as above.
   if (!checkEntry(dirname(file), "dir")) mkdirSync(dirname(file), { recursive: true });
   checkEntry(file, "file");
@@ -73,6 +90,10 @@ export class Anchorer {
   private running: Promise<void> = Promise.resolve();
   /** Anchors written to a vault's ledger and not yet committed, by vault. */
   private readonly uncommitted = new Map<string, string[]>();
+  /** Vaults whose ledger this process staged and has not committed yet. */
+  private readonly stagedHere = new Set<string>();
+  /** Vaults checked once for ledger lines an earlier process left uncommitted. */
+  private readonly recovered = new Set<string>();
   private readonly said = new Set<string>();
   private closed: Promise<void> | undefined;
 
@@ -82,7 +103,7 @@ export class Anchorer {
     this.timer = setInterval(() => {
       this.anchor().catch(() => undefined);
     }, this.o.intervalMs);
-    this.timer.unref?.();
+    this.timer.unref();
   }
 
   /** One round over every vault. Rounds never overlap: a round waits for the one before it. */
@@ -118,11 +139,37 @@ export class Anchorer {
     }
   }
 
+  /** Why the index holds more than this process's ledger change, or undefined when it does not. */
+  private waitingOn(vault: string, s: LedgerStatus): { key: string; why: string } | undefined {
+    if (s.stagedOutside > 0) {
+      return {
+        key: "outside",
+        why: `${s.stagedOutside} staged file(s) outside the vault, in the repository it sits in`,
+      };
+    }
+    const others = s.staged.filter((p) => p !== LEDGER_PATH).length;
+    if (others > 0) return { key: "others", why: `${others} other staged file(s)` };
+    if (s.staged.includes(LEDGER_PATH) && !this.stagedHere.has(vault)) {
+      return { key: "ledger", why: "the ledger file is staged by someone else" };
+    }
+    return undefined;
+  }
+
   private async anchorVault(v: LedgerVault): Promise<void> {
     const git = v.git();
     if (typeof git === "string") {
       this.once(`${v.id}:off`, `[ledger] anchoring is off for vault ${v.id}: ${git}`);
       return;
+    }
+    if (!this.recovered.has(v.id)) {
+      // Before this round writes: a ledger that is already changed holds lines an earlier
+      // process wrote and never committed, and the in-memory list of them died with it.
+      const s = await git.status();
+      const dirty =
+        readLedger(v.root) !== "" &&
+        (s.changed.includes(LEDGER_PATH) || s.staged.includes(LEDGER_PATH));
+      if (dirty && !this.uncommitted.has(v.id)) this.uncommitted.set(v.id, [EARLIER]);
+      this.recovered.add(v.id);
     }
     const anchored = new Map<string, { seq: number; hash: string }>();
     for (const a of parseLedger(readLedger(v.root)).lines) {
@@ -152,16 +199,18 @@ export class Anchorer {
     const labels = [...(this.uncommitted.get(v.id) ?? []), ...written];
     if (labels.length === 0) return;
     this.uncommitted.set(v.id, labels);
-    const others = (await git.staged()).filter((p) => p !== LEDGER_PATH);
-    if (others.length > 0) {
+    const waiting = this.waitingOn(v.id, await git.status());
+    if (waiting !== undefined) {
       this.once(
-        `${v.id}:staged`,
-        `[ledger] vault ${v.id}: ${others.length} other staged file(s), so the anchor commit waits for an index that holds only the ledger`,
+        `${v.id}:staged:${waiting.key}`,
+        `[ledger] vault ${v.id}: ${waiting.why}, so the anchor commit waits for an index that holds only the ledger`,
       );
       return;
     }
+    this.stagedHere.add(v.id);
     await git.stage(LEDGER_PATH);
     await git.commit(`reliquary-tc: anchor ${labels.join(", ")}`);
+    this.stagedHere.delete(v.id);
     this.uncommitted.delete(v.id);
     // A condition that cleared may come back; say so again when it does.
     for (const key of [...this.said]) {

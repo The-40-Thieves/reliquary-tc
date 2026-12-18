@@ -2,6 +2,7 @@
 // cache.db read-only, read the auth registry's keys (every state: a retired key still vouches for
 // the anchors it signed) and run verifyLedger against the vault's provenance chain. Creates and
 // changes nothing. Board anchors are counted as unknown here: their receipts live with the board host.
+// The vault's own provenance anchors are never unknown: without cache.db they fail.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { ServerConfig } from "@the-40-thieves/reliquary-tc-shared";
@@ -10,7 +11,7 @@ import { openConfiguredDatabase } from "../db/open";
 import { registryKeyResolver } from "../provenance/signer";
 import { readLedger } from "./anchor";
 import { type LedgerChain, provenanceChain } from "./chains";
-import { parseLedger } from "./line";
+import { type ParsedLedger, parseLedger } from "./line";
 import { type LedgerReport, verifyLedger } from "./verify";
 
 export interface LedgerInspection {
@@ -21,6 +22,20 @@ export interface LedgerInspection {
   registryDetail?: string;
   report: LedgerReport;
   ok: boolean;
+}
+
+/** With no cache.db, the vault's own provenance anchors cannot be checked: each one is an issue,
+ *  not an unknown chain, so a deleted database never reads as a passing ledger. */
+function uncheckable(ledger: ParsedLedger, chain: string, report: LedgerReport): void {
+  for (const a of ledger.lines) {
+    if (a.chain !== chain) continue;
+    report.issues.push({
+      line: a.line,
+      chain,
+      problem: "cache.db is missing, so this anchor cannot be checked against the chain",
+    });
+  }
+  delete report.unknown[chain];
 }
 
 export async function inspectLedger(
@@ -57,12 +72,13 @@ export async function inspectLedger(
     db?.exec("BEGIN");
     try {
       const report = verifyLedger(ledger, chains);
+      if (db === undefined) uncheckable(ledger, `provenance:${vaultId}`, report);
       return {
         vault: vaultId,
         registry,
         ...(probe.health.state === "lost" ? { registryDetail: probe.health.detail } : {}),
         report,
-        ok: report.issues.length === 0,
+        ok: registry !== "lost" && report.issues.length === 0,
       };
     } finally {
       db?.exec("COMMIT");

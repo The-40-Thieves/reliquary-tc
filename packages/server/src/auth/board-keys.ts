@@ -119,14 +119,25 @@ export function signWithBoardSeed(seed: Uint8Array, message: string): string {
   return sign(null, Buffer.from(message, "utf8"), boardPrivateKey(seed)).toString("base64url");
 }
 
+/** The bytes `s` spells, only when it is their one canonical unpadded base64url spelling: the
+ *  decoder ignores a last character's unused low bits, so several strings decode alike. */
+function canonicalBase64url(s: string, bytes: number): Buffer | undefined {
+  const b = Buffer.from(s, "base64url");
+  return b.length === bytes && b.toString("base64url") === s ? b : undefined;
+}
+
 /** True iff `sig` is a valid signature of `message` under the public key `kid` names
- *  (`ed25519:<base64url>`). Never throws. Which key a board signs with is the caller's to check. */
+ *  (`ed25519:<base64url>`). Both must be spelled canonically, so one key has one id and one
+ *  signature one string. Never throws. Which key a board signs with is the caller's to check. */
 export function verifyBoardSignature(kid: string, message: string, sig: string): boolean {
   const m = /^ed25519:([A-Za-z0-9_-]{43})$/.exec(kid);
-  if (m === null) return false;
+  const x = m?.[1];
+  if (x === undefined || canonicalBase64url(x, 32) === undefined) return false;
+  const signature = canonicalBase64url(sig, 64);
+  if (signature === undefined) return false;
   try {
-    const key = createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: m[1] }, format: "jwk" });
-    return verify(null, Buffer.from(message, "utf8"), key, Buffer.from(sig, "base64url"));
+    const key = createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x }, format: "jwk" });
+    return verify(null, Buffer.from(message, "utf8"), key, signature);
   } catch {
     return false;
   }
