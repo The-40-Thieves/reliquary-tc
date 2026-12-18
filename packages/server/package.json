@@ -63,6 +63,8 @@
     "@opentelemetry/semantic-conventions": "^1.43.0",
     "@prometheus-io/client": "^0.16.1",
     "@simplewebauthn/server": "14.0.3",
+    "@the-40-thieves/caravanserai-core": "^0.1.0",
+    "@the-40-thieves/caravanserai-standalone": "^0.1.0",
     "@the-40-thieves/reliquary-tc-native": "workspace:*",
     "@the-40-thieves/reliquary-tc-shared": "workspace:*",
     "better-sqlite3": "^13.0.3",
@@ -79,6 +81,7 @@
   },
   "devDependencies": {
     "@codspeed/vitest-plugin": "^6.1.0",
+    "@the-40-thieves/caravanserai-conformance": "^0.1.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@types/better-sqlite3": "^9.6.0",
     "@types/bun": "^1.4.2",

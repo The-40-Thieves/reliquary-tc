@@ -22,6 +22,7 @@ import { createOidcVerifier, type OidcVerifier, oidcBootNotice } from "../auth/o
 import type { AuthRegistry } from "../auth/registry";
 import { openAuthRegistry } from "../auth/registry-open";
 import type { TokenVerifier } from "../auth/verifier";
+import { type OpenedBoards, openBoards } from "../boards/wiring";
 import { auditAuthEvent } from "../cli/commands/auth-audit";
 import type { Database } from "../db/types";
 import { providerResolveHost } from "../gateway/provider-fetch";
@@ -126,6 +127,7 @@ export async function wireTransports(deps: TransportWiringDeps): Promise<Transpo
   let oauthDb: OpenedOauthDb | undefined;
   let reapOauthDb: (() => number) | undefined;
   let managedReviews: ReturnType<typeof startManagedReviewLifecycle> | undefined;
+  let boards: OpenedBoards | undefined;
   if (registryHealth?.state === "lost") {
     process.stderr.write(`auth: ERROR ${registryHealth.detail}\n`);
   }
@@ -209,9 +211,13 @@ export async function wireTransports(deps: TransportWiringDeps): Promise<Transpo
           await metricsHandle?.close();
         } finally {
           try {
-            oauthDb?.close();
+            await boards?.close();
           } finally {
-            opened?.close();
+            try {
+              oauthDb?.close();
+            } finally {
+              opened?.close();
+            }
           }
         }
       }
@@ -304,6 +310,9 @@ export async function wireTransports(deps: TransportWiringDeps): Promise<Transpo
       });
       process.stderr.write(`auth: jwt ${jwksModeLine(jwks)}\n`);
     }
+    if (config.boards !== undefined && config.transports.http.enabled) {
+      boards = await openBoards(config, authRegistry, oauthDb?.db, deps.registry);
+    }
     if (config.transports.http.enabled) {
       // THE-585 (#11): time the transport's construction + bind.
       const httpT0 = performance.now();
@@ -374,6 +383,9 @@ export async function wireTransports(deps: TransportWiringDeps): Promise<Transpo
         // default) means no persona claim can ever resolve — unchanged behaviour for every
         // deployment that does not configure this block.
         personas: config.personas,
+        ...(boards
+          ? { boards: { fetch: boards.started.fetch, websocket: boards.started.websocket } }
+          : {}),
       });
       httpConstructSeconds = (performance.now() - httpT0) / 1000;
       httpHandle = http;

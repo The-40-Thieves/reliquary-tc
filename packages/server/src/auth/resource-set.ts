@@ -18,6 +18,11 @@ import { sameResource } from "./as-clients";
  *  (a root, query-bearing or already profile-named URL derives nothing and keeps R alone). */
 export function surfaceResource(resource: string, surface: string): string | undefined {
   if (!URL_SURFACE_NAMES.includes(surface)) return undefined;
+  return childResource(resource, surface);
+}
+
+/** R/<name>, or undefined for an R with no path to hang it off. */
+function childResource(resource: string, name: string): string | undefined {
   let u: URL;
   try {
     u = new URL(resource);
@@ -31,7 +36,7 @@ export function surfaceResource(resource: string, surface: string): string | und
   if (base === "" || URL_SURFACE_NAMES.includes(base.slice(base.lastIndexOf("/") + 1))) {
     return undefined;
   }
-  return `${u.origin}${base}/${surface}`;
+  return `${u.origin}${base}/${name}`;
 }
 
 /** Every resource URL for `resource`: R first, exactly as configured, then R/<surface> in the order of
@@ -46,16 +51,35 @@ export function allowedResources(resource: string): string[] {
   ];
 }
 
-/** The member of `allowedResources(resource)` that `requested` names (RFC 8707 comparison: scheme and
- *  host case-insensitive, everything else exact), or undefined. Exact against the derived set, never a
- *  prefix test; the member is returned so callers use the canonical string, not the client's spelling.
+/** R/boards: the resource coordination-board tokens are bound to (caravanserai design 0004 section
+ *  2). Derived as a surface URL is, so a root, query-bearing or profile-named R has none. It is NOT
+ *  in `allowedResources`: the vault endpoint's verifier never accepts it, so a board token cannot
+ *  call vault tools, and `/boards` verifies against this URL alone, so a vault token is no board
+ *  token. The authorization server issues and revokes for it (`issuableResources`). */
+export function boardsResource(resource: string): string | undefined {
+  return childResource(resource, "boards");
+}
+
+/** Every resource the authorization server issues tokens for: the vault endpoint's names
+ *  (`allowedResources`) and the boards resource. */
+export function issuableResources(resource: string): string[] {
+  const boards = boardsResource(resource);
+  return boards === undefined
+    ? allowedResources(resource)
+    : [...allowedResources(resource), boards];
+}
+
+/** The member of `issuableResources(resource)` that `requested` names (RFC 8707 comparison: scheme
+ *  and host case-insensitive, everything else exact), or undefined. Exact against the derived set,
+ *  never a prefix test; the member is returned so callers use the canonical string, not the client's
+ *  spelling.
  *
  *  ONE concession, made here and nowhere else: a requested URL that is a member plus exactly one trailing
  *  slash names that member (Perplexity sends `https://host/mcp/` for `https://host/mcp`). Two slashes, a
  *  backslash, a query or fragment after the slash, or any other suffix still name nothing, and the answer
  *  is the member, so `aud` stays the canonical string. */
 export function matchResource(requested: string, resource: string): string | undefined {
-  const members = allowedResources(resource);
+  const members = issuableResources(resource);
   const exact = members.find((r) => sameResource(requested, r));
   if (exact !== undefined) return exact;
   if (!requested.endsWith("/") || requested.endsWith("//") || requested.includes("\\")) {
