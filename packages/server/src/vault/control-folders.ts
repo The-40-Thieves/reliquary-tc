@@ -51,12 +51,13 @@ interface Snapshot {
 
 /** What `names` adds when the root could not be listed: every dot-folder is then denied, and with no
  *  listing at all every path. Each state needs its own name, since the fingerprint is built on them. */
-const UNKNOWN_NAMES: Record<Snapshot["source"], readonly string[]> = {
-  listed: [],
-  gone: [".*"],
-  stale: ["*"],
-  none: ["**"],
-};
+const NO_LISTING = "**";
+const UNKNOWN_NAMES: ReadonlyMap<Snapshot["source"], readonly string[]> = new Map([
+  ["listed", []],
+  ["gone", [".*"]],
+  ["stale", ["*"]],
+  ["none", [NO_LISTING]],
+]);
 
 const byCodeUnit = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 const fold = (p: string): string => foldPath(p, true);
@@ -129,7 +130,7 @@ class VaultControlFolders implements ControlFolders {
 
   names(): string[] {
     const { source, folders } = this.snapshot();
-    const names = new Set(UNKNOWN_NAMES[source]);
+    const names = new Set(UNKNOWN_NAMES.get(source) ?? [NO_LISTING]);
     for (const f of folders) {
       if (!f.control) continue;
       if (!DEFAULT_DENY_ROOTS.includes(f.folded)) names.add(f.folded);
@@ -208,7 +209,7 @@ export const controlFoldersOf = (root: string): ControlFolders => new VaultContr
  * when it is not a top-level dot-folder itself. Throws when the original could not tell them all.
  */
 export function denyInCopy(root: string, names: readonly string[]): void {
-  const unknown = new Set(Object.values(UNKNOWN_NAMES).flat());
+  const unknown = new Set([...UNKNOWN_NAMES.values()].flat());
   if (names.some((name) => unknown.has(name)))
     throw err.pathInvalid("the vault root could not be listed, so it cannot be copied safely", {});
   for (const [i, name] of names.entries()) {
