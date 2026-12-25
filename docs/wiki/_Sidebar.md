@@ -19,3 +19,5 @@
 
 ---
 [Repository](https://github.com/The-40-Thieves/reliquary-tc) · Apache-2.0
+
+[Project and releases](https://the40thieves.dev/reliquary-tc/) · [Documentation](https://docs.the40thieves.dev/reliquary-tc)

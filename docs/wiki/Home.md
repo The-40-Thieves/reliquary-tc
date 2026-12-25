@@ -2,6 +2,10 @@
 
 **Reliquary-TC** — governed, agent-ready vault access over [MCP](https://modelcontextprotocol.io) for [Obsidian](https://obsidian.md). Built for both humans and autonomous agents. Multi-vault native. Pluggable embeddings. Runs locally by default (bundled offline embeddings, SQLite, no cloud account).
 
+[Project and releases](https://the40thieves.dev/reliquary-tc/) · [Documentation](https://docs.the40thieves.dev/reliquary-tc)
+
+New here? [Connect your first vault](https://docs.the40thieves.dev/reliquary-tc/getting-started/install). If you are upgrading from 1.x, read the [2.x migration guide](https://github.com/The-40-Thieves/reliquary-tc/blob/main/docs/UPGRADING-2.0.md) before changing command names or environment variables.
+
 ## At a glance
 
 <!-- The table below is generated from the code by docgen (bun run docgen:render); do not hand-edit

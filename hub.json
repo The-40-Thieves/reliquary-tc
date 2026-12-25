@@ -1,0 +1,17 @@
+{
+  "tagline": "Give agents access to your Obsidian vault over MCP. Set folder permissions, confirm destructive changes and review every tool call.",
+  "claim": {
+    "text": "The multi-hop retrieval evaluation uses a golden set of 250 queries.",
+    "source": "https://github.com/The-40-Thieves/reliquary-tc/blob/main/docs/project-facts.json",
+    "measured_on": "2026-12-18"
+  },
+  "install": {
+    "shell": "npx reliquary-tc /path/to/vault",
+    "claude-code": "claude plugin marketplace add The-40-Thieves/reliquary-tc && claude plugin install reliquary-tc@the-40-thieves",
+    "cursor": "{ \"mcpServers\": { \"reliquary-tc\": { \"command\": \"npx\", \"args\": [\"-y\", \"reliquary-tc\"], \"env\": { \"RELIQUARY_TC_CONFIG\": \"/ABS/config.json\" } } } }",
+    "vscode": "{ \"servers\": { \"reliquary-tc\": { \"command\": \"npx\", \"args\": [\"-y\", \"reliquary-tc\"], \"env\": { \"RELIQUARY_TC_CONFIG\": \"/ABS/config.json\" } } } }"
+  },
+  "docs": "docs/",
+  "docs_url": "https://docs.the40thieves.dev/reliquary-tc",
+  "listed": true
+}
