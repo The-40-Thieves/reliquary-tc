@@ -438,10 +438,10 @@ export function buildBulkTools(deps: M6Deps): ToolDefinition[] {
 
         const moveMap = new Map<string, string>();
         for (const r of rows) if (r.ok && r.fromRel && r.toRel) moveMap.set(r.fromRel, r.toRel);
-        const replacing = (name: "toRel" | "toDisk"): Set<string> =>
+        const replacing = (nameOf: (r: MoveRow) => string | undefined): Set<string> =>
           new Set(
             rows.flatMap((r) => {
-              const to = r[name];
+              const to = nameOf(r);
               return r.ok && to && r.destExists && input.overwrite ? [to] : [];
             }),
           );
@@ -454,7 +454,7 @@ export function buildBulkTools(deps: M6Deps): ToolDefinition[] {
           const planned = planMoves({
             root: v.root,
             moveMap,
-            replacing: replacing("toDisk"),
+            replacing: replacing((r) => r.toDisk),
             updateBacklinks: input.update_backlinks,
             defense,
             metrics,
@@ -532,7 +532,7 @@ export function buildBulkTools(deps: M6Deps): ToolDefinition[] {
             ),
           commit: (p, recheck) => {
             const trashed: Array<{ trashedTo: string; abs: string }> = [];
-            const overwriting = replacing("toRel");
+            const overwriting = replacing((r) => r.toRel);
             try {
               // The write gate judges each moved note against its source (before the batch removes it), and
               // each planned rewrite as the batch will write it, before any trash or snapshot, so a refused

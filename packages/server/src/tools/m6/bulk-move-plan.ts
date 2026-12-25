@@ -1,7 +1,6 @@
 // bulk_move_notes' PLAN: every note a batch of moves rewrites, proven and scanned, before anything
 // moves. Split out of bulk-tools.ts so that file stays under the line ceiling; see planMoves.
 import { isUtf8 } from "node:buffer";
-import { existsSync } from "node:fs";
 import {
   err,
   ReliquaryTcError,
@@ -10,14 +9,19 @@ import {
 import type { MetricsRecorder } from "../../metrics/registry";
 import { enforceMemoryDefenseOnNoteWrite } from "../../util/memory-defense";
 import type { ImmutableRewriteSkips } from "../../vault/acl-path";
-import { pathCaseFolding } from "../../vault/case-sensitivity";
+import { probeByExistingEntry } from "../../vault/case-sensitivity";
 import { buildVaultIndex, resolveTarget, type VaultIndex } from "../../vault/links";
 import { type PlannedRewrite, plannedRewrite, RewriteScan } from "../../vault/move-plan";
-import { readFileChecked } from "../../vault/note-read-io";
+import { noteExists, readFileChecked } from "../../vault/notes-io";
 import { resolveVaultPath, resolveVaultPathChecked, walkVault } from "../../vault/paths";
 import { noteWriteOrigin, preflightNoteWrite } from "../../vault/write-gate";
 
 const isMarkdown = (p: string): boolean => /\.md$/i.test(p);
+
+/** Whether a scanned file's own links are rewritten: a note's are, and so are those of a file that
+ *  becomes one. A canvas is JSON whatever it is moved to, so its text is kept. */
+const linksRewritten = (from: string, to: string | undefined): boolean =>
+  isMarkdown(from) || (to !== undefined && isMarkdown(to) && !/\.canvas$/i.test(from));
 
 const foldPath = (p: string): string => p.normalize("NFC").toLowerCase();
 
@@ -41,14 +45,17 @@ export function plannedSource(root: string, fromRel: string, toRel: string): str
   return source;
 }
 
-/** Whether the folder that holds (or will hold) `rel` treats names differing only by case as one. */
-function foldsCase(root: string, rel: string): boolean {
-  const segments = rel.split("/");
-  for (let n = segments.length; n > 0; n--) {
-    const folds = pathCaseFolding(root, segments.slice(0, n).join("/"));
-    if (folds !== null) return folds;
-  }
-  return false;
+/** `path` (a diskPath) with the part whose case the disk ignores folded. The existing folders keep
+ *  their stored names; what follows is judged by the deepest one, whose rule a folder made in it
+ *  inherits. A folder whose rule cannot be read counts as folding: refusing a move is recoverable. */
+function caseKey(root: string, path: string): string {
+  let dir = path;
+  let abs = root;
+  do {
+    dir = dir.includes("/") ? dir.slice(0, dir.lastIndexOf("/")) : "";
+    abs = dir === "" ? root : resolveVaultPath(root, dir);
+  } while (dir !== "" && !noteExists(abs).exists);
+  return probeByExistingEntry(abs) === false ? path : dir + foldPath(path.slice(dir.length));
 }
 
 /** A key per disk path that is equal exactly when two paths are one file. The disk is asked only
@@ -59,10 +66,10 @@ function fileKeys(root: string, paths: readonly string[]): (path: string) => str
     const folded = foldPath(p);
     spellings.set(folded, (spellings.get(folded) ?? new Set()).add(p));
   }
-  return (p) => {
-    const folded = foldPath(p);
-    return (spellings.get(folded)?.size ?? 0) > 1 && foldsCase(root, p) ? folded : p;
-  };
+  const keys = new Map<string, string>();
+  for (const group of spellings.values())
+    for (const p of group) keys.set(p, group.size > 1 ? caseKey(root, p) : p);
+  return (p) => keys.get(p) ?? p;
 }
 
 /** In-batch hazards the per-row pass cannot see: a destination claimed by two moves (the 2nd clobbers
@@ -118,7 +125,7 @@ export function refuseTakenDestinations(
   let taken = false;
   for (const r of rows) {
     if (!r.ok || !r.toRel || overwriting.has(r.toRel)) continue;
-    if (!existsSync(resolveVaultPath(root, r.toRel))) continue;
+    if (!noteExists(resolveVaultPath(root, r.toRel)).exists) continue;
     taken = true;
     r.ok = false;
     r.error = err
@@ -232,15 +239,14 @@ export function planMoves(args: {
     // note that is not moving is skipped, as it was before, so it cannot fail the other rows.
     const note = scan.read(abs, p, toRel !== undefined);
     if (!note) {
-      if (toRel !== undefined && !existsSync(abs))
+      if (toRel !== undefined && !noteExists(abs).exists)
         throw err.noteNotFound("source note not found", { path: p });
       continue;
     }
     const { raw, hash } = note;
     const inThisNote = new Map<string, number>();
-    // Only a note holds links: a canvas or a text file keeps its text, whatever it is moved to.
     const rewrite =
-      args.updateBacklinks && isMarkdown(p)
+      args.updateBacklinks && linksRewritten(p, toRel)
         ? scan.note(
             raw,
             (target) => {

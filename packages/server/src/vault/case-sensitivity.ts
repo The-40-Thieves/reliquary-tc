@@ -39,7 +39,7 @@ const sameEntry = (a: BigIntStats, b: BigIntStats): boolean => a.dev === b.dev &
 
 /** Read-only probe: look an entry the directory already holds up under its case-flipped name. The
  *  lookup happens IN `dir`, so it describes `dir`'s own behavior (not its parent's). */
-function probeByExistingEntry(dir: string): boolean | null {
+export function probeByExistingEntry(dir: string): boolean | null {
   let names: string[];
   try {
     // eslint-disable-next-line security/detect-non-literal-fs-filename -- dir is the configured vault root; listing it is the probe.
