@@ -262,6 +262,9 @@ describe("a config folder that is a link to an ordinary folder of the vault", ()
         "Deep/Cfg/app.json": "{}",
         [WORK]: "{}",
         "a.md": "x",
+        ".left-out-0/n.md": "a name the copy must not need for itself",
+        ".left-out-1/n.md": "x",
+        ".left-out-2/n.md": "x",
       },
     });
     link(".obsidian", "settings");
@@ -276,7 +279,8 @@ describe("a config folder that is a link to an ordinary folder of the vault", ()
       const acl = buildAcls(OPEN, vaults).aclByVault.get("test");
       const readable = (p: string) => readableRel(acl, p, ["*"]);
       for (const p of ["settings/a.md", "Deep/Cfg/a.md", WORK]) expect(readable(p)).toBe(false);
-      for (const p of ["a.md", "Deep/a.md"]) expect(readable(p)).toBe(true);
+      for (const p of ["a.md", "Deep/a.md", ".left-out-0/n.md"]) expect(readable(p)).toBe(true);
+      expect(existsSync(join(staged.root, ".left-out-0/n.md"))).toBe(true);
     } finally {
       staged.dispose();
     }
