@@ -34,13 +34,18 @@ const PLUGIN_MARKERS = ["manifest.json", "data.json"];
  *  the time a folder that has just become a config folder can stay unnoticed. */
 export const SNAPSHOT_MAX_AGE_MS = 250;
 
+/** An in-vault path: `folded` is for comparing, `onDisk` is the spelling the filesystem knows. */
+interface FolderPath {
+  readonly onDisk: string;
+  readonly folded: string;
+}
 interface DotFolder {
   readonly name: string;
   readonly folded: string;
   /** Denied as a whole: a fixed name, or a folder that holds a marker. */
   readonly control: boolean;
-  /** The folded in-vault path a link leads to; null for no link, or one that leads elsewhere. */
-  readonly target: string | null;
+  /** Where in the vault a link leads; null for no link, or one that leads elsewhere. */
+  readonly target: FolderPath | null;
 }
 interface Snapshot {
   readonly at: number;
@@ -102,17 +107,24 @@ function isMarker(rest: string): boolean {
   return PLUGIN_MARKERS.some((marker) => parts[2] === marker);
 }
 
-/** The folded in-vault path the link at `abs` leads to, or null. The vault root itself does not
- *  count (denying it would close the vault); a target outside the vault cannot be reached anyway. */
-function linkTarget(root: string, abs: string): string | null {
+/** The in-vault path the link at `abs` leads to, or null. The vault root itself does not count
+ *  (denying it would close the vault); a target outside the vault cannot be reached anyway. */
+function linkTarget(root: string, abs: string): FolderPath | null {
   // eslint-disable-next-line security/detect-non-literal-fs-filename -- a top-level entry of the vault root; read-only lstat.
   if (!lstatSync(abs).isSymbolicLink()) return null;
   const rel = relative(realpathSync.native(root), realpathSync.native(abs));
   const outside = rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel);
-  return rel === "" || outside ? null : fold(rel.split(sep).join("/"));
+  if (rel === "" || outside) return null;
+  const onDisk = rel.split(sep).join("/");
+  return { onDisk, folded: fold(onDisk) };
 }
 
-class VaultControlFolders implements ControlFolders {
+export interface VaultFolders extends ControlFolders {
+  /** The folders of `names`, spelled as on disk (so two can fold to one name) and in no set order. */
+  namesOnDisk(): string[];
+}
+
+class VaultControlFolders implements VaultFolders {
   private last: Snapshot | undefined;
   constructor(private readonly root: string) {}
 
@@ -124,20 +136,25 @@ class VaultControlFolders implements ControlFolders {
     if (p.startsWith(".") && this.coversDotPath(path, p, source === "listed", folders)) return true;
     return folders.some(({ target, control }) => {
       if (target === null) return false;
-      if (p === target) return control;
-      return p.startsWith(`${target}/`) && (control || isMarker(p.slice(target.length + 1)));
+      const { folded } = target;
+      if (p === folded) return control;
+      return p.startsWith(`${folded}/`) && (control || isMarker(p.slice(folded.length + 1)));
     });
   }
 
   names(): string[] {
+    return [...new Set(this.namesOnDisk().map(fold))].sort(byCodeUnit);
+  }
+
+  namesOnDisk(): string[] {
     const { source, folders } = this.snapshot();
     const names = new Set(UNKNOWN_NAMES.get(source) ?? [NO_LISTING]);
     for (const f of folders) {
       if (!f.control) continue;
-      if (!DEFAULT_DENY_ROOTS.includes(f.folded)) names.add(f.folded);
-      if (f.target !== null) names.add(f.target);
+      if (!DEFAULT_DENY_ROOTS.includes(f.folded)) names.add(f.name);
+      if (f.target !== null) names.add(f.target.onDisk);
     }
-    return [...names].sort(byCodeUnit);
+    return [...names];
   }
 
   private coversDotPath(
@@ -183,7 +200,7 @@ class VaultControlFolders implements ControlFolders {
   private inspect(name: string): DotFolder {
     const abs = join(this.root, name);
     const folded = fold(name);
-    let target: string | null;
+    let target: FolderPath | null;
     try {
       target = linkTarget(this.root, abs);
     } catch (e) {
@@ -201,13 +218,14 @@ class VaultControlFolders implements ControlFolders {
 }
 
 /** The control folders of the vault at `root`, read from disk as they are asked about. */
-export const controlFoldersOf = (root: string): ControlFolders => new VaultControlFolders(root);
+export const controlFoldersOf = (root: string): VaultFolders => new VaultControlFolders(root);
 
 /**
- * Make the copy of a vault at `root` deny the folders its original denied as `names`, which the copy
- * left out. A copied database can still hold rows for them, and the copy has neither the link nor the
- * files they were recognized by. Each becomes an empty folder with a marker, reached by a dot-link
- * when it is not a top-level dot-folder itself. Throws when the original could not tell them all.
+ * Make the copy of a vault at `root` deny the folders its original denied, which the copy left out.
+ * `names` is the original's `namesOnDisk`: a folded name could be that of an unrelated file. A copied
+ * database can still hold rows for them, and the copy has neither the link nor the files they were
+ * recognized by. Each becomes an empty folder with a marker, reached by a dot-link when it is not a
+ * top-level dot-folder itself. Throws when the original could not tell them all.
  */
 export function denyInCopy(root: string, names: readonly string[]): void {
   const unknown = new Set([...UNKNOWN_NAMES.values()].flat());
