@@ -1,6 +1,7 @@
 // bulk_move_notes' PLAN: every note a batch of moves rewrites, proven and scanned, before anything
 // moves. Split out of bulk-tools.ts so that file stays under the line ceiling; see planMoves.
 import { isUtf8 } from "node:buffer";
+import { existsSync } from "node:fs";
 import {
   err,
   ReliquaryTcError,
@@ -12,7 +13,7 @@ import type { ImmutableRewriteSkips } from "../../vault/acl-path";
 import { probeByExistingEntry } from "../../vault/case-sensitivity";
 import { buildVaultIndex, resolveTarget, type VaultIndex } from "../../vault/links";
 import { type PlannedRewrite, plannedRewrite, RewriteScan } from "../../vault/move-plan";
-import { noteExists, readFileChecked } from "../../vault/notes-io";
+import { noteExists, readFileChecked, statNote } from "../../vault/notes-io";
 import { resolveVaultPath, resolveVaultPathChecked, walkVault } from "../../vault/paths";
 import { noteWriteOrigin, preflightNoteWrite } from "../../vault/write-gate";
 
@@ -125,7 +126,8 @@ export function refuseTakenDestinations(
   let taken = false;
   for (const r of rows) {
     if (!r.ok || !r.toRel || overwriting.has(r.toRel)) continue;
-    if (!noteExists(resolveVaultPath(root, r.toRel)).exists) continue;
+    // statNote, not the noteExists the rows were validated with: this is a second look at the disk.
+    if (statNote(resolveVaultPath(root, r.toRel)) === null) continue;
     taken = true;
     r.ok = false;
     r.error = err
@@ -239,7 +241,7 @@ export function planMoves(args: {
     // note that is not moving is skipped, as it was before, so it cannot fail the other rows.
     const note = scan.read(abs, p, toRel !== undefined);
     if (!note) {
-      if (toRel !== undefined && !noteExists(abs).exists)
+      if (toRel !== undefined && !existsSync(abs))
         throw err.noteNotFound("source note not found", { path: p });
       continue;
     }
