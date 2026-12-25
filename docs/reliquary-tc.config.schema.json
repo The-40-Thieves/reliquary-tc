@@ -2508,7 +2508,8 @@
                   "properties": {
                     "machine": {
                       "type": "string",
-                      "pattern": "^ed25519:[A-Za-z0-9_-]{43}$"
+                      "pattern": "^ed25519:[A-Za-z0-9_-]{43}$",
+                      "description": "The peer machine's key id: `ed25519:` and the base64url of its 32-byte public key."
                     },
                     "agents": {
                       "minItems": 1,
@@ -2516,7 +2517,8 @@
                       "items": {
                         "type": "string",
                         "pattern": "^(\\*@[A-Za-z0-9._:/+-]+|[A-Za-z0-9._:/+-][A-Za-z0-9._:@/+-]{0,255})$"
-                      }
+                      },
+                      "description": "The agents this machine may speak for: exact agent ids, or `*@suffix` for every `name@suffix` id with exactly one `@` (`*@laptop` covers `codex@laptop`, not `x@cave@laptop`)."
                     }
                   },
                   "required": [

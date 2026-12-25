@@ -8,6 +8,7 @@ import {
 } from "jose";
 import { OidcFetchError } from "./oidc-discovery";
 import { isReservedPrincipal } from "./reserved-principals";
+import { expiryOf } from "./token-expiry";
 
 /**
  * THE-520: why a token was refused. Every value is OPERATOR-facing — it belongs in logs and the
@@ -120,6 +121,7 @@ export interface JwtIdentity {
   persona?: string;
   /** The token's `jti` when it carries one — the handle `auth revoke` acts on. */
   jti?: string;
+  expiresAt?: number;
   /** Set to `as` when the token was signed by an authorization-server registry key (auth/as-token.ts).
    *  Absent for every other token. The HTTP edge narrows a persona by the token's scopes only when
    *  this is set; a hand-minted persona token keeps "the persona's scopes replace the token's". */
@@ -305,6 +307,11 @@ export function identityFrom(
   }
   if (jti !== undefined && revocation.isRevoked?.(jti))
     throw new AuthRejection("token_revoked", { caller });
+  const expiresAt = expiryOf(payload, maxAgeSeconds);
+  const handles = {
+    ...(jti !== undefined ? { jti } : {}),
+    ...(expiresAt !== undefined ? { expiresAt } : {}),
+  };
   if (mapping !== undefined) {
     const principal =
       mapping.principal === undefined ? undefined : asString(claimAt(payload, mapping.principal));
@@ -312,7 +319,7 @@ export function identityFrom(
     return {
       caller: principal ?? caller,
       scopes: scopesFromClaim(claimAt(payload, mapping.scopes), mapping),
-      ...(jti !== undefined ? { jti } : {}),
+      ...handles,
       vault: allowlistedClaim(payload, mapping.vault, mapping.allowedVaults, caller),
       persona: allowlistedClaim(payload, mapping.persona, mapping.allowedPersonas, caller),
     };
@@ -321,7 +328,7 @@ export function identityFrom(
   return {
     caller,
     scopes: extractScopes(payload),
-    ...(jti !== undefined ? { jti } : {}),
+    ...handles,
     vault: typeof payload.vault === "string" ? payload.vault : undefined,
     persona: typeof payload.persona === "string" ? payload.persona : undefined,
   };

@@ -40,8 +40,18 @@ const HostedBoardSchema = z
       .array(
         z
           .object({
-            machine: z.string().regex(MACHINE_KEY),
-            agents: z.array(z.string().regex(PEER_AGENT)).min(1),
+            machine: z
+              .string()
+              .regex(MACHINE_KEY)
+              .describe(
+                "The peer machine's key id: `ed25519:` and the base64url of its 32-byte public key.",
+              ),
+            agents: z
+              .array(z.string().regex(PEER_AGENT))
+              .min(1)
+              .describe(
+                "The agents this machine may speak for: exact agent ids, or `*@suffix` for every `name@suffix` id with exactly one `@` (`*@laptop` covers `codex@laptop`, not `x@cave@laptop`).",
+              ),
           })
           .strict(),
       )

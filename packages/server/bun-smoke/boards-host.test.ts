@@ -9,7 +9,7 @@
 
 import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runConformance } from "@the-40-thieves/caravanserai-conformance";
@@ -17,10 +17,13 @@ import {
   type BoardHandle,
   type HostDriver,
   mcpAgent,
+  OPTIONAL_HOOKS,
   type Wake,
   type WakeEvent,
 } from "@the-40-thieves/caravanserai-conformance/driver";
 import {
+  boardToken,
+  boardTokenOf,
   type Knobs,
   THROWING_TOKEN,
   TOKENS,
@@ -31,12 +34,16 @@ import type { Policy } from "@the-40-thieves/caravanserai-core/board";
 import { ServerConfigSchema } from "@the-40-thieves/reliquary-tc-shared";
 import { SignJWT } from "jose";
 import { FolderAcl } from "../src/acl";
+import { BOARD_KEY_FILE_PREFIX, boardKeyStore } from "../src/auth/board-keys";
 import { buildJwtVerifier } from "../src/auth/jwt-boot";
+import { ensureKeysDir } from "../src/auth/key-files";
+import { authKeysDir } from "../src/auth/registry-markers";
+import { boardsResource } from "../src/auth/resource-set";
 import { type BoardAccess, personaBoardAccess } from "../src/boards/access";
 import { BOARD_MCP_PATH } from "../src/boards/routes";
-import { openBoardHost, type StartedBoards } from "../src/boards/start";
+import { openBoardHost, type StartedBoards, startBoards } from "../src/boards/start";
 import { openDatabase } from "../src/db/open";
-import { provisionCacheDb } from "../src/db/provision";
+import { provisionAuthDb, provisionCacheDb } from "../src/db/provision";
 import { ToolRegistry } from "../src/mcp/registry";
 import { type HttpHandle, startHttp } from "../src/transports/http";
 
@@ -89,14 +96,21 @@ async function home(
 /** Looked up through a Map, so a token such as "__proto__" names no agent. */
 const TOKEN_AGENTS = new Map<string, string>(Object.entries(TOKENS));
 
-/** The suite's tokens: each names one agent; THROWING_TOKEN's check fails. Every agent is a member. */
+/** The persona a suite token for one board gives its caller: a member of that board only. */
+const onlyOn = (board: string) => `only:${board}`;
+
+/** The suite's tokens: each names one agent; THROWING_TOKEN's check fails. Every agent is a member
+ *  of every board, except with a token made for one board. */
 const testAccess: BoardAccess = {
   caller(t) {
     if (t === THROWING_TOKEN) return Promise.reject(new Error("token check unavailable"));
+    const bound = boardTokenOf(t);
+    if (bound !== undefined)
+      return Promise.resolve({ agent: bound.agent, persona: onlyOn(bound.board) });
     const agent = TOKEN_AGENTS.get(t);
     return Promise.resolve(agent === undefined ? undefined : { agent, persona: agent });
   },
-  member: () => true,
+  member: ({ persona }, board) => !persona.startsWith("only:") || persona === onlyOn(board),
 };
 
 function handle(
@@ -106,6 +120,17 @@ function handle(
   move?: () => Promise<BoardHandle>,
 ): BoardHandle {
   const mcp = new URL(`${at.origin}${BOARD_MCP_PATH}`);
+  /** Calls `seen` from the host's own publish. */
+  const watch = (agent: string, seen: (event: WakeEvent) => void) => {
+    const stop = at.boards.host.subscribe((e) => {
+      if (e.board === board && e.recipient === agent) seen(e as WakeEvent);
+    });
+    return Promise.resolve({
+      close: () => {
+        stop();
+      },
+    });
+  };
   return {
     board,
     key,
@@ -136,18 +161,16 @@ function handle(
         db.close();
       }
     },
-    wake(agent): Promise<Wake> {
+    async wake(agent): Promise<Wake> {
       const events: WakeEvent[] = [];
-      const stop = at.boards.host.subscribe((e) => {
-        if (e.board === board && e.recipient === agent) events.push(e as WakeEvent);
-      });
-      return Promise.resolve({
-        events,
-        close: () => {
-          stop();
-        },
-      });
+      return { events, ...(await watch(agent, (e) => events.push(e))) };
     },
+    onWake: watch,
+    holdCascades() {
+      knobs.set(board, { ...knobs.get(board), hold_cascades: true });
+      return Promise.resolve();
+    },
+    boardToken: (agent) => Promise.resolve(boardToken(agent, board)),
     async home() {
       // The test's own local server at an origin it chose; no request input reaches the URL.
       // nosemgrep
@@ -199,7 +222,133 @@ describe("conformance: boards mounted in reliquary-tc", () => {
     for (const h of [a, b]) await h?.close();
   });
 
+  // A case whose optional hook is missing is skipped, so without this a hook the suite gains later
+  // would go unnoticed.
+  test("the driver has every optional hook", async () => {
+    const board = await driver.board();
+    expect(OPTIONAL_HOOKS.filter((hook) => board[hook] === undefined)).toEqual([]);
+  });
+
   runConformance(() => driver);
+});
+
+describe("a configured board whose import is not finished", () => {
+  const id = "01J0000000000000000000000B";
+  const locator = `https://boards.test/boards/${id}`;
+  const dirs: string[] = [];
+  const temp = () => {
+    const dir = mkdtempSync(join(tmpdir(), "reliquary-boards-import-"));
+    dirs.push(dir);
+    return dir;
+  };
+  const open = (name: string, dir: string, keysDir: string) =>
+    openBoardHost({
+      dir,
+      policy: () => testPolicy(() => undefined) as unknown as Policy,
+      access: testAccess,
+      locator: (board) => `https://${name}/boards/${board}`,
+      keys: boardKeyStore(keysDir),
+    });
+
+  afterAll(() => {
+    for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+  });
+
+  // "prepared": no import was tried. The rest is what a crash leaves once the import has begun: its
+  // marker, and a key file with nothing, part or all of the key in it.
+  type Left = "prepared" | "empty key" | "part of a key" | "whole key";
+  const LEFT: Left[] = ["prepared", "empty key", "part of a key", "whole key"];
+
+  /** A server configured to host `id`, whose move here stopped as `left` says. */
+  const stopped = async (left: Left) => {
+    const cacheDir = temp();
+    const dir = join(cacheDir, "boards");
+    const keysDir = authKeysDir(cacheDir);
+    const resource = "https://boards.test/mcp";
+    const config = ServerConfigSchema.parse({
+      cacheDir,
+      vaults: [{ id: "team", path: "/tmp/team" }],
+      auth: { mode: "jwt", jwtSecret: "s".repeat(48), resource },
+      boards: { hosted: [{ id, vault: "team", folder: "coord" }] },
+    });
+    const audience = boardsResource(resource);
+    const verifier = buildJwtVerifier({ ...config.auth, audience, resource: audience });
+    if (verifier === null) throw new Error("no verifier");
+    const authDb = await openDatabase(":memory:");
+    provisionAuthDb(authDb);
+
+    const fromKeys = join(temp(), "auth-keys");
+    const from = await open("a.test", temp(), fromKeys);
+    const { key } = await from.host.create(id);
+    const prepared = await open("boards.test", dir, keysDir);
+    const moved = await from.host.move(id, locator, await prepared.host.prepareImport(id));
+    await prepared.close();
+    await from.close();
+    const name = `${BOARD_KEY_FILE_PREFIX}${id}.key`;
+    const keyFile = join(keysDir, name);
+    if (left !== "prepared") {
+      const whole = readFileSync(join(fromKeys, name), "utf8");
+      const held = { "empty key": "", "part of a key": whole.slice(0, 20), "whole key": whole };
+      ensureKeysDir(keysDir, { create: true });
+      writeFileSync(keyFile, held[left], { mode: 0o600 });
+      writeFileSync(join(dir, `${id}.importing`), "", { mode: 0o600 });
+    }
+
+    const unfinished: string[] = [];
+    const start = () => {
+      unfinished.length = 0;
+      return startBoards({
+        config,
+        verifier,
+        authDb,
+        aclFor: () => undefined,
+        onError: (error) => {
+          if (String(error).includes("import of this board is not finished"))
+            unfinished.push(String(error));
+        },
+      });
+    };
+    return { key, moved, keyFile, importFile: join(dir, `${id}.import`), start, unfinished };
+  };
+
+  test.each(LEFT)("can still be imported after a server start: %s", async (left) => {
+    const { key, moved, start, unfinished } = await stopped(left);
+    const server = await start();
+    try {
+      expect(server.host.has(id)).toBe(false);
+      expect(unfinished).toHaveLength(1);
+      const taken = await server.host.import(id, moved.export, locator, moved.sealedSeed);
+      expect(taken.key).toBe(key);
+    } finally {
+      await server.close();
+    }
+
+    // Imported, it is served at the next start like any other board.
+    const again = await start();
+    const served = again.host.has(id);
+    await again.close();
+    expect({ served, unfinished }).toEqual({ served: true, unfinished: [] });
+  });
+
+  test.each(LEFT)("is created anew once the files the report names are gone: %s", async (left) => {
+    const { keyFile, importFile, start, unfinished } = await stopped(left);
+    await (await start()).close();
+    const named = [importFile, keyFile].filter((file) => unfinished[0]?.includes(file));
+    expect(named).toEqual(left === "whole key" ? [importFile, keyFile] : [importFile]);
+
+    // With only some of them gone, the server still starts, and still leaves the board alone.
+    for (const file of named) {
+      const server = await start();
+      const has = server.host.has(id);
+      await server.close();
+      expect({ has, reports: unfinished.length }).toEqual({ has: false, reports: 1 });
+      rmSync(file);
+    }
+    const server = await start();
+    const has = server.host.has(id);
+    await server.close();
+    expect({ has, unfinished }).toEqual({ has: true, unfinished: [] });
+  });
 });
 
 const SECRET = "s".repeat(48);
@@ -286,8 +435,8 @@ describe("persona access over /boards", () => {
     expect((await ready(await jwt({ scope: "read:notes" }))).status).toBe(401);
   });
 
-  /** Open the agent's wake stream; resolves "open", or the close code when it is refused. */
-  const wake = async (agent: string, bearer: string): Promise<"open" | number> => {
+  /** Open the agent's wake stream; resolves "open" when it still is after `ms`, else its close code. */
+  const wake = async (agent: string, bearer: string, ms = 500): Promise<"open" | number> => {
     if (at === undefined) throw new Error("not started");
     const url = `${at.origin.replace("http", "ws")}/boards/${board}/partyline/wake/${agent}?v=1`;
     // Bun's WebSocket takes headers, so the token stays out of the URL.
@@ -296,7 +445,7 @@ describe("persona access over /boards", () => {
       const timer = setTimeout(() => {
         ws.close();
         resolve("open");
-      }, 500);
+      }, ms);
       ws.addEventListener("close", (e) => {
         clearTimeout(timer);
         resolve(e.code);
@@ -311,6 +460,12 @@ describe("persona access over /boards", () => {
   test("the wake stream refuses a vault-endpoint token and another agent's stream", async () => {
     expect(await wake("codex@cave", await jwt({ persona: "writer" }, R))).not.toBe("open");
     expect(await wake("far@cave", await jwt({ persona: "writer" }))).not.toBe("open");
+  });
+
+  test("the wake stream closes when its token expires", async () => {
+    const exp = Math.floor(Date.now() / 1000) + 2;
+    expect(await wake("codex@cave", await jwt({ persona: "writer", exp }), 5000)).toBe(4401);
+    expect(Date.now()).toBeGreaterThanOrEqual(exp * 1000);
   });
 
   test("a path under /boards that names nothing is 404", async () => {

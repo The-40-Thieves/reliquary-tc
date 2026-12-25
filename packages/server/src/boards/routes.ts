@@ -71,7 +71,6 @@ export async function namedBoards(req: Request): Promise<string[]> {
 export function boardRoutes(
   o: BoardRoutesOptions,
 ): (req: Request, server?: unknown) => Promise<Response | null> {
-  const report = (during: string) => (error: unknown) => o.onError?.(error, during);
   const a2a = a2aHandler({
     host: o.host,
     locator: o.locator,
@@ -85,7 +84,7 @@ export function boardRoutes(
     const boards = await namedBoards(req);
     return mcpHandler({
       host: o.host,
-      onError: report("mcp token check"),
+      onError: (error, during) => o.onError?.(error, `mcp ${during}`),
       async authenticate(token) {
         const caller = await o.access.caller(token);
         if (caller === undefined) return undefined;

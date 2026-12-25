@@ -3,15 +3,15 @@
 // declarations pull Bun's globals into whatever program imports them. So they are loaded here by a
 // specifier the compiler does not follow, behind the small local interfaces below, and only when
 // `boards` is configured: a Node server never loads them, and refuses a `boards` config instead.
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Policy } from "@the-40-thieves/caravanserai-core/board";
 import { standalonePolicy } from "@the-40-thieves/caravanserai-standalone/policy";
 import type { ServerConfig } from "@the-40-thieves/reliquary-tc-shared";
 import type { FolderAcl } from "../acl";
 import { boardApprovalGate } from "../auth/board-approvals";
-import { type BoardKeyStore, boardKeyStore } from "../auth/board-keys";
-import { authKeysDir } from "../auth/registry-markers";
+import { type BoardKeyStore, boardKeyStore, hostKeyStore } from "../auth/board-keys";
+import { authKeysDir, BOARD_KEY_FILE_PREFIX } from "../auth/registry-markers";
 import { boardsResource } from "../auth/resource-set";
 import type { TokenVerifier } from "../auth/verifier";
 import type { Database } from "../db/types";
@@ -55,11 +55,20 @@ interface HostModule {
       warn?: (message: string, context: { board: string }) => void;
     }): Promise<Host>;
   };
+  /** What a key store's `load` throws for a key a crash left half written. */
+  PartialKey: new (
+    message: string,
+    options?: ErrorOptions,
+  ) => Error;
 }
 interface WakeModule {
   wakeHandler: (options: {
     host: Host;
-    authenticate: (token: string, board: string) => Promise<string | undefined>;
+    /** The caller, whose stream closes at `expiresAt`, or undefined to refuse the token. */
+    authenticate: (
+      token: string,
+      board: string,
+    ) => Promise<{ agent: string; expiresAt?: number } | undefined>;
     onError?: (error: unknown, during: string) => void;
   }) => {
     fetch: (req: Request, server: unknown) => Promise<Response | null | undefined>;
@@ -105,19 +114,20 @@ export interface OpenBoardHostOptions {
 /** Start a board host over `dir` with its routes. Bun only. */
 export async function openBoardHost(o: OpenBoardHostOptions): Promise<StartedBoards> {
   if (!onBun()) throw new Error("coordination boards need the Bun runtime");
-  const [{ BoardHost }, { wakeHandler }, { homeHandler }, { wasmUrl }] = await Promise.all([
-    load<HostModule>("host"),
-    load<WakeModule>("wake"),
-    load<HomeModule>("home"),
-    load<WasmModule>("wasm"),
-  ]);
+  const [{ BoardHost, PartialKey }, { wakeHandler }, { homeHandler }, { wasmUrl }] =
+    await Promise.all([
+      load<HostModule>("host"),
+      load<WakeModule>("wake"),
+      load<HomeModule>("home"),
+      load<WasmModule>("wasm"),
+    ]);
   const report = (during: string) => (error: unknown) => o.onError?.(error, during);
   const host = await BoardHost.start({
     dir: o.dir,
     // eslint-disable-next-line security/detect-non-literal-fs-filename -- the board package's own release build, next to its module.
     wasm: readFileSync(wasmUrl),
     policy: o.policy,
-    ...(o.keys ? { keys: o.keys } : {}),
+    ...(o.keys ? { keys: hostKeyStore(o.keys, PartialKey) } : {}),
     locator: o.locator,
     onError: (error, context) => o.onError?.(error, `board ${context.board}: ${context.during}`),
     warn: (message, context) => o.onError?.(new Error(message), `board ${context.board}`),
@@ -127,7 +137,9 @@ export async function openBoardHost(o: OpenBoardHostOptions): Promise<StartedBoa
     onError: (error, during) => report(`wake ${during}`)(error),
     async authenticate(token, board) {
       const caller = await o.access.caller(token);
-      return caller !== undefined && o.access.member(caller, board) ? caller.agent : undefined;
+      if (caller === undefined || !o.access.member(caller, board)) return undefined;
+      const { agent, expiresAt } = caller;
+      return { agent, ...(expiresAt !== undefined ? { expiresAt } : {}) };
     },
   });
   return {
@@ -158,7 +170,8 @@ export interface StartBoardsOptions {
 /**
  * Start the boards `config.boards` hosts: personas and folder ACLs decide edges, holds wait in
  * auth.db for a human, seeds stay in the registry's key directory. A configured board this host
- * does not have yet is created with its configured id.
+ * does not have yet is created with its configured id, unless an import of it was prepared here and
+ * has not finished: a new board under its id would have another key, and the import would be refused.
  */
 export async function startBoards(o: StartBoardsOptions): Promise<StartedBoards> {
   const boards = o.config.boards;
@@ -186,16 +199,37 @@ export async function startBoards(o: StartBoardsOptions): Promise<StartedBoards>
     // where a human decides held writes (the standalone gate can only deny listed kinds outright).
     return { ...standalonePolicy({ edges, peers: spec?.peers ?? [] }), approve: gate };
   };
+  const dir = boards.dir ?? join(o.config.cacheDir, "boards");
+  const keysDir = authKeysDir(o.config.cacheDir);
+  /** The files of an import of `id` that is not finished; none when there is no such import. The
+   *  board package keeps `.import` from prepareImport() until the import commits, and `.importing`
+   *  after a crash that left the board's whole key, until that key is taken by an import or gone. */
+  const unfinished = (id: string): string[] => {
+    // eslint-disable-next-line security/detect-non-literal-fs-filename -- the operator's directories joined with a config-checked ULID.
+    const left = (file: string) => existsSync(file);
+    const secret = join(dir, `${id}.import`);
+    const begun = left(join(dir, `${id}.importing`));
+    if (!begun && !left(secret)) return [];
+    return [secret, join(keysDir, `${BOARD_KEY_FILE_PREFIX}${id}.key`)].filter(left);
+  };
   const started = await openBoardHost({
-    dir: boards.dir ?? join(o.config.cacheDir, "boards"),
+    dir,
     policy,
     access: personaBoardAccess(o.verifier, o.config.personas, boards.hosted, o.aclFor),
     locator: (board) => `${origin}/boards/${board}`,
-    keys: boardKeyStore(authKeysDir(o.config.cacheDir)),
+    keys: boardKeyStore(keysDir),
     ...(o.onError ? { onError: o.onError } : {}),
   });
   try {
-    for (const { id } of boards.hosted) if (!started.host.has(id)) await started.host.create(id);
+    for (const { id } of boards.hosted) {
+      if (started.host.has(id)) continue;
+      const files = unfinished(id);
+      if (files.length === 0) await started.host.create(id);
+      else {
+        const problem = `the import of this board is not finished, so it is not served: repeat the import, or delete ${files.join(" and ")} to have a new board created at the next start`;
+        o.onError?.(new Error(problem), `board ${id}`);
+      }
+    }
   } catch (e) {
     await started.close();
     throw e;

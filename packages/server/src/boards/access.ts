@@ -24,6 +24,8 @@ type Persona = NonNullable<PersonasConfig>[string];
 export interface BoardCaller {
   agent: string;
   persona: string;
+  /** When the token expires, in seconds since the Unix epoch. A wake stream closes then. */
+  expiresAt?: number;
 }
 
 /** How a host decides who a token is and whether it may use a board. */
@@ -112,7 +114,11 @@ export function personaBoardAccess(
       if (!resolvePersona(verified.persona, verified.vault, personas).ok) return undefined;
       const agent = personas?.[verified.persona]?.agent;
       if (agent === undefined || !isAgentId(agent)) return undefined;
-      return { agent, persona: verified.persona };
+      return {
+        agent,
+        persona: verified.persona,
+        ...(verified.expiresAt !== undefined ? { expiresAt: verified.expiresAt } : {}),
+      };
     },
     member(caller, board) {
       const hostedBoard = boards.get(board);

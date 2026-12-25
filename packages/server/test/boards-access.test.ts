@@ -13,7 +13,7 @@ import {
   matchResource,
 } from "../src/auth/resource-set";
 import { boardEdges, boardRole, type HostedBoard, personaBoardAccess } from "../src/boards/access";
-import { namedBoards } from "../src/boards/routes";
+import { type BoardRoutesOptions, boardRoutes, namedBoards } from "../src/boards/routes";
 
 const SECRET = "s".repeat(48);
 const R = "https://boards.test/mcp";
@@ -155,9 +155,15 @@ describe("persona board access", () => {
 
   it("speaks as the persona's configured agent, whatever the token claims", async () => {
     const caller = await access.caller(await token({ persona: "writer", agent: "claude@cave" }));
-    expect(caller).toEqual({ agent: "codex@cave", persona: "writer" });
+    expect(caller).toMatchObject({ agent: "codex@cave", persona: "writer" });
     expect(caller && access.member(caller, BOARD)).toBe(true);
     expect(caller && access.member(caller, OTHER)).toBe(false);
+  });
+
+  it("says when the token expires", async () => {
+    const exp = Math.floor(Date.now() / 1000) + 300;
+    const caller = await access.caller(await token({ persona: "writer", exp }));
+    expect(caller?.expiresAt).toBe(exp);
   });
 
   it("refuses a token without a persona, a persona without an agent, and an unknown persona", async () => {
@@ -210,5 +216,44 @@ describe("namedBoards", () => {
   it("names nothing for other methods or an unreadable body", async () => {
     expect(await namedBoards(post({ jsonrpc: "2.0", id: 1, method: "tools/list" }))).toEqual([]);
     expect(await namedBoards(new Request("http://x", { method: "POST", body: "{" }))).toEqual([]);
+  });
+});
+
+describe("board MCP failures", () => {
+  /** What the endpoint reports for one `ready` call whose token check or host fails. */
+  const reported = async (caller: () => Promise<{ agent: string; persona: string }>) => {
+    const during: string[] = [];
+    const routes = boardRoutes({
+      host: {
+        ready: () => Promise.reject(new Error("store unavailable")),
+      } as unknown as BoardRoutesOptions["host"],
+      access: { caller, member: () => true },
+      locator: (id) => `https://x/boards/${id}`,
+      home: () => Promise.resolve(undefined),
+      onError: (_error, what) => during.push(what),
+    });
+    await routes(
+      new Request("http://x/boards/mcp", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+          authorization: "Bearer t",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "ready", arguments: { board: BOARD } },
+        }),
+      }),
+    );
+    return during;
+  };
+
+  it("tells a failed tool call from a failed token check", async () => {
+    const caller = () => Promise.resolve({ agent: "codex@cave", persona: "writer" });
+    expect(await reported(caller)).toEqual(["mcp call"]);
+    expect(await reported(() => Promise.reject(new Error("no keys")))).toEqual(["mcp token check"]);
   });
 });

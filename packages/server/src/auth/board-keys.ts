@@ -99,6 +99,36 @@ export function boardKeyStore(keysDir: string): BoardKeyStore {
   };
 }
 
+/**
+ * `store` as the board host takes it: a key file that is empty or does not hold a seed is thrown as
+ * the host's own `PartialKey`, which is what a crash during `create` leaves. The host deletes such a
+ * key when it cleans up an import that crash cut short, so the import can be repeated. A file refused
+ * for any other reason (its mode, its owner, a symlink) keeps its `KeyFileError`, and is not deleted.
+ * `PartialKey` is passed in because the board package's host module loads only under Bun.
+ */
+export function hostKeyStore(
+  store: BoardKeyStore,
+  PartialKey: new (message: string, options?: ErrorOptions) => Error,
+): BoardKeyStore {
+  return {
+    create: (board, seed) => {
+      store.create(board, seed);
+    },
+    load(board) {
+      try {
+        return store.load(board);
+      } catch (e) {
+        if (e instanceof KeyFileError && (e.reason === "empty" || e.reason === "corrupt"))
+          throw new PartialKey(e.message, { cause: e });
+        throw e;
+      }
+    },
+    remove: (board) => {
+      store.remove(board);
+    },
+  };
+}
+
 function boardPrivateKey(seed: Uint8Array): KeyObject {
   if (seed.length !== 32) throw new Error("a board seed must be 32 bytes");
   return createPrivateKey({
