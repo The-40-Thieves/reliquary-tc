@@ -18,7 +18,8 @@ write, or delete, using glob allow/deny rules (e.g. allow `02-projects/**`, deny
 (counted as `acl_denied_total`, emitted as `tc.acl.denied`). Paths are resolved and
 canonicalized through symlinks before the check and matched Unicode-NFC-insensitively,
 `../` escapes cannot bypass it, and the control directories `.obsidian` / `.git` /
-`.trash` are denied by default. A **hard-linked** regular file (`st_nlink > 1`) is also
+`.trash` are denied by default, along with any renamed Obsidian config folder (see
+[Renamed config folders](#renamed-config-folders)). A **hard-linked** regular file (`st_nlink > 1`) is also
 rejected under a folder ACL: a hard link aliases an inode that path canonicalization cannot
 dereference, so it could otherwise serve a file outside the allowed folder. Reads run on the
 opened file descriptor (fstat + read on the same object).
@@ -39,6 +40,31 @@ the last good Excluded-files list (the doctor reports it), and a linked file und
 instead of linking it. A sandboxed `session_rerun` leaves a hard-linked or symlinked file out of its
 copy, so the replay of a call that read it fails there as it does live.
 
+### Renamed config folders {#renamed-config-folders}
+
+Obsidian can keep its settings in another folder than `.obsidian` (**Override config folder**), and a
+vault can hold several, one per device. Each can contain plugin settings with API keys, so all of them
+are denied like `.obsidian`: for reads, writes and deletes, whatever the whitelists say.
+
+A top-level folder whose name starts with a dot counts as a config folder when it holds a plugin
+(`plugins/<id>/manifest.json` or `plugins/<id>/data.json`) or one of the files Obsidian writes
+there: `app.json`, `appearance.json`, `core-plugins.json`, `community-plugins.json`, or its saved
+desktop or mobile workspace, or a `bookmarks.json` or `workspaces.json`. The folder is checked on
+disk while requests are served, so one created while the server runs is covered within a quarter of
+a second, without a restart. If the vault root cannot be listed, every top-level dot-folder is
+denied, and until the first successful listing every path is. Other dot-folders, such as `.raw`,
+follow your whitelists as before, except that no tool can create one of the files above in them,
+since that would turn the folder into a config folder.
+
+If `.obsidian`, `.git`, `.trash` or a renamed config folder is a link to another folder in the same
+vault, that folder is denied under its real name too. This also holds for any other top-level link
+whose name starts with a dot, if the folder it leads to holds one of the files above. While such a
+folder exists, `git_status` and `git_log` are unavailable, as under a read whitelist, `git_diff` and
+`git_stage` refuse a folder that contains it, and moving a note or attachment does not update links
+in it. Two limits: a link to the vault root itself is ignored, and a link placed deeper (for example
+`.obsidian/plugins` pointing at an ordinary folder) does not protect its target, so keep such a
+folder out of `readPaths`.
+
 ### Bookmarks and workspaces {#bookmarks-and-workspaces}
 
 `.obsidian/bookmarks.json` and `.obsidian/workspaces.json` are denied with the rest of `.obsidian`.
@@ -58,7 +84,7 @@ and `git_stage` refuse them.
 as well. An entity's own projection note is `<memory folder>/<type>/<name>.md` (default folder
 `memory`), and that note renders the same observations and `[[links]]` the tools return, so an
 entity is readable exactly when `read_note` could read that note: the same check `read_note` runs,
-not a copy of it. That is the hard-denied roots (`.obsidian`, `.git`, `.trash`), `readPaths`,
+not a copy of it. That is the hard-denied folders (`.obsidian`, `.git`, `.trash`, renamed config folders), `readPaths`,
 `strictReadDefault`, any rule-scopes on its path, symlink resolution (the real path is what the ACL
 sees, so a memory folder reached through a symlink into an unreadable directory hides its entities)
 and the hard-link refusal. A path that cannot be resolved (an invalid or `..` path) fails closed,
@@ -117,7 +143,7 @@ memory. Add `memory/**` (or your configured `memory.folder`) to `readPaths`; `re
 capture's content becomes the body of the note it is committed to, and its `target_path_hint` and
 `committed_path` name that note, so a capture is visible exactly when `read_note` could read every
 note it names, by the same check `read_note` runs on the vault's bound root: the hard-denied roots
-(`.obsidian`, `.git`, `.trash`), `readPaths`, `strictReadDefault`, any rule-scopes on those paths,
+(`.obsidian`, `.git`, `.trash`, renamed config folders), `readPaths`, `strictReadDefault`, any rule-scopes on those paths,
 symlink resolution (a hint that names `pub/link/note.md` is judged by where `link` points) and the
 hard-link refusal, evaluated against the ACL of the vault you asked about. A path that does not
 exist yet (an unmaterialized hint) is resolved through its parent directory, and one that cannot be
