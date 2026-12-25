@@ -76,10 +76,16 @@ export class RewriteScan {
    *  can read it, and never with the reader's own message or details (they carry absolute paths).
    *  `record: false` skips such a note instead and only counts it (`unreadableSkipped`):
    *  bulk_move_notes does this for a note that is not one of its moves, so one unreadable bystander
-   *  does not fail the other rows, and reports that its links were not updated. */
-  read(abs: string, rel: string, record = true): { raw: string; hash: string } | null {
+   *  does not fail the other rows, and reports that its links were not updated. `reader` replaces
+   *  readNote for a file that needs a stricter read. */
+  read(
+    abs: string,
+    rel: string,
+    record = true,
+    reader: typeof readNote = readNote,
+  ): { raw: string; hash: string } | null {
     try {
-      return readNote(abs);
+      return reader(abs);
     } catch (e) {
       if (isVanished(e)) return null;
       if (!record) {
