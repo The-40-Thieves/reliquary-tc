@@ -67,9 +67,11 @@ import { createModeConflictError, overwriteModeMissingError } from "../../vault/
 import { defineTool } from "../m1/define";
 import { immutableSkipShape, schemaSkipShape } from "../scan-warnings";
 import {
+  assertPlanMovesRows,
   type MoveRow,
   markWouldBlock,
   planMoves,
+  plannedSource,
   preflightRewrites,
   unreadableOut,
 } from "./bulk-move-plan";
@@ -414,13 +416,14 @@ export function buildBulkTools(deps: M6Deps): ToolDefinition[] {
             const fromEx = noteExists(resolveVaultPath(v.root, fromRel));
             if (!fromEx.exists || fromEx.type === "folder")
               throw err.noteNotFound("source note not found", { path: fromRel });
+            const source = plannedSource(v.root, fromRel, toRel);
             const toEx = noteExists(resolveVaultPath(v.root, toRel));
             if (toEx.exists && toEx.type === "folder")
               throw err.invalidInput("destination is a folder", { path: toRel });
             const destExists = toEx.exists;
             if (destExists && !input.overwrite)
               throw err.noteExists("destination already exists; set overwrite", { path: toRel });
-            return { from: m.from, to: m.to, fromRel, toRel, destExists, ok: true };
+            return { from: m.from, to: m.to, fromRel: source, toRel, destExists, ok: true };
           } catch (e) {
             const error = bulkItemError(e);
             return { from: m.from, to: m.to, ok: false, error };
@@ -482,8 +485,8 @@ export function buildBulkTools(deps: M6Deps): ToolDefinition[] {
         // the canonical identity (read_note's decision), not the walked display path.
         const visible = memoizedReadableResolved(ctx.acl, v.root, ctx.grantedScopes);
         const skips = new ImmutableRewriteSkips(ctx.acl, v.root, ctx.grantedScopes);
-        const plan = (defense: VaultMemoryDefenseConfig, metrics: MetricsRecorder | undefined) =>
-          planMoves({
+        const plan = (defense: VaultMemoryDefenseConfig, metrics: MetricsRecorder | undefined) => {
+          const planned = planMoves({
             root: v.root,
             moveMap,
             // the vault as it is NOW: a re-plan must see a note added since the last one
@@ -496,6 +499,9 @@ export function buildBulkTools(deps: M6Deps): ToolDefinition[] {
             mayRead: (rel) => callerMayReadNote(ctx, v.root, rel),
             skips,
           });
+          assertPlanMovesRows(rows, planned.moved);
+          return planned;
+        };
 
         if (input.dry_run) {
           // The same plan the real run commits, minus the memoryDefense scan (a preview, not a write).

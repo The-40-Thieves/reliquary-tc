@@ -1,5 +1,6 @@
 // bulk_move_notes' PLAN: every note a batch of moves rewrites, proven and scanned, before anything
 // moves. Split out of bulk-tools.ts so that file stays under the line ceiling; see planMoves.
+import { isUtf8 } from "node:buffer";
 import { existsSync } from "node:fs";
 import {
   err,
@@ -11,8 +12,34 @@ import { enforceMemoryDefenseOnNoteWrite } from "../../util/memory-defense";
 import type { ImmutableRewriteSkips } from "../../vault/acl-path";
 import { buildVaultIndex, resolveTarget, type VaultIndex } from "../../vault/links";
 import { type PlannedRewrite, plannedRewrite, RewriteScan } from "../../vault/move-plan";
-import { resolveVaultPath } from "../../vault/paths";
+import { readFileChecked } from "../../vault/note-read-io";
+import { resolveVaultPath, resolveVaultPathChecked } from "../../vault/paths";
 import { noteWriteOrigin, preflightNoteWrite } from "../../vault/write-gate";
+
+const isMarkdown = (p: string): boolean => /\.md$/i.test(p);
+
+const foldPath = (p: string): string => p.normalize("NFC").toLowerCase();
+
+/** The path the plan knows an existing source by. On a case-insensitive disk `Dir/A.md` opens
+ *  `dir/a.md`, the only spelling the vault walk lists; a symlinked path stays as given. Refuses a
+ *  source that is not UTF-8: the move writes it back as text, which would replace its bytes. */
+export function plannedSource(root: string, fromRel: string, toRel: string): string {
+  const onDisk = resolveVaultPathChecked(root, fromRel).aclRel;
+  const rel = foldPath(onDisk) === foldPath(fromRel) ? onDisk : fromRel;
+  if (rel === toRel) throw err.invalidInput("from and to are identical", { path: fromRel });
+  let bytes: Buffer;
+  try {
+    bytes = readFileChecked(resolveVaultPath(root, rel));
+  } catch {
+    return rel; // the plan reads it again and refuses with the reason
+  }
+  if (!isUtf8(bytes))
+    throw err.invalidInput(
+      "source is not UTF-8 text, so moving it as a note would change its bytes; use move_attachment for an attachment",
+      { path: fromRel },
+    );
+  return rel;
+}
 
 function basenameNoExt(p: string): string {
   const b = p.includes("/") ? p.slice(p.lastIndexOf("/") + 1) : p;
@@ -57,7 +84,8 @@ export interface MovesPlan {
  * each changed link re-parsed (RewriteScan), memoryDefense-scanned, and carrying its pre-image. The
  * real run commits exactly this plan (one write batch that also creates the moved notes), so it is
  * not recomputed after anything has moved; dry_run reads the same plan for its prediction. The
- * post-move paths are `prePaths` with each source mapped to its destination, and a destination
+ * post-move paths are `prePaths` (plus any source the walk does not list: another extension, or a
+ * note in a dot-folder) with each source mapped to its destination, and a destination
  * being overwritten counted once (`replacing`), so a basename that is unique after the move gets
  * its bare link.
  */
@@ -80,7 +108,9 @@ export function planMoves(args: {
   mayRead: (relPath: string) => boolean;
   skips: ImmutableRewriteSkips;
 }): MovesPlan {
-  const { root, moveMap, prePaths, replacing, defense, metrics, visible, mayRead, skips } = args;
+  const { root, moveMap, replacing, defense, metrics, visible, mayRead, skips } = args;
+  const walked = new Set(args.prePaths);
+  const prePaths = [...args.prePaths, ...[...moveMap.keys()].filter((p) => !walked.has(p))];
   const oldIndex = buildVaultIndex(prePaths);
   const postPaths = [
     ...new Set(prePaths.filter((p) => !replacing.has(p)).map((p) => moveMap.get(p) ?? p)),
@@ -110,20 +140,25 @@ export function planMoves(args: {
     }
     const { raw, hash } = note;
     const inThisNote = new Map<string, number>();
-    const rewrite = args.updateBacklinks
-      ? scan.note(
-          raw,
-          (target) => {
-            const r = resolveTarget(oldIndex, target);
-            if (!r.resolved || r.target_path === undefined) return null;
-            const to = moveMap.get(r.target_path);
-            if (to === undefined) return null;
-            inThisNote.set(r.target_path, (inThisNote.get(r.target_path) ?? 0) + 1);
-            return newTargetFor(to, postIndex);
-          },
-          p,
-        )
-      : null;
+    // Only a note's links are rewritten: a canvas that moves keeps its text.
+    const hasLinks = isMarkdown(p) || (toRel !== undefined && isMarkdown(toRel));
+    const rewrite =
+      args.updateBacklinks && hasLinks
+        ? scan.note(
+            raw,
+            (target) => {
+              const r = resolveTarget(oldIndex, target);
+              if (!r.resolved || r.target_path === undefined) return null;
+              // A bare name shared with a source in a dot-folder means the note the walk lists.
+              const from = r.candidates?.find((c) => walked.has(c)) ?? r.target_path;
+              const to = moveMap.get(from);
+              if (to === undefined) return null;
+              inThisNote.set(from, (inThisNote.get(from) ?? 0) + 1);
+              return newTargetFor(to, postIndex);
+            },
+            p,
+          )
+        : null;
     const rewritten = rewrite !== null && rewrite.count > 0 ? rewrite : null;
     if (rewritten) {
       if (visible(p)) {
@@ -164,6 +199,14 @@ export interface MoveRow {
   ok: boolean;
   error?: ReturnType<ReliquaryTcError["toJSON"]>;
   would_block?: ReturnType<ReliquaryTcError["toJSON"]>;
+}
+
+/** Refuses a plan that does not move every row still reported `ok`. It runs on every plan, before a
+ *  dry run reports it or a real run commits it, so no row says `ok` for a file that stays put. */
+export function assertPlanMovesRows(rows: readonly MoveRow[], moved: readonly PlannedMove[]): void {
+  const planned = new Set(moved.map((m) => m.fromRel));
+  if (rows.some((r) => r.ok && (r.fromRel === undefined || !planned.has(r.fromRel))))
+    throw err.internalError("the move plan left out a source it had accepted. Nothing was moved");
 }
 
 /** dry_run's write-gate verdict per row, with nothing written: each planned move the gate would refuse
