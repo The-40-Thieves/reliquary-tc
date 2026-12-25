@@ -5,24 +5,28 @@ import {
   chmodSync,
   existsSync,
   mkdirSync,
+  readFileSync,
   renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ToolResult } from "@the-40-thieves/reliquary-tc-shared";
 import { afterEach, describe, expect, it } from "vitest";
 import { makeIndexReadable } from "../src/acl";
+import { idempotencyAuthorization } from "../src/mcp/registry/idempotency-authorization";
 import { canReadResourceUri } from "../src/mcp/resources";
 import { buildAcls, buildLiveAcls } from "../src/runtime/acl-build";
 import { registerM3Tools } from "../src/tools/m3";
-import { evaluatePathAcl } from "../src/vault/acl-path";
-import { readableRel } from "../src/vault/acl-read-filter";
-import { SNAPSHOT_MAX_AGE_MS } from "../src/vault/control-folders";
+import { defaultDeniedUnderEitherName, evaluatePathAcl } from "../src/vault/acl-path";
+import { readableRel, readEnumerationUnrestricted } from "../src/vault/acl-read-filter";
+import { controlFoldersOf, SNAPSHOT_MAX_AGE_MS } from "../src/vault/control-folders";
 import { VaultRegistry } from "../src/vault/registry";
 import { stageSandbox } from "../src/workspace/rerun";
 import { makeTestVault, type TestVault, type TestVaultOptions } from "./m1-helpers";
+import { makeM4Vault } from "./m4-helpers";
 
 const PLUGIN_DATA = "plugins/p/data.json";
 const WORK = `.obsidian-work/${PLUGIN_DATA}`;
@@ -111,6 +115,8 @@ describe("which dot-folders count as a config folder", () => {
     "core-plugins.json",
     "appearance.json",
     "workspace.json",
+    "bookmarks.json",
+    "workspaces.json",
     "plugins/p/manifest.json",
     "plugins/p/data.json",
   ])("one holding %s does", (marker) => {
@@ -178,6 +184,35 @@ describe("which dot-folders count as a config folder", () => {
     expect(verdicts(`.raw/${rest}`)).toEqual(expected);
   });
 
+  // write_note creates missing parents, so a folder is something a caller could put there.
+  it.each(["app.json", "plugins/p/data.json"])("a folder named %s is no marker", async (name) => {
+    open({ files: { ".raw/a.md": "x", "cfg/a.md": "x" } });
+    symlinkSync(join(v.root, "cfg"), join(v.root, ".work"), "junction");
+    for (const folder of [".raw", "cfg"])
+      expect(await call("write_note", { path: `${folder}/${name}/n.md`, content: "x" })).toBe(
+        "ALLOWED",
+      );
+    await nextLook();
+    for (const p of [".raw/a.md", "cfg/a.md"]) expect(verdicts(p)).toEqual(ALLOWED);
+  });
+
+  it("denies every path while a root that exists has never been listed", () => {
+    const folders = controlFoldersOf("not\0listable");
+    expect([folders.covers("a.md"), folders.covers(".any/x.md")]).toEqual([true, true]);
+    expect(folders.names()).not.toEqual(controlFoldersOf(join(tmpdir(), "no-such-vault")).names());
+  });
+
+  it("keeps the target of a link protected when the vault root goes away", async () => {
+    open({ files: { "late/settings/a.md": "x" } });
+    const root = join(v.root, "late");
+    symlinkSync(join(root, "settings"), join(root, ".obsidian"), "junction");
+    const folders = controlFoldersOf(root);
+    expect(folders.covers("settings/a.md")).toBe(true);
+    renameSync(root, join(v.root, "elsewhere"));
+    await nextLook();
+    expect([folders.covers("settings/a.md"), folders.covers("b.md")]).toEqual([true, false]);
+  });
+
   it("denies every dot-folder when the vault root cannot be listed", () => {
     open();
     const gone = buildAcls(OPEN, [{ id: "g", path: join(v.root, "missing") }]).aclByVault.get("g");
@@ -204,13 +239,17 @@ describe("a config folder that is a link to an ordinary folder of the vault", ()
     expect(await call("read_note", { path: `.obsidian/${PLUGIN_DATA}` })).toBe("acl_denied");
   });
 
-  it.skipIf(cannotHideListing)("does so when the vault root cannot be listed", () => {
-    open({ files: { "settings/a.md": "x" } });
-    link(".obsidian", "settings");
+  it.skipIf(cannotHideListing)("does so when the vault root cannot be listed", async () => {
+    open({ files: { "settings/app.json": "{}", "b.md": "x" } });
+    link(".work", "settings");
+    expect(verdicts("b.md")).toEqual(ALLOWED);
+    await nextLook();
     chmodSync(v.root, 0o311);
     try {
       expect(verdicts("settings/a.md")).toEqual(DENIED);
       expect(verdicts(".any/a.md")).toEqual(DENIED);
+      expect(verdicts("b.md")).toEqual(ALLOWED);
+      expect(controlFoldersOf(v.root).covers("b.md")).toBe(true);
     } finally {
       chmodSync(v.root, 0o755);
     }
@@ -238,6 +277,29 @@ describe("a config folder that is a link to an ordinary folder of the vault", ()
     expect(verdicts("deep/other.md")).toEqual(ALLOWED);
   });
 
+  it("is not rewritten when a move updates the links to the moved file", async () => {
+    const body = "[[a]] ![[pic.png]]";
+    open({ files: { "settings/n.md": body, "b.md": body, "a.md": "x", "pic.png": "png" } });
+    link(".obsidian", "settings");
+    const moves = [
+      ["move_note", { from: "a.md", to: "moved.md" }],
+      ["move_attachment", { from: "pic.png", to: "moved.png" }],
+    ] as const;
+    for (const [tool, args] of moves) expect(await call(tool, { ...args })).toBe("ALLOWED");
+    expect(readFileSync(join(v.root, "b.md"), "utf8")).toBe("[[moved]] ![[moved.png]]");
+    expect(readFileSync(join(v.root, "settings/n.md"), "utf8")).toBe(body);
+  });
+
+  // The folder can still have rows in the index from before it was linked, so nothing may treat
+  // the caller as one that reads the whole vault. A dot-folder never had any.
+  it("makes the caller a restricted reader, which a renamed folder does not", async () => {
+    open({ files: { "settings/a.md": "x", ".work/app.json": "{}" } });
+    expect(readEnumerationUnrestricted(v.acl, ["*"])).toBe(true);
+    link(".obsidian", "settings");
+    await nextLook();
+    expect(readEnumerationUnrestricted(v.acl, ["*"])).toBe(false);
+  });
+
   it("does not deny the whole vault for a link to its root", () => {
     open();
     link(".obsidian", ".");
@@ -262,6 +324,57 @@ describe("cached answers", () => {
     renameSync(join(v.root, ".later/app.json"), join(v.root, ".later/other.json"));
     await nextLook();
     expect(v.acl.fingerprint(["read:notes"])).toBe(before);
+  });
+});
+
+describe("git tools, which hand a path to git as it is", () => {
+  // Git takes a folder as everything below it, so a readable parent would include the protected one.
+  it.each([
+    ["git_diff", "POST /obsidian-tc/v1/git/diff", { diff: "+x" }, (path: string) => ({ path })],
+    [
+      "git_stage",
+      "POST /obsidian-tc/v1/git/stage",
+      { staged: 1 },
+      (path: string) => ({ paths: ["a.md", path] }),
+    ],
+  ])("%s refuses a folder that holds a protected one", async (tool, route, result, input) => {
+    const m = makeM4Vault({
+      files: { "docs/cfg/a.md": "x", "docs/b.md": "x", "other/c.md": "x", "a.md": "x" },
+      installed: ["git"],
+      routes: { [route]: { body: { ok: true, result } } },
+    });
+    try {
+      symlinkSync(join(m.root, "docs/cfg"), join(m.root, ".obsidian"), "junction");
+      const acl = buildAcls(OPEN, [{ id: "test", path: m.root }]).aclByVault.get("test");
+      const run = async (path: string) =>
+        outcome(await m.call(tool, { vault: "test", ...input(path) }, { acl }));
+      expect(await run("docs")).toBe("acl_denied");
+      expect(await run("DOCS/")).toBe("acl_denied");
+      expect(await run("docs/cfg")).toBe("acl_denied");
+      expect(await run("docs/b.md")).toBe("ALLOWED");
+      expect(await run("other")).toBe("ALLOWED");
+    } finally {
+      m.cleanup();
+    }
+  });
+});
+
+describe("a retry with an idempotency key", () => {
+  it("still matches its first call after a config folder appears", async () => {
+    open({ files: { ".later/a.md": "x" } });
+    const before = idempotencyAuthorization(v.ctx());
+    v.write(".later/app.json", "{}");
+    await nextLook();
+    expect(verdicts(".later/a.md")).toEqual(DENIED);
+    expect(idempotencyAuthorization(v.ctx())).toBe(before);
+  });
+});
+
+describe("a protected name that cannot be resolved", () => {
+  it("is denied by its name, not reported as a bad path", () => {
+    open();
+    symlinkSync(tmpdir(), join(v.root, ".obsidian"), "junction");
+    expect(defaultDeniedUnderEitherName(v.root, ".obsidian/x.png")).toBe(true);
   });
 });
 
