@@ -1,9 +1,8 @@
 // Starting the board host (caravanserai design 0004, sections 1 to 6). The board package's host,
-// wake stream and home record need Bun (bun:sqlite, Bun's WebSocket upgrade), and their type
-// declarations pull Bun's globals into whatever program imports them. So they are loaded here by a
-// specifier the compiler does not follow, behind the small local interfaces below, and only when
-// `boards` is configured: a Node server never loads them, and refuses a `boards` config instead.
-import { existsSync, readFileSync } from "node:fs";
+// wake stream and home record need Bun (bun:sqlite, Bun's WebSocket upgrade), so ./board-package.js
+// is loaded only when `boards` is configured: a Node server never loads it, and refuses a `boards`
+// config instead.
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Policy } from "@the-40-thieves/caravanserai-core/board";
 import { standalonePolicy } from "@the-40-thieves/caravanserai-standalone/policy";
@@ -16,78 +15,8 @@ import { boardsResource } from "../auth/resource-set";
 import type { TokenVerifier } from "../auth/verifier";
 import type { Database } from "../db/types";
 import { type BoardAccess, boardEdges, personaBoardAccess } from "./access";
-import { type BoardRoutesOptions, boardRoutes } from "./routes";
-
-type RouteHost = BoardRoutesOptions["host"];
-
-/** The parts of the board package's BoardHost this server uses. */
-interface Host extends RouteHost {
-  has(board: string): boolean;
-  create(id?: string): Promise<{ board: string; key: string }>;
-  /** Every wake event of every board; returns the unsubscribe. */
-  subscribe(listener: (event: { board: string; recipient: string }) => void): () => void;
-  /** Moving a board between homes (design 0004 section 6), as the board package does it. */
-  move(
-    board: string,
-    locator: string,
-    to?: string,
-  ): Promise<{ export: string; record: string; sealedSeed?: string }>;
-  prepareImport(board: string): Promise<string>;
-  import(
-    board: string,
-    exportText: string,
-    locator: string,
-    sealedSeed?: string,
-  ): Promise<{ board: string; key: string; record: string }>;
-  releaseKey(board: string): Promise<void>;
-  close(): Promise<void>;
-}
-
-interface HostModule {
-  BoardHost: {
-    start(options: {
-      dir: string;
-      wasm: Uint8Array;
-      policy: (board: string) => Policy;
-      keys?: BoardKeyStore;
-      locator: (board: string) => string;
-      onError?: (error: unknown, context: { board: string; during: string }) => void;
-      warn?: (message: string, context: { board: string }) => void;
-    }): Promise<Host>;
-  };
-  /** What a key store's `load` throws for a key a crash left half written. */
-  PartialKey: new (
-    message: string,
-    options?: ErrorOptions,
-  ) => Error;
-}
-interface WakeModule {
-  wakeHandler: (options: {
-    host: Host;
-    /** The caller, whose stream closes at `expiresAt`, or undefined to refuse the token. */
-    authenticate: (
-      token: string,
-      board: string,
-    ) => Promise<{ agent: string; expiresAt?: number } | undefined>;
-    onError?: (error: unknown, during: string) => void;
-  }) => {
-    fetch: (req: Request, server: unknown) => Promise<Response | null | undefined>;
-    websocket: unknown;
-  };
-}
-interface HomeModule {
-  homeHandler: (host: Host) => (req: Request) => Promise<Response | undefined>;
-}
-interface WasmModule {
-  wasmUrl: URL;
-}
-
-const CORE = "@the-40-thieves/caravanserai-core";
-/** Load a Bun-only module of the board package. The specifier is a value, not a literal, so the
- *  compiler never reads its declarations (see the header). */
-const load = <T>(subpath: string): Promise<T> =>
-  // eslint-disable-next-line no-unsanitized/method -- CORE and a fixed subpath from this module, never input; non-literal so tsc skips the Bun-only declarations.
-  import(`${CORE}/${subpath}`) as Promise<T>;
+import type { Host } from "./board-package.js";
+import { boardRoutes } from "./routes";
 
 /** True under the Bun runtime, the only one the board host runs on. */
 export const onBun = (): boolean => typeof (globalThis as { Bun?: unknown }).Bun !== "undefined";
@@ -114,18 +43,14 @@ export interface OpenBoardHostOptions {
 /** Start a board host over `dir` with its routes. Bun only. */
 export async function openBoardHost(o: OpenBoardHostOptions): Promise<StartedBoards> {
   if (!onBun()) throw new Error("coordination boards need the Bun runtime");
-  const [{ BoardHost, PartialKey }, { wakeHandler }, { homeHandler }, { wasmUrl }] =
-    await Promise.all([
-      load<HostModule>("host"),
-      load<WakeModule>("wake"),
-      load<HomeModule>("home"),
-      load<WasmModule>("wasm"),
-    ]);
+  // This exact specifier: the npm build leaves it alone and builds the module beside dist/cli.js.
+  const { BoardHost, PartialKey, wakeHandler, homeHandler, readBoardWasm } = await import(
+    "./board-package.js"
+  );
   const report = (during: string) => (error: unknown) => o.onError?.(error, during);
   const host = await BoardHost.start({
     dir: o.dir,
-    // eslint-disable-next-line security/detect-non-literal-fs-filename -- the board package's own release build, next to its module.
-    wasm: readFileSync(wasmUrl),
+    wasm: readBoardWasm(),
     policy: o.policy,
     ...(o.keys ? { keys: hostKeyStore(o.keys, PartialKey) } : {}),
     locator: o.locator,

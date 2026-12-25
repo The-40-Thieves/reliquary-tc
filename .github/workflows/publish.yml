@@ -1014,6 +1014,8 @@ jobs:
             [ -f "$tmp/cache/$db" ] || { echo "::error::$db was not provisioned"; exit 1; }
           done
           echo "ok: $bin reports $want, reaches stdio-ready, and provisions both chains"
+          # The board host loads only when `boards` is configured, so nothing above touches it.
+          node scripts/boards-boot-smoke.mjs "$bin"
       # scripts/build-binary.ts writes the licence file beside the binary (the project's licence
       # and notice plus the text for every package bundled into this target) and fails when it
       # cannot complete it. Asserted as its own step so the two cross-compiled rows, which skip

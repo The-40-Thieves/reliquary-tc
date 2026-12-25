@@ -18,7 +18,7 @@
     "NOTICE"
   ],
   "scripts": {
-    "build": "bun build ./src/index.ts ./src/cli.ts --outdir ./dist --target node --external better-sqlite3 --external @the-40-thieves/reliquary-tc-reranker-local --external @the-40-thieves/reliquary-tc-embedder-local --external @redis/client --minify --sourcemap=linked && bun scripts/copy-assets.mjs",
+    "build": "bun build ./src/index.ts ./src/cli.ts --outdir ./dist --target node --external better-sqlite3 --external @the-40-thieves/reliquary-tc-reranker-local --external @the-40-thieves/reliquary-tc-embedder-local --external @redis/client --external \"*/board-package.js\" --minify --sourcemap=linked && bun build ./src/boards/board-package.js --outdir ./dist --target bun --minify --sourcemap=linked && bun scripts/copy-assets.mjs",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.bun-smoke.json && tsc -p tsconfig.eval.json",
     "test": "vitest run",
     "bench": "vitest bench --run --config vitest.bench.config.ts",
