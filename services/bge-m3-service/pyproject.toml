@@ -17,11 +17,12 @@ dependencies = [
     "pydantic>=2.13",
     "FlagEmbedding>=1.4",
     "torch>=2.3",
-    # Held at <2 because transformers 5.x (which FlagEmbedding and sentence-transformers resolve
-    # to) itself requires huggingface-hub<2: `uv pip compile` with huggingface-hub>=2 is
-    # unsatisfiable as of transformers 5.19. Lift this when transformers allows hub 2.
-    "huggingface-hub>=1,<2",
+    # The range transformers 5.25 itself requires.
+    "huggingface-hub>=2.4,<3",
     "sentence-transformers>=5",
+    # Not imported here: FlagEmbedding and sentence-transformers bring it in, and both accept
+    # versions that GHSA-p9cj-vqc4-6qf6 affects (fixed in 5.25). The floor keeps those out.
+    "transformers>=5.25,<6",
     "numpy>=2",
 ]
 

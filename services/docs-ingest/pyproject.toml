@@ -21,7 +21,10 @@ dependencies = [
 # dependency of langextract itself -- pull it in via langextract's own `openai` extra so the
 # provider that talks to an OpenAI-compatible gateway such as LiteLLM actually has a client.
 # pillow>=13: 12.x carries nine advisories fixed in 13.0.0; the docling family now allows pillow<14.
-parse = ["docling>=2", "pillow>=13"]
+# rapidocr + onnxruntime: scanned pages are read with the ONNX models packaged inside rapidocr, so
+# OCR downloads nothing at run time (see _ocr_options in pipeline.py). The floors are the ones
+# docling itself sets for this pair on Python 3.14.
+parse = ["docling>=2", "pillow>=13", "rapidocr>=3.9.1", "onnxruntime>=1.24.1"]
 extract = ["langextract[openai]>=1.5"]
 test = ["pytest>=8"]
 
