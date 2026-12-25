@@ -1126,6 +1126,30 @@
       "note": "Case probe file, created and removed inside the vault root. The guard call is in the same function."
     },
     {
+      "file": "packages/server/src/vault/control-folders.ts",
+      "function": "denyInCopy",
+      "call": "fs.mkdirSync",
+      "count": 1,
+      "class": "temp",
+      "note": "Session rerun sandbox under the OS temp directory: marks the folders the staged vault copy left out as protected. Its only caller is stageSandbox. A marked config must also disable the session_rerun tool, and the rerun command is refused."
+    },
+    {
+      "file": "packages/server/src/vault/control-folders.ts",
+      "function": "denyInCopy",
+      "call": "fs.symlinkSync",
+      "count": 1,
+      "class": "temp",
+      "note": "Session rerun sandbox under the OS temp directory: marks the folders the staged vault copy left out as protected. Its only caller is stageSandbox. A marked config must also disable the session_rerun tool, and the rerun command is refused."
+    },
+    {
+      "file": "packages/server/src/vault/control-folders.ts",
+      "function": "denyInCopy",
+      "call": "fs.writeFileSync",
+      "count": 1,
+      "class": "temp",
+      "note": "Session rerun sandbox under the OS temp directory: marks the folders the staged vault copy left out as protected. Its only caller is stageSandbox. A marked config must also disable the session_rerun tool, and the rerun command is refused."
+    },
+    {
       "file": "packages/server/src/vault/ensure-root.ts",
       "function": "ensureEnvVaultRoot",
       "call": "fs.mkdirSync",
