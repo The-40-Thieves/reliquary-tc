@@ -10,35 +10,133 @@ import {
 import type { MetricsRecorder } from "../../metrics/registry";
 import { enforceMemoryDefenseOnNoteWrite } from "../../util/memory-defense";
 import type { ImmutableRewriteSkips } from "../../vault/acl-path";
+import { pathCaseFolding } from "../../vault/case-sensitivity";
 import { buildVaultIndex, resolveTarget, type VaultIndex } from "../../vault/links";
 import { type PlannedRewrite, plannedRewrite, RewriteScan } from "../../vault/move-plan";
 import { readFileChecked } from "../../vault/note-read-io";
-import { resolveVaultPath, resolveVaultPathChecked } from "../../vault/paths";
+import { resolveVaultPath, resolveVaultPathChecked, walkVault } from "../../vault/paths";
 import { noteWriteOrigin, preflightNoteWrite } from "../../vault/write-gate";
 
 const isMarkdown = (p: string): boolean => /\.md$/i.test(p);
 
 const foldPath = (p: string): string => p.normalize("NFC").toLowerCase();
 
-/** The path the plan knows an existing source by. On a case-insensitive disk `Dir/A.md` opens
- *  `dir/a.md`, the only spelling the vault walk lists; a symlinked path stays as given. Refuses a
- *  source that is not UTF-8: the move writes it back as text, which would replace its bytes. */
+/** `rel` as the disk names it: its stored case, and the real folder behind a configured alias. The
+ *  part of a path that does not exist yet stays as given. */
+export const diskPath = (root: string, rel: string): string =>
+  resolveVaultPathChecked(root, rel).aclRel;
+
+/** Reads a source under the name the caller gave, which refuses a symlink, and returns the name the
+ *  vault walk lists it by. Refuses a source that is not UTF-8: the move writes it back as text,
+ *  which would replace its bytes. */
 export function plannedSource(root: string, fromRel: string, toRel: string): string {
-  const onDisk = resolveVaultPathChecked(root, fromRel).aclRel;
-  const rel = foldPath(onDisk) === foldPath(fromRel) ? onDisk : fromRel;
-  if (rel === toRel) throw err.invalidInput("from and to are identical", { path: fromRel });
-  let bytes: Buffer;
-  try {
-    bytes = readFileChecked(resolveVaultPath(root, rel));
-  } catch {
-    return rel; // the plan reads it again and refuses with the reason
-  }
-  if (!isUtf8(bytes))
+  if (!isUtf8(readFileChecked(resolveVaultPath(root, fromRel))))
     throw err.invalidInput(
       "source is not UTF-8 text, so moving it as a note would change its bytes; use move_attachment for an attachment",
       { path: fromRel },
     );
-  return rel;
+  const source = diskPath(root, fromRel);
+  if (source === diskPath(root, toRel))
+    throw err.invalidInput("from and to name the same file on this disk", { path: fromRel });
+  return source;
+}
+
+/** Whether the folder that holds (or will hold) `rel` treats names differing only by case as one. */
+function foldsCase(root: string, rel: string): boolean {
+  const segments = rel.split("/");
+  for (let n = segments.length; n > 0; n--) {
+    const folds = pathCaseFolding(root, segments.slice(0, n).join("/"));
+    if (folds !== null) return folds;
+  }
+  return false;
+}
+
+/** A key per disk path that is equal exactly when two paths are one file. The disk is asked only
+ *  about paths that differ by nothing but case. */
+function fileKeys(root: string, paths: readonly string[]): (path: string) => string {
+  const spellings = new Map<string, Set<string>>();
+  for (const p of paths) {
+    const folded = foldPath(p);
+    spellings.set(folded, (spellings.get(folded) ?? new Set()).add(p));
+  }
+  return (p) => {
+    const folded = foldPath(p);
+    return (spellings.get(folded)?.size ?? 0) > 1 && foldsCase(root, p) ? folded : p;
+  };
+}
+
+/** In-batch hazards the per-row pass cannot see: a destination claimed by two moves (the 2nd clobbers
+ *  the 1st, whose source is already gone: permanent loss) and chained moves (a destination that is
+ *  also a source), which corrupt order-dependently. Refuses the offending rows, so dry_run and the
+ *  real run share outcomes (the all-or-nothing contract). */
+export function refuseCollidingRows(root: string, rows: MoveRow[]): void {
+  const live = rows.flatMap((row, i) =>
+    row.ok && row.fromRel && row.toRel && row.toDisk
+      ? [{ row, i, from: row.fromRel, to: row.toDisk }]
+      : [],
+  );
+  const key = fileKeys(
+    root,
+    live.flatMap((m) => [m.from, m.to]),
+  );
+  const destinations = new Set(live.map((m) => key(m.to)));
+  const sourceRows = new Map<string, number[]>();
+  for (const m of live) {
+    const from = key(m.from);
+    sourceRows.set(from, [...(sourceRows.get(from) ?? []), m.i]);
+  }
+  const claimed = new Set<string>();
+  for (const { row, i, from, to } of live) {
+    // Two rows naming one source leave the destination ambiguous, so both are refused (the note
+    // moves nowhere), and each names the other.
+    const other = sourceRows.get(key(from))?.find((j) => j !== i);
+    let reason: string | null = null;
+    if (other !== undefined) reason = `source is also claimed by row ${other + 1} of this batch`;
+    else if (sourceRows.has(key(to)))
+      reason = "destination is also a source of another move in this batch (chained move)";
+    else if (destinations.has(key(from)))
+      reason = "source is also a destination of another move in this batch (chained move)";
+    else if (claimed.has(key(to)))
+      reason = "destination already claimed by another move in this batch";
+    if (reason === null) {
+      claimed.add(key(to));
+      continue;
+    }
+    row.ok = false;
+    row.error = err.invalidInput(reason, { from: row.fromRel, to: row.toRel }).toJSON();
+  }
+}
+
+/** Refuses each row whose destination appeared after the rows were validated, and drops it from
+ *  `moveMap`. True when there was one, so the rest are planned again. */
+export function refuseTakenDestinations(
+  root: string,
+  rows: readonly MoveRow[],
+  moveMap: Map<string, string>,
+  overwriting: ReadonlySet<string>,
+): boolean {
+  let taken = false;
+  for (const r of rows) {
+    if (!r.ok || !r.toRel || overwriting.has(r.toRel)) continue;
+    if (!existsSync(resolveVaultPath(root, r.toRel))) continue;
+    taken = true;
+    r.ok = false;
+    r.error = err
+      .noteExists("destination already exists; set overwrite", { path: r.toRel })
+      .toJSON();
+    if (r.fromRel) moveMap.delete(r.fromRel);
+  }
+  return taken;
+}
+
+/** Every path the plan resolves links against, listed as the vault is NOW (a re-plan must see a note
+ *  added since the last one). `notes` are the visible notes, whose links are rewritten. When a move
+ *  takes or makes a file that is not a note, `listed` holds the other visible files too: a link to
+ *  one that stays must not be taken for a link to the one that moves. */
+function vaultPaths(root: string, moveMap: ReadonlyMap<string, string>) {
+  const onlyNotes = [...moveMap].every(([from, to]) => isMarkdown(from) && isMarkdown(to));
+  const listed = walkVault(root, onlyNotes ? { extensions: [".md"] } : {}).map((e) => e.relPath);
+  return { listed, notes: onlyNotes ? listed : listed.filter(isMarkdown) };
 }
 
 function basenameNoExt(p: string): string {
@@ -84,10 +182,9 @@ export interface MovesPlan {
  * each changed link re-parsed (RewriteScan), memoryDefense-scanned, and carrying its pre-image. The
  * real run commits exactly this plan (one write batch that also creates the moved notes), so it is
  * not recomputed after anything has moved; dry_run reads the same plan for its prediction. The
- * post-move paths are `prePaths` (plus any source the walk does not list: another extension, or a
- * note in a dot-folder) with each source mapped to its destination, and a destination
- * being overwritten counted once (`replacing`), so a basename that is unique after the move gets
- * its bare link.
+ * post-move paths are the listed ones (plus any source in a dot-folder) with each source mapped to
+ * its destination, and a destination being overwritten counted once (`replacing`), so a basename
+ * that is unique after the move gets its bare link.
  */
 // ACL carve-out: this rewrites links in EVERY referencing note to keep links valid,
 // including notes outside the caller's write whitelist. Deliberate graph-integrity
@@ -98,7 +195,7 @@ export interface MovesPlan {
 export function planMoves(args: {
   root: string;
   moveMap: Map<string, string>;
-  prePaths: string[];
+  /** The destinations being overwritten, by their name on disk. */
   replacing: ReadonlySet<string>;
   updateBacklinks: boolean;
   defense: VaultMemoryDefenseConfig;
@@ -109,15 +206,16 @@ export function planMoves(args: {
   skips: ImmutableRewriteSkips;
 }): MovesPlan {
   const { root, moveMap, replacing, defense, metrics, visible, mayRead, skips } = args;
-  const walked = new Set(args.prePaths);
-  const prePaths = [...args.prePaths, ...[...moveMap.keys()].filter((p) => !walked.has(p))];
+  const { listed, notes } = vaultPaths(root, moveMap);
+  const visibleFiles = new Set(listed);
+  const prePaths = [...listed, ...[...moveMap.keys()].filter((p) => !visibleFiles.has(p))];
   const oldIndex = buildVaultIndex(prePaths);
   const postPaths = [
     ...new Set(prePaths.filter((p) => !replacing.has(p)).map((p) => moveMap.get(p) ?? p)),
   ];
   const postIndex = buildVaultIndex(postPaths);
   const scanPaths = args.updateBacklinks
-    ? prePaths.filter((p) => !replacing.has(p))
+    ? [...new Set([...notes, ...moveMap.keys()])].filter((p) => !replacing.has(p))
     : [...moveMap.keys()];
 
   const perMove = new Map<string, number>();
@@ -140,17 +238,16 @@ export function planMoves(args: {
     }
     const { raw, hash } = note;
     const inThisNote = new Map<string, number>();
-    // Only a note's links are rewritten: a canvas that moves keeps its text.
-    const hasLinks = isMarkdown(p) || (toRel !== undefined && isMarkdown(toRel));
+    // Only a note holds links: a canvas or a text file keeps its text, whatever it is moved to.
     const rewrite =
-      args.updateBacklinks && hasLinks
+      args.updateBacklinks && isMarkdown(p)
         ? scan.note(
             raw,
             (target) => {
               const r = resolveTarget(oldIndex, target);
               if (!r.resolved || r.target_path === undefined) return null;
               // A bare name shared with a source in a dot-folder means the note the walk lists.
-              const from = r.candidates?.find((c) => walked.has(c)) ?? r.target_path;
+              const from = r.candidates?.find((c) => visibleFiles.has(c)) ?? r.target_path;
               const to = moveMap.get(from);
               if (to === undefined) return null;
               inThisNote.set(from, (inThisNote.get(from) ?? 0) + 1);
@@ -195,6 +292,8 @@ export interface MoveRow {
   to: string;
   fromRel?: string;
   toRel?: string;
+  /** `toRel` as the disk names it (diskPath). `fromRel` already is. */
+  toDisk?: string;
   destExists?: boolean;
   ok: boolean;
   error?: ReturnType<ReliquaryTcError["toJSON"]>;
