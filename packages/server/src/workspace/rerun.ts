@@ -21,11 +21,12 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { grantsScope, type ServerConfig } from "@the-40-thieves/reliquary-tc-shared";
-import { FolderAcl } from "../acl";
+import { FolderAcl, foldPath } from "../acl";
 import { tableExists } from "../db/introspect";
 import { openDatabase } from "../db/open";
 import type { Database } from "../db/types";
 import { READ_ONLY_DENIAL_MESSAGE, type ToolRegistry } from "../mcp/registry";
+import { controlFoldersOf, denyInCopy } from "../vault/control-folders";
 
 import {
   RERUN_TMP_PREFIX,
@@ -470,16 +471,24 @@ function safeDispose(base: string): void {
  * vault refuses would read the same content from the staged copy and feed it to a provider. This
  * copy carries the refusal over instead: a symlink is never followed or recreated (the vault walker
  * skips them the same way), and a regular file with `nlink > 1` is left out, so the sandboxed read
- * of it fails rather than succeeds. Everything else (folders, ordinary files, dot-folders such as
- * `.obsidian`) is copied as before.
+ * of it fails rather than succeeds. Because links are dropped, an ordinary folder that is denied
+ * only as the target of a linked control folder would be readable in the copy, so `omit` leaves it
+ * out. Everything else (folders, ordinary files, dot-folders such as `.obsidian`) is copied as before.
  */
-function copyTreeKeepingIdentity(src: string, dest: string): void {
+function copyTreeKeepingIdentity(
+  src: string,
+  dest: string,
+  omit: readonly string[],
+  prefix = "",
+): void {
   mkdirSync(dest, { recursive: true });
   for (const e of readdirSync(src, { withFileTypes: true })) {
     const from = join(src, e.name);
     const to = join(dest, e.name);
+    const rel = `${prefix}${e.name}`;
+    if (omit.includes(foldPath(rel, true))) continue;
     if (e.isDirectory()) {
-      copyTreeKeepingIdentity(from, to);
+      copyTreeKeepingIdentity(from, to, omit, `${rel}/`);
     } else if (e.isFile()) {
       // lstat, not the dirent alone: the link count is not in a dirent.
       let nlink = 0;
@@ -528,7 +537,9 @@ export async function stageSandbox(
     const root = join(base, "vault");
     const cache = join(base, "cache");
     touchSandboxHeartbeat(base);
-    copyTreeKeepingIdentity(vaultRoot, root);
+    const protectedFolders = controlFoldersOf(vaultRoot).names();
+    copyTreeKeepingIdentity(vaultRoot, root, protectedFolders);
+    denyInCopy(root, protectedFolders);
     touchSandboxHeartbeat(base);
     for (const name of SANDBOX_DBS) {
       const src = join(cacheDir, name);
@@ -544,7 +555,7 @@ export async function stageSandbox(
     const tracesSrc = join(cacheDir, CACHE_TRACE_SUBDIR);
     if (existsSync(tracesSrc)) {
       touchSandboxHeartbeat(base);
-      copyTreeKeepingIdentity(tracesSrc, join(cache, CACHE_TRACE_SUBDIR));
+      copyTreeKeepingIdentity(tracesSrc, join(cache, CACHE_TRACE_SUBDIR), []);
       touchSandboxHeartbeat(base);
     }
     return {

@@ -6,9 +6,14 @@ import {
   type VaultCaseInfo,
   vaultCaseInfo,
 } from "../vault/case-sensitivity";
+import { controlFoldersOf } from "../vault/control-folders";
 import { resolveVaultPathChecked } from "../vault/paths";
 import { immutableGlobsFor, rawFolderOf } from "../vault/raw-folder";
-import { canonicalizeVaultRoot, canonicalizeVaultRootWithStatus } from "../vault/registry";
+import {
+  canonicalizeVaultRoot,
+  canonicalizeVaultRootWithStatus,
+  type VaultRegistry,
+} from "../vault/registry";
 import { foldersShareDirectory, rawFolderPlacement } from "../vault/wiki-folders";
 
 type FolderAclConfig = ConstructorParameters<typeof FolderAcl>[0];
@@ -38,14 +43,6 @@ export interface BuildAclsCaseOptions {
   detectCase?: (root: string) => boolean | null;
 }
 
-/** Whether any decision of this config depends on matching a glob (and so on case). */
-const matchesGlobs = (c: FolderAclConfig): boolean =>
-  c.rules.length > 0 ||
-  c.readPaths !== undefined ||
-  c.writePaths !== undefined ||
-  c.deletePaths !== undefined ||
-  (c.immutablePaths?.length ?? 0) > 0;
-
 export function buildAcls(
   aclConfig: FolderAclConfig,
   vaults: ReadonlyArray<{
@@ -68,10 +65,9 @@ export function buildAcls(
     const raw = rawFolderOf(v.id, v.wiki);
     const protect = v.conventions?.protectSchemaFiles === true;
     // Case behavior is a fact of the vault's OWN filesystem, not of the process platform, and on
-    // NTFS or ext4 casefold of each directory. So a vault with a root gets its own FolderAcl
-    // whenever any glob applies to it, which settles a case-only match by asking the path's own
-    // directories how they treat case; the root ACL (no filesystem to ask) would match it the
-    // platform's way.
+    // NTFS or ext4 casefold of each directory. So a vault with a root always gets its own FolderAcl:
+    // it settles a case-only match by asking the path's own directories how they treat case, and it
+    // knows the vault's own control folders. The root ACL has no filesystem to ask about either.
     const root = v.path === undefined ? undefined : canonicalizeVaultRoot(v.path);
     const info =
       root === undefined && (v.caseSensitive === undefined || v.caseSensitive === "auto")
@@ -85,7 +81,7 @@ export function buildAcls(
     caseByVault.set(v.id, info);
     const differs = info.match.allow !== platform.allow || info.match.rules !== platform.rules;
     if (
-      (root === undefined || !matchesGlobs(aclConfig)) &&
+      root === undefined &&
       v.acl === undefined &&
       v.wiki?.folder === undefined &&
       raw === undefined &&
@@ -120,11 +116,16 @@ export function buildAcls(
     // The caseMatch field rides the config INTO the fingerprint (acl.ts), so two vaults with
     // identical rules but different filesystems never share persisted path sets or cache keys.
     const cased: FolderAclConfig = differs ? { ...cfg, caseMatch: info.match } : cfg;
-    const spelling =
-      root === undefined ? {} : { caseFolding: (rel: string) => pathCaseFolding(root, rel) };
+    const disk =
+      root === undefined
+        ? {}
+        : {
+            caseFolding: (rel: string) => pathCaseFolding(root, rel),
+            controlFolders: controlFoldersOf(root),
+          };
     aclByVault.set(
       v.id,
-      new FolderAcl(protect ? { ...cased, protectSchemaFiles: true } : cased, late, spelling),
+      new FolderAcl(protect ? { ...cased, protectSchemaFiles: true } : cased, late, disk),
     );
   }
   // The root ACL has no vault of its own: the platform default, made explicit when the seam
@@ -134,6 +135,30 @@ export function buildAcls(
       ? new FolderAcl(aclConfig)
       : new FolderAcl({ ...aclConfig, caseMatch: platform });
   return { acl: rootAcl, aclByVault, caseByVault };
+}
+
+/** Keep `aclByVault` complete as add_vault grows the registry: a runtime vault gets the ACL the same
+ *  config entry would, instead of falling back to the root ACL, which knows no vault's folders. */
+export function buildAclsOnRegister(
+  vaultRegistry: Pick<VaultRegistry, "onRegister">,
+  aclConfig: FolderAclConfig,
+  aclByVault: Map<string, FolderAcl>,
+): void {
+  vaultRegistry.onRegister(({ id, root }) => {
+    for (const [vaultId, acl] of buildAcls(aclConfig, [{ id, path: root }]).aclByVault)
+      aclByVault.set(vaultId, acl);
+  });
+}
+
+/** buildAcls for a registry that already exists, kept complete as it grows. */
+export function buildLiveAcls(
+  aclConfig: FolderAclConfig,
+  vaults: Parameters<typeof buildAcls>[1],
+  vaultRegistry: Pick<VaultRegistry, "onRegister">,
+): ReturnType<typeof buildAcls> {
+  const built = buildAcls(aclConfig, vaults);
+  buildAclsOnRegister(vaultRegistry, aclConfig, built.aclByVault);
+  return built;
 }
 
 /** The in-vault directory a symlinked wiki folder really is (`""`: the vault root), so that the

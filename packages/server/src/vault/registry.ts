@@ -131,6 +131,8 @@ export class VaultRegistry {
   /** Note changes seen by the write hooks and the watcher are published here; no listener means a publish does nothing. */
   readonly changes: ResourceChangeBus = createResourceChangeBus();
 
+  private readonly registered: Array<(v: { id: string; root: string }) => void> = [];
+
   constructor(
     vaults: VaultConfigInput[],
     defaultId?: string,
@@ -216,8 +218,15 @@ export class VaultRegistry {
       ...(v.publicUrl ? { publicUrl: v.publicUrl } : {}),
       ...(this.exclusionCacheDir ? { exclusionCacheDir: this.exclusionCacheDir } : {}),
     };
+    // Before the vault can be resolved, so one whose ACL could not be built is never served.
+    for (const listener of this.registered) listener({ id: resolved.id, root });
     this.byId.set(v.id, resolved);
     return resolved;
+  }
+
+  /** Called for each vault `register` adds at runtime, just before it becomes resolvable. */
+  onRegister(listener: (v: { id: string; root: string }) => void): void {
+    this.registered.push(listener);
   }
 
   list(): ResolvedVault[] {

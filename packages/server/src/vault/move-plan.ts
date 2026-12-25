@@ -70,7 +70,8 @@ export class RewriteScan {
 
   constructor(private readonly skips: ImmutableRewriteSkips) {}
 
-  /** Read a note for the plan. A note that vanished mid-pass is null (nothing to rewrite); any
+  /** Read a note for the plan. A note that vanished mid-pass is null (nothing to rewrite), and so is
+   *  one in a protected control folder, which a walk over the vault does not list either; any
    *  other failure (a hard-linked file, an I/O error) is recorded like an unprovable link and the
    *  note is skipped, so it refuses the move through `refuseIfFailed`: named only when the caller
    *  can read it, and never with the reader's own message or details (they carry absolute paths).
@@ -84,6 +85,7 @@ export class RewriteScan {
     record = true,
     reader: typeof readNote = readNote,
   ): { raw: string; hash: string } | null {
+    if (this.skips.isControl(rel)) return null;
     try {
       return reader(abs);
     } catch (e) {

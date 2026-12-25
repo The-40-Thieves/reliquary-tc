@@ -4,13 +4,14 @@
 // DEFINED, every returned item must be attributable to an allowed vault path; an item
 // that cannot be attributed FAILS CLOSED (acl_denied) rather than leaking.
 import { err, grantsAll } from "@the-40-thieves/reliquary-tc-shared";
-import { type FolderAcl, isDefaultDenied } from "../acl";
+import type { FolderAcl } from "../acl";
 import type { AclPath } from "./acl-identity";
 import { callerCanReadVaultPath, pathScopesSatisfied } from "./acl-path";
 import { normalizeVaultPath, type WalkEntry } from "./paths";
 
 /** True when read enumeration is unrestricted FOR THIS CALLER: no ACL, or readPaths undefined and
- *  strictReadDefault off (M0 back-compat), and no path can declare a rule-scope the caller lacks.
+ *  strictReadDefault off (M0 back-compat), and no path can declare a rule-scope the caller lacks,
+ *  and no ordinary folder is protected as the target of a linked control folder.
  *  `grantedScopes` is required (no default) for the reason `readableRel`'s is: a caller that forgets
  *  it must fail to compile, not silently treat a rule-scoped vault as open. Conservative by design —
  *  a caller missing ANY declared scope is "restricted" even if no path it can reach declares it. */
@@ -19,6 +20,7 @@ export function readEnumerationUnrestricted(
   grantedScopes: Iterable<string>,
 ): boolean {
   if (!acl) return true;
+  if (acl.protectsOrdinaryFolder) return false;
   if (acl.declaresPathScopes && !grantsAll(grantedScopes, acl.declaredScopes)) return false;
   if (acl.readPaths === undefined) return acl.strictReadDefault !== true;
   return false;
@@ -168,7 +170,7 @@ export function memoizedReadableResolved(
  */
 export function readableByFolder(acl: FolderAcl | undefined, rel: string): boolean {
   if (!acl) return true;
-  if (isDefaultDenied(rel)) return false;
+  if (acl.defaultDenied(rel)) return false;
   // THE-618: match against the ACL's precompiled read whitelist. This runs per bridge item and per
   // note during index-time read filtering (THE-453); the previous form allocated a defensive copy
   // of readPaths per call and re-normalized `rel` once per glob in it.

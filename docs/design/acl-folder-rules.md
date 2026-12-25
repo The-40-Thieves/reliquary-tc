@@ -60,6 +60,40 @@ byte/case form a rule was authored in:
   alias the real one on a case-insensitive filesystem. This only ever denies *more*, never exempts,
   so it is safe on a case-sensitive filesystem too; the control-file check stays exact so a
   mis-cased path can never be wrongly opened where case is significant.
+- **Control folders with other names.** The fixed list is not enough: Obsidian lets the config
+  folder be any top-level dot-folder, and a vault can hold several. `FolderAcl.defaultDenied` adds
+  the vault's own (`vault/control-folders.ts`): a top-level dot-folder is denied when it holds a file
+  only a config folder holds, or a plugin. The deny recognizes more than plugin discovery does
+  (`CONFIG_MARKERS`), so the two can only differ on the safe side. Denying *every* dot-folder was
+  rejected because operators whitelist some on purpose, and denying by a `.obsidian` name prefix
+  because it misses other names and hits the server's own default trace folder, which shares it.
+  - *Live, not resolved at startup.* One look at the root's dot-entries answers for 250 ms
+    (`SNAPSHOT_MAX_AGE_MS`), so a folder created later is covered, and a scan over a large vault
+    pays for a few looks rather than one per path. An unlisted name is asked about directly.
+  - *Fails closed.* An error other than "not there" counts as a marker found. An unlistable root
+    denies every dot-folder, and links are then taken from the last listing. With no listing yet,
+    every path is denied, since any folder could be the target of a link nobody has seen.
+  - *Markers are denied before they exist.* Otherwise a caller that may write `.raw/` could create
+    `.raw/app.json` and close the folder to everyone, with the marker itself out of reach. For the
+    same reason a *folder* with a marker's name does not count: `write_note` creates parents.
+  - *Links.* The ACL judges real paths, so `.obsidian -> settings` would leave `settings/` open. The
+    in-vault target of a linked control folder is denied as well. The target `""` (the root) is
+    skipped, since it would deny the vault. The control-file grant does not extend to a link's
+    target: the owning tools already refuse a linked config folder when they open the file.
+    A `session_rerun` sandbox copies no links, so it leaves those targets out, and marks an empty
+    folder in their place: its copied database can still hold rows for them.
+  - *A target is an ordinary folder,* so a vault walk lists it and the index can hold rows from
+    before it was linked. A caller is therefore a restricted reader while one exists
+    (`readEnumerationUnrestricted`), link maintenance after a move neither reads nor rewrites notes
+    in it, and `git_diff` / `git_stage` refuse a folder above it, which git would take whole.
+  - *One answer everywhere.* The probe rides on the per-vault `FolderAcl`, so every vault with a root
+    gets one, including a vault added at runtime (`VaultRegistry.onRegister`). `write_attachment`
+    also checks without an ACL and asks the same module by root.
+  - *Fingerprint.* The answer depends on the disk, so the folders in force are part of
+    `FolderAcl.fingerprint`. Without that, a permitted-path set built before the folder became a
+    config folder would keep serving its paths. The idempotency binding uses `policyFingerprint`
+    instead: a folder appearing elsewhere must not orphan a finished write, and a replay runs the
+    path ACL again.
 - **Control-file grants.** `.obsidian/bookmarks.json` and `.obsidian/workspaces.json` are
   hard-denied like the rest of the folder. The bookmark tools and the workspace tools open their own
   file with a typed grant (`CONTROL_FILES`): an id with a fixed path, declared in the tool's
@@ -85,7 +119,8 @@ remains tracked separately; symlink canonicalization landed earlier.
 caller B. The read predicate (`readableRel`/`scopesForPath`) is a pure function of the ACL config
 plus the caller's granted scopes, so identical `(config, scopes)` provably yield the identical read
 set — a shared cache entry is safe. Any difference must yield a different fingerprint (safe, at
-worst over-conservative). There is no vault walk, so computing it is cheap on the hot path.
+worst over-conservative). There is no vault walk, so computing it is cheap on the hot path. The one
+input from the disk is the list of the vault's own control folders (above), left out when empty.
 
 Canonicalization is exact: every set (`defaultScopes`, each rule's scopes, the path whitelists, the
 caller's scopes) is sorted before hashing, but the **rules array order is preserved** —

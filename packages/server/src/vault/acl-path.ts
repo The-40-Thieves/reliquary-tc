@@ -22,6 +22,7 @@ import {
 // path gets redacted, rather than a second copy that could drift.
 import { redactSecrets } from "../util/redact";
 import { recordAclCheck } from "./acl-audit";
+import { controlFoldersOf } from "./control-folders";
 import { hardLinkReason } from "./hard-link";
 import { assertWritableVaultPath, normalizeVaultPath, resolveVaultPathChecked } from "./paths";
 
@@ -114,9 +115,9 @@ function whitelistDecision(
   controlFile: ControlFile | undefined,
 ): PathAclDecision {
   if (!acl) return { allowed: true, deniedBy: null, matchedGlob: null };
-  // Hard default-deny baseline (THE-268): .obsidian/.git/.trash are unreachable for every op,
-  // regardless of the allowlist. A control-file grant skips this step only, never those below.
-  if (isDefaultDenied(path, controlFile))
+  // Hard default-deny baseline (THE-268): .obsidian/.git/.trash and a renamed config folder are
+  // unreachable for every op, whatever the allowlist. A control-file grant skips this step only.
+  if (acl.defaultDenied(path, controlFile))
     return {
       allowed: false,
       deniedBy: `${op}_paths`,
@@ -290,14 +291,14 @@ export function callerCanReadVaultPath(
   }
 }
 
-/**
- * Is `rel` default-denied under EITHER name: as written, or as the symlink-resolved target it reaches
- * (a `pics -> .obsidian` alias must not turn a lexically innocent path into a control directory).
- */
+/** Is `rel` default-denied under EITHER name: as written, or as the symlink-resolved target it reaches
+ *  (a `pics -> .obsidian` alias must not turn a lexically innocent path into a control directory). */
 export function defaultDeniedUnderEitherName(root: string, rel: string): boolean {
+  const folders = controlFoldersOf(root);
+  // The name first: a link that cannot be resolved must not turn this denial into a path error.
   return (
-    isDefaultDenied(normalizeVaultPath(rel)) ||
-    isDefaultDenied(resolveVaultPathChecked(root, rel).aclRel)
+    isDefaultDenied(normalizeVaultPath(rel), undefined, folders) ||
+    isDefaultDenied(resolveVaultPathChecked(root, rel).aclRel, undefined, folders)
   );
 }
 
@@ -354,6 +355,11 @@ export class ImmutableRewriteSkips {
     } catch {
       return true;
     }
+  }
+
+  /** Is `rel` in a protected control folder? Such a note is not even read for a rewrite. */
+  isControl(rel: string): boolean {
+    return this.acl?.defaultDenied(normalizeVaultPath(rel)) === true;
   }
 
   /** May the caller read `rel`: whether an error or report may name it (callerCanReadVaultPath). */
