@@ -49,13 +49,14 @@ are denied like `.obsidian`: for reads, writes and deletes, whatever the whiteli
 A top-level folder whose name starts with a dot counts as a config folder when it holds a plugin
 (`plugins/<id>/manifest.json` or `plugins/<id>/data.json`) or one of the files Obsidian writes there:
 `app.json`, `appearance.json`, `core-plugins.json`, `community-plugins.json`, or its saved desktop or
-mobile workspace. The folder is checked on disk at request time, so one created while the server runs
-is covered without a restart. If the vault root cannot be listed, every top-level dot-folder is
+mobile workspace. The folder is checked on disk while requests are served, so one created while the server
+runs is covered within a quarter of a second, without a restart. If the vault root cannot be listed, every top-level dot-folder is
 denied. Other dot-folders, such as `.raw`, follow your whitelists as before, except that no tool can
 create one of the files above in them, since that would turn the folder into a config folder.
 
 If `.obsidian`, `.git`, `.trash` or a renamed config folder is a link to another folder in the same
-vault, that folder is denied under its real name too. Two limits: a link to the vault root itself is
+vault, that folder is denied under its real name too. This also holds for any other top-level link
+whose name starts with a dot, if the folder it leads to holds one of the files above. Two limits: a link to the vault root itself is
 ignored, and a link placed deeper (for example `.obsidian/plugins` pointing at an ordinary folder)
 does not protect its target, so keep such a folder out of `readPaths`.
 
