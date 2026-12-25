@@ -5,6 +5,7 @@ import {
   chmodSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -22,6 +23,7 @@ import { buildAcls, buildLiveAcls } from "../src/runtime/acl-build";
 import { registerM3Tools } from "../src/tools/m3";
 import { defaultDeniedUnderEitherName, evaluatePathAcl } from "../src/vault/acl-path";
 import { readableRel, readEnumerationUnrestricted } from "../src/vault/acl-read-filter";
+import { detectFsCaseSensitivity } from "../src/vault/case-sensitivity";
 import { controlFoldersOf, denyInCopy, SNAPSHOT_MAX_AGE_MS } from "../src/vault/control-folders";
 import { VaultRegistry } from "../src/vault/registry";
 import { stageSandbox } from "../src/workspace/rerun";
@@ -286,9 +288,46 @@ describe("a config folder that is a link to an ordinary folder of the vault", ()
     }
   });
 
+  it("is rebuilt in the copy under its name on disk, while the fingerprint keeps folded names", async () => {
+    open({ files: { "Deep/Cfg/app.json": "{}", "Deep/a.md": "x", ".Work/app.json": "{}" } });
+    link(".two", "Deep/Cfg");
+    expect(controlFoldersOf(v.root).names()).toEqual([".two", ".work", "deep/cfg"]);
+    const staged = await stageSandbox("test", v.root, join(v.root, "no-cache"), 1000);
+    try {
+      expect(readdirSync(join(staged.root, "Deep")).sort()).toEqual(["Cfg", "a.md"]);
+      expect(readdirSync(staged.root)).toContain(".Work");
+    } finally {
+      staged.dispose();
+    }
+  });
+
+  // Skipped where `deep` and `Deep` are one name (Windows and macOS by default; the probe answers
+  // whether case folds): no such vault can exist there.
+  it.skipIf(detectFsCaseSensitivity(tmpdir()) !== false)(
+    "is rebuilt beside a file whose name differs from its parent only by case",
+    async () => {
+      open({ files: { "Deep/Cfg/app.json": "{}", deep: "an unrelated file", "a.md": "x" } });
+      link(".obsidian", "Deep/Cfg");
+      const staged = await stageSandbox("test", v.root, join(v.root, "no-cache"), 1000);
+      try {
+        expect(readFileSync(join(staged.root, "deep"), "utf8")).toBe("an unrelated file");
+        const vaults = [{ id: "test", path: staged.root }];
+        const acl = buildAcls(OPEN, vaults).aclByVault.get("test");
+        if (acl === undefined) throw new Error("the copy has no ACL");
+        const readable = (p: string) => readableRel(acl, p, ["*"]);
+        expect(readable("Deep/Cfg/a.md")).toBe(false);
+        // What the copied database's rows are filtered by.
+        expect(makeIndexReadable(acl, new Map())("test")("Deep/Cfg/a.md")).toBe(false);
+        for (const p of ["a.md", "deep", "Deep/a.md"]) expect(readable(p)).toBe(true);
+      } finally {
+        staged.dispose();
+      }
+    },
+  );
+
   it("no copy is made when the folders to leave out are not known", () => {
     open();
-    const names = controlFoldersOf("not\0listable").names();
+    const names = controlFoldersOf("not\0listable").namesOnDisk();
     expect(() => denyInCopy(v.root, names)).toThrow(/could not be listed/);
   });
 
