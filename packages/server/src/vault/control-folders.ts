@@ -1,6 +1,7 @@
 // Obsidian's config folder can carry another name (always a top-level dot-folder), a vault can hold
 // several, and any of them can be a link to an ordinary folder. This is what the hard default-deny
 // (acl.ts) asks about a vault beyond the fixed names. Design: docs/design/acl-folder-rules.md.
+import { randomUUID } from "node:crypto";
 import {
   lstatSync,
   mkdirSync,
@@ -212,14 +213,14 @@ export function denyInCopy(root: string, names: readonly string[]): void {
   const unknown = new Set([...UNKNOWN_NAMES.values()].flat());
   if (names.some((name) => unknown.has(name)))
     throw err.pathInvalid("the vault root could not be listed, so it cannot be copied safely", {});
-  for (const [i, name] of names.entries()) {
+  for (const name of names) {
     const dir = join(root, name);
     // eslint-disable-next-line security/detect-non-literal-fs-filename -- a folder of the disposable copy, named by the original's own listing.
     mkdirSync(dir, { recursive: true });
     // eslint-disable-next-line security/detect-non-literal-fs-filename -- a fixed marker name in the folder just made.
     writeFileSync(join(dir, "app.json"), "{}");
     if (name.startsWith(".") && !name.includes("/")) continue;
-    // eslint-disable-next-line security/detect-non-literal-fs-filename -- a fixed link name in the disposable copy, to the folder just made.
-    symlinkSync(dir, join(root, `.left-out-${i}`), "junction");
+    // eslint-disable-next-line security/detect-non-literal-fs-filename -- a new link in the disposable copy, to the folder just made. The random name cannot be one the vault already uses.
+    symlinkSync(dir, join(root, `.left-out-${randomUUID()}`), "junction");
   }
 }
