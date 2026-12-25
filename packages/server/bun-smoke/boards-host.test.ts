@@ -31,6 +31,7 @@ import {
   token,
 } from "@the-40-thieves/caravanserai-conformance/policy";
 import type { Policy } from "@the-40-thieves/caravanserai-core/board";
+import { standalonePolicy } from "@the-40-thieves/caravanserai-standalone/policy";
 import { ServerConfigSchema } from "@the-40-thieves/reliquary-tc-shared";
 import { SignJWT } from "jose";
 import { FolderAcl } from "../src/acl";
@@ -39,7 +40,8 @@ import { buildJwtVerifier } from "../src/auth/jwt-boot";
 import { ensureKeysDir } from "../src/auth/key-files";
 import { authKeysDir } from "../src/auth/registry-markers";
 import { boardsResource } from "../src/auth/resource-set";
-import { type BoardAccess, personaBoardAccess } from "../src/boards/access";
+import type { TokenVerifier } from "../src/auth/verifier";
+import { type BoardAccess, boardEdges, personaBoardAccess } from "../src/boards/access";
 import { BOARD_MCP_PATH } from "../src/boards/routes";
 import { openBoardHost, type StartedBoards, startBoards } from "../src/boards/start";
 import { openDatabase } from "../src/db/open";
@@ -111,6 +113,7 @@ const testAccess: BoardAccess = {
     return Promise.resolve(agent === undefined ? undefined : { agent, persona: agent });
   },
   member: ({ persona }, board) => !persona.startsWith("only:") || persona === onlyOn(board),
+  mayWrite: () => true,
 };
 
 function handle(
@@ -358,6 +361,10 @@ const RB = "https://boards.test/mcp/boards";
 describe("persona access over /boards", () => {
   let at: Home | undefined;
   let board = "";
+  /** A board of the vault "other". */
+  const far = "01J0000000000000000000000C";
+  /** The subject of tokens these tests treat as issued by the authorization server. */
+  const AS = "as-issued";
   const parsed = ServerConfigSchema.parse({
     vaults: [
       { id: "team", path: "/tmp/team" },
@@ -367,8 +374,18 @@ describe("persona access over /boards", () => {
     personas: {
       writer: { vaults: ["team"], scopes: ["read:notes", "write:notes"], agent: "codex@cave" },
       elsewhere: { vaults: ["other"], scopes: ["read:notes", "write:notes"], agent: "far@cave" },
+      both: {
+        vaults: ["team", "other"],
+        scopes: ["read:notes", "write:notes"],
+        agent: "both@cave",
+      },
     },
-    boards: { hosted: [{ id: "01J0000000000000000000000A", vault: "team", folder: "coord" }] },
+    boards: {
+      hosted: [
+        { id: "01J0000000000000000000000A", vault: "team", folder: "coord" },
+        { id: far, vault: "other", folder: "coord" },
+      ],
+    },
   });
   const acl = new FolderAcl({ readOnly: false, defaultScopes: [], rules: [] });
 
@@ -380,7 +397,7 @@ describe("persona access over /boards", () => {
   };
 
   /** A board tool call, raw, so a refusal's status is visible. */
-  const ready = async (bearer: string) => {
+  const ready = async (bearer: string, on = board) => {
     if (at === undefined) throw new Error("not started");
     return fetch(`${at.origin}${BOARD_MCP_PATH}`, {
       method: "POST",
@@ -393,7 +410,7 @@ describe("persona access over /boards", () => {
         jsonrpc: "2.0",
         id: 1,
         method: "tools/call",
-        params: { name: "ready", arguments: { board } },
+        params: { name: "ready", arguments: { board: on } },
       }),
     });
   };
@@ -402,10 +419,21 @@ describe("persona access over /boards", () => {
     const verifier = buildJwtVerifier({ ...parsed.auth, audience: RB, resource: RB });
     if (verifier === null) throw new Error("no verifier");
     const hosted = parsed.boards?.hosted ?? [];
-    const access = personaBoardAccess(verifier, parsed.personas, hosted, () => acl);
-    at = await home("p.test", () => testPolicy(() => undefined) as unknown as Policy, access);
+    const issued: TokenVerifier = {
+      async verify(t) {
+        const id = await verifier.verify(t);
+        return id.caller === AS ? { ...id, keyPurpose: "as" } : id;
+      },
+    };
+    const access = personaBoardAccess(issued, parsed.personas, hosted, () => acl);
+    const policy = (id: string): Policy => {
+      const spec = hosted.find((b) => b.id === id);
+      const edges = spec ? boardEdges(spec, parsed.personas, () => acl) : [];
+      return standalonePolicy({ edges, peers: [] });
+    };
+    at = await home("p.test", policy, access);
     board = hosted[0]?.id ?? "";
-    await at.boards.host.create(board);
+    for (const { id } of hosted) await at.boards.host.create(id);
   });
 
   afterAll(async () => {
@@ -435,10 +463,46 @@ describe("persona access over /boards", () => {
     expect((await ready(await jwt({ scope: "read:notes" }))).status).toBe(401);
   });
 
-  /** Open the agent's wake stream; resolves "open" when it still is after `ms`, else its close code. */
-  const wake = async (agent: string, bearer: string, ms = 500): Promise<"open" | number> => {
+  test("an AS token narrowed to reading reads the board but creates no card", async () => {
     if (at === undefined) throw new Error("not started");
-    const url = `${at.origin.replace("http", "ws")}/boards/${board}/partyline/wake/${agent}?v=1`;
+    const url = new URL(`${at.origin}${BOARD_MCP_PATH}`);
+    const as = { sub: AS, persona: "writer", vault: "team" };
+    const reader = await mcpAgent(url, await jwt({ ...as, scope: "read:notes" }));
+    const writer = await mcpAgent(url, await jwt({ ...as, scope: "read:notes write:notes" }));
+    const create = (n: string) => ({
+      envelope: {
+        v: 1,
+        board,
+        message_id: `01J000000000000000000000${n}`,
+        recipient: "@board",
+        kind: "card.create",
+        card: { id: `01J000000000000000000001${n}` },
+        payload: { title: n },
+      },
+    });
+    const cards = async () => JSON.stringify((await reader.call("ready", { board })).out);
+    try {
+      const refused = await reader.call("send", create("0A"));
+      expect(refused).toMatchObject({ error: true, out: { error: "no_edge" } });
+      expect(await cards()).not.toContain("0000010A");
+      // The same call with the write scope kept is what the refusal took away.
+      expect(await writer.call("send", create("0B"))).toMatchObject({ error: false });
+      expect(await cards()).toContain("0000010B");
+    } finally {
+      await reader.close();
+      await writer.close();
+    }
+  });
+
+  /** Open the agent's wake stream; resolves "open" when it still is after `ms`, else its close code. */
+  const wake = async (
+    agent: string,
+    bearer: string,
+    ms = 500,
+    on = board,
+  ): Promise<"open" | number> => {
+    if (at === undefined) throw new Error("not started");
+    const url = `${at.origin.replace("http", "ws")}/boards/${on}/partyline/wake/${agent}?v=1`;
     // Bun's WebSocket takes headers, so the token stays out of the URL.
     const ws = new WebSocket(url, { headers: { authorization: `Bearer ${bearer}` } } as never);
     return new Promise((resolve) => {
@@ -452,6 +516,29 @@ describe("persona access over /boards", () => {
       });
     });
   };
+
+  test("a token bound to one vault gets nothing from another vault's board", async () => {
+    if (at === undefined) throw new Error("not started");
+    const { origin } = at;
+    const a2a = async (bearer: string, on: string) =>
+      // The test's own local server at an origin it chose; no request input reaches the URL.
+      // nosemgrep
+      fetch(new URL(`/boards/${on}/a2a`, origin), {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${bearer}` },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ListTasks", params: {} }),
+      });
+    const seen = async (bearer: string, on: string) => ({
+      mcp: (await ready(bearer, on)).status,
+      a2a: (await a2a(bearer, on)).status,
+      wake: (await wake("both@cave", bearer, 300, on)) === "open",
+    });
+    const bound = await jwt({ persona: "both", vault: "team" });
+    const unbound = await jwt({ persona: "both" });
+    expect(await seen(bound, board)).toEqual({ mcp: 200, a2a: 200, wake: true });
+    expect(await seen(bound, far)).toEqual({ mcp: 401, a2a: 401, wake: false });
+    expect(await seen(unbound, far)).toEqual({ mcp: 200, a2a: 200, wake: true });
+  });
 
   test("the wake stream upgrades through the mount for the persona's own agent", async () => {
     expect(await wake("codex@cave", await jwt({ persona: "writer" }))).toBe("open");

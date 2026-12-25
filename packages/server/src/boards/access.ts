@@ -11,7 +11,7 @@ import {
   type ServerConfig,
 } from "@the-40-thieves/reliquary-tc-shared";
 import type { FolderAcl } from "../acl";
-import { resolvePersona } from "../auth/persona";
+import { narrowToTokenScopes, resolvePersona } from "../auth/persona";
 import type { TokenVerifier } from "../auth/verifier";
 import { evaluatePathAcl } from "../vault/acl-path";
 
@@ -24,6 +24,10 @@ type Persona = NonNullable<PersonasConfig>[string];
 export interface BoardCaller {
   agent: string;
   persona: string;
+  /** What an authorization-server token left of the persona's scopes. Unset: all of them. */
+  scopes?: ReadonlySet<string>;
+  /** The one vault the token is bound to. Unset: any of the persona's vaults. */
+  vault?: string;
   /** When the token expires, in seconds since the Unix epoch. A wake stream closes then. */
   expiresAt?: number;
 }
@@ -34,6 +38,11 @@ export interface BoardAccess {
   caller(token: string): Promise<BoardCaller | undefined>;
   /** Whether `caller` may use `board` at all (read its inbox, ready list, wake stream). */
   member(caller: BoardCaller, board: string): boolean;
+  /**
+   * Whether `caller`'s token may send on `board`. The edges are the agent's, so they hold for every
+   * token of its persona; this is what one token may do, which can be less.
+   */
+  mayWrite(caller: BoardCaller, board: string): boolean;
 }
 
 /** What a persona may do on a board: send (write), only read, or nothing. */
@@ -47,18 +56,19 @@ const WRITE_SCOPE = "write:notes";
  * A persona's role on a board. `none` unless the persona names an agent and is bound to the board's
  * vault; then `write` when its scopes grant writing notes and the vault's ACL lets it write the
  * board's folder, `read` when it may only read there, and `none` when it may not even read.
+ * `scopes` are the persona's own unless a token narrowed them.
  */
 export function boardRole(
   persona: Persona,
   board: HostedBoard,
   aclFor: (vault: string) => FolderAcl | undefined,
+  scopes: Iterable<string> = persona.scopes,
 ): BoardRole {
   if (persona.agent === undefined || !isAgentId(persona.agent)) return "none";
   if (!persona.vaults.includes(board.vault)) return "none";
   const acl = aclFor(board.vault);
   const may = (op: "read" | "write", scope: string) =>
-    grantsScope(persona.scopes, scope) &&
-    evaluatePathAcl(acl, op, board.folder, persona.scopes).allowed;
+    grantsScope(scopes, scope) && evaluatePathAcl(acl, op, board.folder, scopes).allowed;
   if (may("write", WRITE_SCOPE)) return "write";
   return may("read", READ_SCOPE) ? "read" : "none";
 }
@@ -93,7 +103,8 @@ export function boardEdges(
 /**
  * Board access from this server's own verifier and personas (design 0004 section 3). `verifier`
  * must be bound to the boards resource, so a token minted for the vault endpoint never verifies.
- * Every verifier failure refuses, as on `/mcp`.
+ * Every verifier failure refuses, as on `/mcp`, and as there an authorization-server token narrows
+ * its persona's scopes while a hand-minted one gets all of them.
  */
 export function personaBoardAccess(
   verifier: TokenVerifier,
@@ -102,6 +113,13 @@ export function personaBoardAccess(
   aclFor: (vault: string) => FolderAcl | undefined,
 ): BoardAccess {
   const boards = new Map(hosted.map((b) => [b.id, b]));
+  const role = (caller: BoardCaller, board: string): BoardRole => {
+    const hostedBoard = boards.get(board);
+    const persona = personas?.[caller.persona];
+    if (hostedBoard === undefined || persona === undefined) return "none";
+    if (caller.vault !== undefined && caller.vault !== hostedBoard.vault) return "none";
+    return boardRole(persona, hostedBoard, aclFor, caller.scopes);
+  };
   return {
     async caller(token) {
       let verified: Awaited<ReturnType<TokenVerifier["verify"]>>;
@@ -111,20 +129,21 @@ export function personaBoardAccess(
         return undefined;
       }
       if (verified.persona === undefined) return undefined;
-      if (!resolvePersona(verified.persona, verified.vault, personas).ok) return undefined;
+      const resolved = resolvePersona(verified.persona, verified.vault, personas);
+      if (!resolved.ok) return undefined;
       const agent = personas?.[verified.persona]?.agent;
       if (agent === undefined || !isAgentId(agent)) return undefined;
       return {
         agent,
         persona: verified.persona,
+        ...(verified.keyPurpose === "as"
+          ? { scopes: narrowToTokenScopes(resolved.resolution.scopes, verified.scopes) }
+          : {}),
+        ...(verified.vault !== undefined ? { vault: verified.vault } : {}),
         ...(verified.expiresAt !== undefined ? { expiresAt: verified.expiresAt } : {}),
       };
     },
-    member(caller, board) {
-      const hostedBoard = boards.get(board);
-      const persona = personas?.[caller.persona];
-      if (hostedBoard === undefined || persona === undefined) return false;
-      return boardRole(persona, hostedBoard, aclFor) !== "none";
-    },
+    member: (caller, board) => role(caller, board) !== "none",
+    mayWrite: (caller, board) => role(caller, board) === "write",
   };
 }

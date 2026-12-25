@@ -12,6 +12,7 @@ import {
   issuableResources,
   matchResource,
 } from "../src/auth/resource-set";
+import type { TokenVerifier, VerifiedIdentity } from "../src/auth/verifier";
 import { boardEdges, boardRole, type HostedBoard, personaBoardAccess } from "../src/boards/access";
 import { type BoardRoutesOptions, boardRoutes, namedBoards } from "../src/boards/routes";
 
@@ -227,7 +228,7 @@ describe("board MCP failures", () => {
       host: {
         ready: () => Promise.reject(new Error("store unavailable")),
       } as unknown as BoardRoutesOptions["host"],
-      access: { caller, member: () => true },
+      access: { caller, member: () => true, mayWrite: () => true },
       locator: (id) => `https://x/boards/${id}`,
       home: () => Promise.resolve(undefined),
       onError: (_error, what) => during.push(what),
@@ -255,5 +256,125 @@ describe("board MCP failures", () => {
     const caller = () => Promise.resolve({ agent: "codex@cave", persona: "writer" });
     expect(await reported(caller)).toEqual(["mcp call"]);
     expect(await reported(() => Promise.reject(new Error("no keys")))).toEqual(["mcp token check"]);
+  });
+});
+
+describe("what one token may do over the board MCP endpoint", () => {
+  const vaults = ["team", "ops"];
+  const both = { vaults, scopes: ["read:notes", "write:notes"], agent: "codex@cave" };
+  const hosted: HostedBoard[] = [board, { ...board, id: OTHER, vault: "ops" }];
+  const as = { keyPurpose: "as", persona: "both", vault: "team" } as const;
+  const READ = ["read:notes"];
+  const WRITE = ["read:notes", "write:notes"];
+
+  /** Tool calls as one request with a token verified as `id`: the status, each call's refusal code
+   *  (undefined when it was let through) and the kinds that reached the board. */
+  const calling = async (id: Partial<VerifiedIdentity>, ...calls: [string, object][]) => {
+    const sent: unknown[] = [];
+    const ok = () => Promise.resolve({ ok: {} });
+    const host = {
+      send: (_agent: string, envelope: { kind?: unknown }) => {
+        sent.push(envelope.kind);
+        return Promise.resolve({ ok: { receipt: "{}" } });
+      },
+      ready: ok,
+      inbox: ok,
+      ack: ok,
+    };
+    const verified = { caller: "someone", scopes: new Set(), ...id } as VerifiedIdentity;
+    const verifier: TokenVerifier = { verify: () => Promise.resolve(verified) };
+    const routes = boardRoutes({
+      host: host as unknown as BoardRoutesOptions["host"],
+      access: personaBoardAccess(verifier, { both }, hosted, () => acls.team),
+      locator: (b) => `https://x/boards/${b}`,
+      home: () => Promise.resolve(undefined),
+    });
+    const messages = calls.map(([name, args], i) => ({
+      jsonrpc: "2.0",
+      id: i,
+      method: "tools/call",
+      params: { name, arguments: args },
+    }));
+    const res = await routes(
+      new Request("http://x/boards/mcp", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+          authorization: "Bearer t",
+        },
+        body: JSON.stringify(messages.length === 1 ? messages[0] : messages),
+      }),
+    );
+    const body = (await res?.json()) as Reply | Reply[];
+    const refused = [body].flat().map((r) => r.result?.structuredContent?.error);
+    return { status: res?.status, refused, sent };
+  };
+  type Reply = { result?: { structuredContent?: { error?: string } } };
+
+  const card = { board: BOARD, message_id: "m", card_id: "c", generation: 1 };
+  const envelope = { board: BOARD, kind: "message" };
+  const writes: [string, object][] = [
+    ["send", { envelope }],
+    ["claim", card],
+    ["heartbeat", { board: BOARD, message_id: "m", card_id: "c", lease_epoch: 1 }],
+    ["transition", { ...card, to: "completed" }],
+    ["link", { ...card, prerequisite: "d" }],
+  ];
+  const reads: [string, object][] = [
+    ["ready", { board: BOARD }],
+    ["inbox", { board: BOARD }],
+    ["ack", { board: BOARD, epoch: "e", through: 0 }],
+  ];
+
+  it.each(writes)("refuses %s with an AS token narrowed to reading", async (name, args) => {
+    const got = await calling({ ...as, scopes: new Set(READ) }, [name, args]);
+    expect(got).toEqual({ status: 200, refused: ["no_edge"], sent: [] });
+  });
+
+  it("refuses an envelope given as text, too", async () => {
+    const text = JSON.stringify(envelope);
+    const got = await calling({ ...as, scopes: new Set(READ) }, ["send", { envelope: text }]);
+    expect(got).toEqual({ status: 200, refused: ["no_edge"], sent: [] });
+  });
+
+  it("lets a token narrowed to reading read, and refuses only the write in a batch", async () => {
+    const got = await calling({ ...as, scopes: new Set(READ) }, ...reads, ["claim", card]);
+    const refused = [undefined, undefined, undefined, "no_edge"];
+    expect(got).toEqual({ status: 200, refused, sent: [] });
+  });
+
+  it("lets every write through for an AS token that kept the write scope", async () => {
+    const got = await calling({ ...as, scopes: new Set(WRITE) }, ...writes);
+    expect(got.refused).toEqual(writes.map(() => undefined));
+    expect(got.sent).toHaveLength(writes.length);
+  });
+
+  it("gives a hand-minted persona token the persona's scopes, as /mcp does", async () => {
+    const got = await calling({ persona: "both", scopes: new Set(READ) }, ["claim", card]);
+    expect(got).toEqual({ status: 200, refused: [undefined], sent: ["card.claim"] });
+  });
+
+  it("refuses an AS token whose scopes share nothing with the board's", async () => {
+    const got = await calling({ ...as, scopes: new Set(["read:docs"]) }, ["ready", card]);
+    expect(got.status).toBe(401);
+  });
+
+  it.each([
+    ["an AS token", { ...as, scopes: new Set(WRITE) }],
+    ["a hand-minted token", { persona: "both", vault: "team" }],
+  ])("keeps %s bound to one vault off another vault's board", async (_name, id) => {
+    expect((await calling(id, ["ready", { board: BOARD }])).status).toBe(200);
+    expect((await calling(id, ["ready", { board: OTHER }])).status).toBe(401);
+    const other = { ...envelope, board: OTHER };
+    expect(await calling(id, ["send", { envelope: other }])).toMatchObject({
+      status: 401,
+      sent: [],
+    });
+  });
+
+  it("lets a token that names no vault use a board of any of its persona's vaults", async () => {
+    const got = await calling({ persona: "both" }, ["ready", { board: OTHER }]);
+    expect(got.status).toBe(200);
   });
 });

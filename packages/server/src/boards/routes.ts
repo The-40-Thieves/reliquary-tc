@@ -5,10 +5,12 @@
 // The core's MCP endpoint serves every board and its token check is not told which one a call is
 // for, so this wrapper reads the boards a request names (the same rule the core applies to moved
 // boards) and refuses the token unless its caller may use each of them. Read tools are not
-// edge-checked, so without this a persona of another vault could read a board's ready list.
+// edge-checked, so without this a persona of another vault could read a board's ready list. Edges
+// belong to the agent, not to the token, so a token narrowed to reading is stopped here too.
 import { type A2aOptions, a2aHandler } from "@the-40-thieves/caravanserai-core/a2a";
 import { type McpOptions, mcpHandler } from "@the-40-thieves/caravanserai-core/mcp";
-import type { BoardAccess } from "./access";
+import { envelopeBoard } from "@the-40-thieves/caravanserai-core/tools";
+import type { BoardAccess, BoardCaller } from "./access";
 
 /** The board MCP endpoint. */
 export const BOARD_MCP_PATH = "/boards/mcp";
@@ -67,6 +69,30 @@ export async function namedBoards(req: Request): Promise<string[]> {
   return boards;
 }
 
+/**
+ * `host` for one request's caller: a send on a board where `mayWrite` is false gets the board's own
+ * refusal for a missing edge. Every tool that writes goes through `send`, whatever the call's shape.
+ */
+function guardWrites(
+  host: McpOptions["host"],
+  mayWrite: (board: string) => boolean,
+): McpOptions["host"] {
+  return {
+    async send(agent, envelope) {
+      const board = envelopeBoard(envelope);
+      // An envelope that names no board is the host's to refuse.
+      if (typeof board !== "string" || mayWrite(board)) return host.send(agent, envelope);
+      return { error: "no_edge", message: "this token may only read the board", status: 403 };
+    },
+    inbox: (board, agent, limit) => host.inbox(board, agent, limit),
+    ack: (board, agent, epoch, through) => host.ack(board, agent, epoch, through),
+    ready: (board, agent, limit) => host.ready(board, agent, limit),
+    moved: (board) => host.moved?.(board),
+    ...(host.anyMoved ? { anyMoved: () => host.anyMoved?.() ?? true } : {}),
+    ...(host.telemetry ? { telemetry: host.telemetry } : {}),
+  };
+}
+
 /** The `/boards/*` fetch handler. Resolves to null once a wake request is upgraded. */
 export function boardRoutes(
   o: BoardRoutesOptions,
@@ -82,12 +108,14 @@ export function boardRoutes(
   });
   const mcp = async (req: Request) => {
     const boards = await namedBoards(req);
+    let who: BoardCaller | undefined;
     return mcpHandler({
-      host: o.host,
+      host: guardWrites(o.host, (board) => who !== undefined && o.access.mayWrite(who, board)),
       onError: (error, during) => o.onError?.(error, `mcp ${during}`),
       async authenticate(token) {
         const caller = await o.access.caller(token);
         if (caller === undefined) return undefined;
+        who = caller;
         return boards.every((board) => o.access.member(caller, board)) ? caller.agent : undefined;
       },
     })(req);
