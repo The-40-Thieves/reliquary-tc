@@ -1,7 +1,15 @@
 // Obsidian lets a user move the config folder to any other top-level dot-folder, and to more than
 // one. Each holds what `.obsidian` holds (plugin data.json files with API keys), so the hard
 // default-deny covers them too, for every operation and for every reader of the ACL.
-import { mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import type { ToolResult } from "@the-40-thieves/reliquary-tc-shared";
 import { afterEach, describe, expect, it } from "vitest";
@@ -11,7 +19,9 @@ import { buildAcls, buildLiveAcls } from "../src/runtime/acl-build";
 import { registerM3Tools } from "../src/tools/m3";
 import { evaluatePathAcl } from "../src/vault/acl-path";
 import { readableRel } from "../src/vault/acl-read-filter";
+import { SNAPSHOT_MAX_AGE_MS } from "../src/vault/control-folders";
 import { VaultRegistry } from "../src/vault/registry";
+import { stageSandbox } from "../src/workspace/rerun";
 import { makeTestVault, type TestVault, type TestVaultOptions } from "./m1-helpers";
 
 const PLUGIN_DATA = "plugins/p/data.json";
@@ -35,6 +45,8 @@ const open = (over: TestVaultOptions = {}): TestVault => {
   });
   return v;
 };
+/** Long enough for the next check to look at the disk again. */
+const nextLook = () => new Promise((r) => setTimeout(r, SNAPSHOT_MAX_AGE_MS + 50));
 const outcome = (r: ToolResult): string => (r.ok ? "ALLOWED" : r.error.code);
 const call = async (name: string, args: Record<string, unknown>, scopes = ["*"]) =>
   outcome(await v.call(name, { vault: "test", ...args }, { grantedScopes: new Set(scopes) }));
@@ -126,13 +138,29 @@ describe("which dot-folders count as a config folder", () => {
       expect(verdicts(p)).toEqual(DENIED);
   });
 
-  it("follows the disk while the server runs", () => {
+  it("follows the disk while the server runs", async () => {
     open({ files: { ".later/note.md": "x" } });
     expect(verdicts(".later/note.md")).toEqual(ALLOWED);
     v.write(".later/app.json", "{}");
+    await nextLook();
     expect(verdicts(".later/note.md")).toEqual(DENIED);
     v.write(".new/app.json", "{}");
     expect(verdicts(".new/note.md")).toEqual(DENIED);
+  });
+
+  // Otherwise any writer could close a dot-folder for good: the marker it wrote would be denied too.
+  it("lets no tool turn a dot-folder into a config folder", async () => {
+    open({ files: { ".raw/a.md": "x", "cfg/a.md": "x" } });
+    symlinkSync(join(v.root, "cfg"), join(v.root, ".work"), "junction");
+    for (const folder of [".raw", ".unborn", "cfg", ".RAW"])
+      for (const marker of ["app.json", "plugins/p/data.json"]) {
+        const args = { path: `${folder}/${marker}`, content: "{}" };
+        expect(await call("write_note", args)).toBe("acl_denied");
+      }
+    expect(await call("write_note", { path: ".raw/b.md", content: "x" })).toBe("ALLOWED");
+    expect(await call("write_note", { path: "other/app.json", content: "{}" })).toBe("ALLOWED");
+    await nextLook();
+    for (const p of [".raw/a.md", "cfg/a.md"]) expect(verdicts(p)).toEqual(ALLOWED);
   });
 
   it("denies every dot-folder when the vault root cannot be listed", () => {
@@ -147,10 +175,13 @@ describe("a config folder that is a link to an ordinary folder of the vault", ()
   const link = (name: string, to: string) =>
     symlinkSync(join(v.root, to), join(v.root, name), "junction");
 
+  const cannotHideListing = process.platform === "win32" || process.getuid?.() === 0;
+
   it("denies the folder under its real name", async () => {
     open({ files: { [`settings/${PLUGIN_DATA}`]: "{}", "settings-notes/a.md": "x" } });
     expect(verdicts("settings/x.md")).toEqual(ALLOWED);
     link(".obsidian", "settings");
+    await nextLook();
     expect(verdicts("settings/x.md")).toEqual(DENIED);
     expect(verdicts("SETTINGS/x.md")).toEqual(DENIED);
     expect(verdicts("settings-notes/a.md")).toEqual(ALLOWED);
@@ -158,11 +189,36 @@ describe("a config folder that is a link to an ordinary folder of the vault", ()
     expect(await call("read_note", { path: `.obsidian/${PLUGIN_DATA}` })).toBe("acl_denied");
   });
 
-  it("does so for a renamed one, once it is a config folder", () => {
+  it.skipIf(cannotHideListing)("does so when the vault root cannot be listed", () => {
+    open({ files: { "settings/a.md": "x" } });
+    link(".obsidian", "settings");
+    chmodSync(v.root, 0o311);
+    try {
+      expect(verdicts("settings/a.md")).toEqual(DENIED);
+      expect(verdicts(".any/a.md")).toEqual(DENIED);
+    } finally {
+      chmodSync(v.root, 0o755);
+    }
+  });
+
+  it("is left out of a rerun sandbox, whose copy has no link to recognize it by", async () => {
+    open({ files: { [`settings/${PLUGIN_DATA}`]: "{}", "a.md": "x" } });
+    link(".obsidian", "settings");
+    const staged = await stageSandbox("test", v.root, join(v.root, "no-cache"), 1000);
+    try {
+      expect(existsSync(join(staged.root, "a.md"))).toBe(true);
+      expect(existsSync(join(staged.root, "settings"))).toBe(false);
+    } finally {
+      staged.dispose();
+    }
+  });
+
+  it("does so for a renamed one, once it is a config folder", async () => {
     open({ files: { "deep/cfg/note.md": "x" } });
     link(".work", "deep/cfg");
     expect(verdicts("deep/cfg/note.md")).toEqual(ALLOWED);
     v.write("deep/cfg/app.json", "{}");
+    await nextLook();
     expect(verdicts("deep/cfg/note.md")).toEqual(DENIED);
     expect(verdicts("deep/other.md")).toEqual(ALLOWED);
   });
@@ -177,16 +233,19 @@ describe("a config folder that is a link to an ordinary folder of the vault", ()
 describe("cached answers", () => {
   // Persisted path sets are keyed by the fingerprint, on the promise that one fingerprint always
   // gives one answer per path. A config folder that appears has to move it.
-  it("the fingerprint moves with the config folders and comes back when they go", () => {
+  it("the fingerprint moves with the config folders and comes back when they go", async () => {
     open({ files: { ".later/a.md": "x", "cfg/a.md": "x" } });
     const before = v.acl.fingerprint(["read:notes"]);
     v.write(".later/app.json", "{}");
+    await nextLook();
     const dot = v.acl.fingerprint(["read:notes"]);
     expect(dot).not.toBe(before);
     symlinkSync(join(v.root, "cfg"), join(v.root, ".obsidian"), "junction");
+    await nextLook();
     expect(v.acl.fingerprint(["read:notes"])).not.toBe(dot);
     rmSync(join(v.root, ".obsidian"), { recursive: true });
     renameSync(join(v.root, ".later/app.json"), join(v.root, ".later/other.json"));
+    await nextLook();
     expect(v.acl.fingerprint(["read:notes"])).toBe(before);
   });
 });
