@@ -22,7 +22,7 @@ import { buildAcls, buildLiveAcls } from "../src/runtime/acl-build";
 import { registerM3Tools } from "../src/tools/m3";
 import { defaultDeniedUnderEitherName, evaluatePathAcl } from "../src/vault/acl-path";
 import { readableRel, readEnumerationUnrestricted } from "../src/vault/acl-read-filter";
-import { controlFoldersOf, SNAPSHOT_MAX_AGE_MS } from "../src/vault/control-folders";
+import { controlFoldersOf, denyInCopy, SNAPSHOT_MAX_AGE_MS } from "../src/vault/control-folders";
 import { VaultRegistry } from "../src/vault/registry";
 import { stageSandbox } from "../src/workspace/rerun";
 import { makeTestVault, type TestVault, type TestVaultOptions } from "./m1-helpers";
@@ -256,15 +256,36 @@ describe("a config folder that is a link to an ordinary folder of the vault", ()
   });
 
   it("is left out of a rerun sandbox, whose copy has no link to recognize it by", async () => {
-    open({ files: { [`settings/${PLUGIN_DATA}`]: "{}", "a.md": "x" } });
+    open({
+      files: {
+        [`settings/${PLUGIN_DATA}`]: "{}",
+        "Deep/Cfg/app.json": "{}",
+        [WORK]: "{}",
+        "a.md": "x",
+      },
+    });
     link(".obsidian", "settings");
+    link(".two", "Deep/Cfg");
     const staged = await stageSandbox("test", v.root, join(v.root, "no-cache"), 1000);
     try {
       expect(existsSync(join(staged.root, "a.md"))).toBe(true);
-      expect(existsSync(join(staged.root, "settings"))).toBe(false);
+      for (const p of [`settings/${PLUGIN_DATA}`, WORK])
+        expect(existsSync(join(staged.root, p))).toBe(false);
+      // The staged database is a copy, so it can hold rows for these folders: still denied there.
+      const vaults = [{ id: "test", path: staged.root }];
+      const acl = buildAcls(OPEN, vaults).aclByVault.get("test");
+      const readable = (p: string) => readableRel(acl, p, ["*"]);
+      for (const p of ["settings/a.md", "Deep/Cfg/a.md", WORK]) expect(readable(p)).toBe(false);
+      for (const p of ["a.md", "Deep/a.md"]) expect(readable(p)).toBe(true);
     } finally {
       staged.dispose();
     }
+  });
+
+  it("no copy is made when the folders to leave out are not known", () => {
+    open();
+    const names = controlFoldersOf("not\0listable").names();
+    expect(() => denyInCopy(v.root, names)).toThrow(/could not be listed/);
   });
 
   it("does so for a renamed one, once it is a config folder", async () => {
