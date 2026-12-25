@@ -124,8 +124,8 @@ gate in CI.
 | THE-401 | Smooth expansion scoring, flag-gated (THE-401). | CHANGELOG.md (1.5.0) | 3 |
 | THE-403 | _internal planning reference — see repo history_ | — | 1 |
 | THE-405 | Asymmetric embedding prefixes, config-driven (THE-405). | CHANGELOG.md (1.5.0) | 4 |
-| THE-406 | Contextual chunk enrichment, flag-gated (THE-406). | CHANGELOG.md (1.5.0) | 13 |
-| THE-408 | chunk_fts divergence-rebuild is enrichment-aware (THE-408). | CHANGELOG.md (1.6.0) | 4 |
+| THE-406 | Contextual chunk enrichment, flag-gated (THE-406). | CHANGELOG.md (1.5.0) | 12 |
+| THE-408 | chunk_fts divergence-rebuild is enrichment-aware (THE-408). | CHANGELOG.md (1.6.0) | 3 |
 | THE-413 | _internal planning reference — see repo history_ | — | 2 |
 | THE-414 | _internal planning reference — see repo history_ | — | 7 |
 | THE-415 | _internal planning reference — see repo history_ | — | 6 |
@@ -133,7 +133,7 @@ gate in CI.
 | THE-418 | _internal planning reference — see repo history_ | — | 1 |
 | THE-420 | _internal planning reference — see repo history_ | — | 4 |
 | THE-421 | _internal planning reference — see repo history_ | — | 1 |
-| THE-424 | `experiential.activationRerank` now applies a ranking change (#762, THE-424 Part A, THE-535). | CHANGELOG.md (1.21.0) | 16 |
+| THE-424 | `experiential.activationRerank` now applies a ranking change (#762, THE-424 Part A, THE-535). | CHANGELOG.md (1.21.0) | 15 |
 | THE-441 | _internal planning reference — see repo history_ | — | 2 |
 | THE-445 | _internal planning reference — see repo history_ | — | 2 |
 | THE-447 | _internal planning reference — see repo history_ | — | 1 |
@@ -395,6 +395,6 @@ gate in CI.
 | THE-1131 | New `toolFacade.profile` (`"full"` \| `"core"`, default `"full"`) — an OPT-IN, smaller curated tool surface; the default does not change (THE-1131, PR #984). | CHANGELOG.md (1.31.4) | 9 |
 | THE-1133 | `@modelcontextprotocol/server` 2.0.0→2.1.0, dev `@modelcontextprotocol/sdk` 1.29.0→1.30.1 (THE-1133, PR 1). | CHANGELOG.md (1.31.4) | 1 |
 
-376 distinct ticket(s) across 1045 source file(s) under
+376 distinct ticket(s) across 1048 source file(s) under
 `packages/*/src`; 222 resolved to a public summary, 154
 fall back to the internal-reference placeholder above.
