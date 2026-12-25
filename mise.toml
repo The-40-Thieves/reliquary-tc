@@ -43,9 +43,10 @@ node = "26.12.1"
 # longer true: every dependency of both services, including the heavy stack (torch 2.14,
 # FlagEmbedding 1.4.2, sentence-transformers 6.1, transformers 5.19, docling 2.135, langextract
 # 1.7), installs binary-only (`--only-binary :all:`) on cp314 for linux x86_64 (CI) and aarch64,
-# and the hash-locked requirements*.txt resolve for 3.14 with their pins unchanged. Neither service
-# depends on onnxruntime. torch comes from the CPU index on aarch64: the PyPI aarch64 wheel pulls
-# the CUDA stack, which has no place on a GPU-less box.
+# and the hash-locked requirements*.txt resolve for 3.14 with their pins unchanged. The docs-ingest
+# parse extra also needs onnxruntime, which has cp314 wheels for both (1.32.0). torch comes from
+# the CPU index on aarch64: the PyPI aarch64 wheel pulls the CUDA stack, which has no place on a
+# GPU-less box.
 #
 # Checked 2026-10-20 for 3.15: not adopted. `uv pip install --dry-run --only-binary :all:` on 3.15.0
 # finds no cp315 wheel for cuda-bindings (requirements.txt) or pydantic-core (requirements-ci.txt),

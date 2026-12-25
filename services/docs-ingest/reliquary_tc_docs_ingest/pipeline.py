@@ -122,10 +122,39 @@ def parse(source: SourceRef, kind: str) -> ParseResult:
     raise ValueError(f"unknown parser kind: {kind}")
 
 
+def _ocr_options() -> typing.Any:
+    """RapidOCR on ONNX Runtime, reading the model files installed inside the package.
+
+    Docling's automatic choice falls back to RapidOCR's PyTorch engine when ONNX Runtime is not
+    importable. That engine downloads its models on first use, does not check the download, and
+    loads them in a format that can carry code. The packaged files are Docling's default models
+    in ONNX form and are covered by the hash of the rapidocr wheel in uv.lock. With explicit
+    paths, a missing file or a missing ONNX Runtime is an error, never a download.
+    """
+    import rapidocr
+    from docling.datamodel.pipeline_options import RapidOcrOptions
+
+    models = Path(rapidocr.__file__).parent / "models"
+    return RapidOcrOptions(
+        backend="onnxruntime",
+        det_model_path=str(models / "PP-OCRv6_det_small.onnx"),
+        cls_model_path=str(models / "ch_ppocr_mobile_v2.0_cls_mobile.onnx"),
+        rec_model_path=str(models / "PP-OCRv6_rec_small.onnx"),
+    )
+
+
 def _parse_docling(source: SourceRef) -> ParseResult:
+    from docling.datamodel.pipeline_options import PdfPipelineOptions
     from docling.document_converter import DocumentConverter
 
-    md = DocumentConverter().convert(source.uri).document.export_to_markdown()
+    converter = DocumentConverter()
+    # Docling picks the format from the content, not the suffix, so a source routed here as a PDF
+    # can turn out to be an image. Set the engine on every format that runs OCR.
+    for option in converter.format_to_options.values():
+        if isinstance(option.pipeline_options, PdfPipelineOptions):
+            option.pipeline_options.ocr_options = _ocr_options()
+
+    md = converter.convert(source.uri).document.export_to_markdown()
     return ParseResult(markdown=md, source=source, parser="docling")
 
 
