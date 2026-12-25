@@ -122,6 +122,47 @@ describe("board roles and edges", () => {
     expect(boardRole(personas.writer, { ...board, folder: "secret" }, aclFor)).toBe("none");
   });
 
+  describe("under a folder rule that asks for a scope", () => {
+    const ruled = (rules: { glob: string; scopes: string[] }[], defaultScopes: string[] = []) => {
+      const acl = new FolderAcl({ readOnly: false, defaultScopes, rules });
+      return () => acl;
+    };
+    const cleared = { ...personas.writer, scopes: [...personas.writer.scopes, "read:ops"] };
+
+    it.each(["coord/**", "coord/*", "coord"])("needs the scope a rule on %s names", (glob) => {
+      const acl = ruled([{ glob, scopes: ["read:ops"] }]);
+      expect(boardRole(personas.writer, board, acl)).toBe("none");
+      expect(boardRole(cleared, board, acl)).toBe("write");
+    });
+
+    it("needs the vault's default scopes where no rule matches", () => {
+      const acl = ruled([], ["read:ops"]);
+      expect(boardRole(personas.writer, board, acl)).toBe("none");
+      expect(boardRole(cleared, board, acl)).toBe("write");
+    });
+
+    it.each(["coord/", "./coord"])("finds the rule for a board folder written %s", (folder) => {
+      const acl = ruled([{ glob: "coord/**", scopes: ["read:ops"] }]);
+      expect(boardRole(personas.writer, { ...board, folder }, acl)).toBe("none");
+    });
+
+    it("judges the scopes a token kept, not the persona's", () => {
+      const acl = ruled([{ glob: "coord/**", scopes: ["read:ops"] }]);
+      expect(boardRole(cleared, board, acl, ["read:notes", "write:notes"])).toBe("none");
+    });
+
+    it("gives a persona without the scope no edges, and nobody an edge to it", () => {
+      const acl = ruled([{ glob: "coord/**", scopes: ["read:ops"] }]);
+      const rows = boardEdges(board, { cleared, narrow: personas.narrow }, acl);
+      expect(rows).toEqual([{ subject: "codex@cave", action: "send:*", resource: "@board" }]);
+    });
+
+    it("leaves a board outside the rule alone", () => {
+      const acl = ruled([{ glob: "secret/**", scopes: ["read:ops"] }]);
+      expect(boardRole(personas.writer, board, acl)).toBe("write");
+    });
+  });
+
   it("lets writers send to @board and message members, narrowed by board.to; readers get no rows", () => {
     const rows = boardEdges(board, personas, aclFor);
     expect(rows).toEqual(
@@ -141,12 +182,53 @@ describe("board roles and edges", () => {
   });
 });
 
-async function token(claims: Record<string, unknown>, aud = RB): Promise<string> {
+async function token(
+  claims: Record<string, unknown>,
+  aud: string | string[] | null = RB,
+): Promise<string> {
   const now = Math.floor(Date.now() / 1000);
-  return new SignJWT({ aud, iat: now, exp: now + 600, sub: "someone", ...claims })
+  return new SignJWT({
+    ...(aud === null ? {} : { aud }),
+    iat: now,
+    exp: now + 600,
+    sub: "someone",
+    ...claims,
+  })
     .setProtectedHeader({ alg: "HS256", typ: "JWT" })
     .sign(new TextEncoder().encode(SECRET));
 }
+
+describe("a board token at the vault endpoint", () => {
+  /** What the verifier `/mcp` uses makes of a token for `aud`: its persona, or the refusal. */
+  const atVault = async (aud: string | string[] | null, auth: Record<string, unknown> = {}) => {
+    const verifier = buildJwtVerifier(ServerConfigSchema.parse(config({}, auth)).auth);
+    try {
+      return (await verifier?.verify(await token({ persona: "writer" }, aud)))?.persona;
+    } catch (e) {
+      return (e as { reason?: string }).reason;
+    }
+  };
+
+  it("is refused when a shared secret binds no audience", async () => {
+    expect(await atVault(RB)).toBe("audience_mismatch");
+    expect(await atVault([RB, "https://elsewhere.test/mcp"])).toBe("audience_mismatch");
+  });
+
+  it("is refused when auth.audience lists the boards URL", async () => {
+    expect(await atVault(RB, { audience: [R, RB] })).toBe("audience_mismatch");
+  });
+
+  it("is accepted when it names the vault endpoint as well", async () => {
+    expect(await atVault([R, RB])).toBe("writer");
+    expect(await atVault(["reliquary", RB], { audience: "reliquary" })).toBe("writer");
+  });
+
+  it("changes nothing for tokens that do not name the boards URL", async () => {
+    expect(await atVault(null)).toBe("writer");
+    expect(await atVault(R)).toBe("writer");
+    expect(await atVault("https://elsewhere.test/mcp")).toBe("writer");
+  });
+});
 
 describe("persona board access", () => {
   const parsed = ServerConfigSchema.parse(config());

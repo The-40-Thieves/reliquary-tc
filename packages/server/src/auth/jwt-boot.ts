@@ -1,13 +1,16 @@
 import { readFileSync } from "node:fs";
 import type { ServerConfig } from "@the-40-thieves/reliquary-tc-shared";
+import { decodeJwt } from "jose";
 import { cachedPrepare, type Database } from "../db/types";
 import { enabledAs } from "./as-metadata";
+import { AuthRejection } from "./jwt";
 import {
   jwksWithoutAudience,
   jwksWithoutAudienceMessage,
   verifierAudience,
 } from "./protected-resource";
 import type { AuthRegistry } from "./registry";
+import { allowedResources, boardsResource } from "./resource-set";
 import { createTokenVerifier, type TokenVerifier } from "./verifier";
 
 /** The missing-audience deprecation line, once per call. `buildJwtVerifier` emits it; so does a boot
@@ -16,6 +19,32 @@ export function warnJwksWithoutAudience(auth: ServerConfig["auth"]): void {
   if (jwksWithoutAudience(auth)) {
     process.stderr.write(`auth: DEPRECATED: ${jwksWithoutAudienceMessage()}\n`);
   }
+}
+
+/**
+ * Refuse a coordination-board token: one naming `{auth.resource}/boards` must also name an audience of
+ * this endpoint. The audience check does not cover it alone, because a shared secret binds no audience
+ * and an explicit `auth.audience` may list the boards URL. Every other token is left as it was, one
+ * with no `aud` included.
+ */
+function refusingBoardTokens(
+  verifier: TokenVerifier,
+  resource: string | undefined,
+  audience: string | string[] | undefined,
+): TokenVerifier {
+  const boards = resource === undefined ? undefined : boardsResource(resource);
+  if (resource === undefined || boards === undefined) return verifier;
+  const own = [audience ?? allowedResources(resource)].flat().filter((a) => a !== boards);
+  return {
+    verify: async (token) => {
+      const verified = await verifier.verify(token);
+      const named = [decodeJwt(token).aud ?? []].flat();
+      if (named.includes(boards) && !named.some((a) => own.includes(a))) {
+        throw new AuthRejection("audience_mismatch", { caller: verified.caller });
+      }
+      return verified;
+    },
+  };
 }
 
 /**
@@ -49,7 +78,7 @@ export function buildJwtVerifier(
   // A remote key set (`jwksUri`) is a key source on its own: leaving it out returned no verifier for
   // a config whose only key source is the URL, which the edge then reported as "no verifier".
   if (!(auth.jwtSecret || jwks || auth.jwksUri || registry)) return null;
-  return createTokenVerifier({
+  const verifier = createTokenVerifier({
     secret: auth.jwtSecret,
     jwks,
     jwksUri: auth.jwksUri,
@@ -69,4 +98,5 @@ export function buildJwtVerifier(
     asIssuer: enabledAs(auth)?.issuer,
     resource: auth.resource,
   });
+  return refusingBoardTokens(verifier, auth.resource, audience);
 }

@@ -13,7 +13,8 @@ import {
 import type { FolderAcl } from "../acl";
 import { narrowToTokenScopes, resolvePersona } from "../auth/persona";
 import type { TokenVerifier } from "../auth/verifier";
-import { evaluatePathAcl } from "../vault/acl-path";
+import { evaluatePathAcl, pathScopesSatisfied } from "../vault/acl-path";
+import { normalizeVaultPath } from "../vault/paths";
 
 export type HostedBoard = NonNullable<ServerConfig["boards"]>["hosted"][number];
 /** The server's personas section; undefined when the config has none. */
@@ -52,10 +53,18 @@ export type BoardRole = "write" | "read" | "none";
 const READ_SCOPE = "read:notes";
 const WRITE_SCOPE = "write:notes";
 
+/** The paths that decide a board's access: its folder, and a note in it. A rule is usually written
+ *  `coord/**`, which names what is in the folder and not the folder itself. */
+function boardPaths(folder: string): string[] {
+  const dir = normalizeVaultPath(folder);
+  return dir === "" ? ["note.md"] : [dir, `${dir}/note.md`];
+}
+
 /**
  * A persona's role on a board. `none` unless the persona names an agent and is bound to the board's
  * vault; then `write` when its scopes grant writing notes and the vault's ACL lets it write the
- * board's folder, `read` when it may only read there, and `none` when it may not even read.
+ * board's folder, `read` when it may only read there, and `none` when it may not even read. As for a
+ * note, the ACL is both its path lists and the scopes its rules ask for.
  * `scopes` are the persona's own unless a token narrowed them.
  */
 export function boardRole(
@@ -67,8 +76,11 @@ export function boardRole(
   if (persona.agent === undefined || !isAgentId(persona.agent)) return "none";
   if (!persona.vaults.includes(board.vault)) return "none";
   const acl = aclFor(board.vault);
+  const paths = boardPaths(board.folder);
+  if (!paths.every((path) => pathScopesSatisfied(acl, path, scopes))) return "none";
   const may = (op: "read" | "write", scope: string) =>
-    grantsScope(scopes, scope) && evaluatePathAcl(acl, op, board.folder, scopes).allowed;
+    grantsScope(scopes, scope) &&
+    paths.every((path) => evaluatePathAcl(acl, op, path, scopes).allowed);
   if (may("write", WRITE_SCOPE)) return "write";
   return may("read", READ_SCOPE) ? "read" : "none";
 }
