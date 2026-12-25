@@ -1,0 +1,6 @@
+# osv-scanner applies this file to the lockfile in this directory only (ci-security.yml runs
+# `osv-scanner scan source --recursive .`). Other lockfiles are still checked for this advisory.
+[[IgnoredVulns]]
+id = "GHSA-rr9w-vmjp-9cg9"
+reason = "Pillow's ImageMath can crash the process on an integer division or modulo of INT32_MIN by -1. No fixed version: 13.0.0, the version locked here, is the latest release. Not reachable: neither this service nor any package its parse and extract extras install uses ImageMath (checked 2026-12-25). Remove this entry once a fixed Pillow is locked."
+ignoreUntil = 2027-01-31
