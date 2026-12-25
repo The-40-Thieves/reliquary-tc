@@ -46,12 +46,13 @@ Obsidian can keep its settings in another folder than `.obsidian` (**Override co
 vault can hold several, one per device. Each can contain plugin settings with API keys, so all of them
 are denied like `.obsidian`: for reads, writes and deletes, whatever the whitelists say.
 
-A top-level folder whose name starts with a dot counts as a config folder when it holds one of
-`app.json`, `appearance.json`, `core-plugins.json`, `community-plugins.json`, `workspace.json` or
-`workspace-mobile.json`, or a plugin (`plugins/<id>/manifest.json` or `plugins/<id>/data.json`). The
-folder is checked on disk at request time, so one created while the server runs is covered without a
-restart. If the vault root cannot be listed, every top-level dot-folder is denied. Other dot-folders,
-such as `.raw`, follow your whitelists as before.
+A top-level folder whose name starts with a dot counts as a config folder when it holds a plugin
+(`plugins/<id>/manifest.json` or `plugins/<id>/data.json`) or one of the files Obsidian writes there:
+`app.json`, `appearance.json`, `core-plugins.json`, `community-plugins.json`, or its saved desktop or
+mobile workspace. The folder is checked on disk at request time, so one created while the server runs
+is covered without a restart. If the vault root cannot be listed, every top-level dot-folder is
+denied. Other dot-folders, such as `.raw`, follow your whitelists as before, except that no tool can
+create one of the files above in them, since that would turn the folder into a config folder.
 
 If `.obsidian`, `.git`, `.trash` or a renamed config folder is a link to another folder in the same
 vault, that folder is denied under its real name too. Two limits: a link to the vault root itself is

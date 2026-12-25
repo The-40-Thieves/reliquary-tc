@@ -66,17 +66,19 @@ byte/case form a rule was authored in:
   only a config folder holds, or a plugin. The deny recognizes more than plugin discovery does
   (`CONFIG_MARKERS`), so the two can only differ on the safe side. Denying *every* dot-folder was
   rejected because operators whitelist some on purpose, and denying by a `.obsidian` name prefix
-  because it misses other names and hits the server's own `.obsidian-tc` trace folder.
-  - *Live, not resolved at startup.* The disk is asked per check, so a folder created later is
-    covered. An ordinary path costs one `stat` of the vault root; only a path that starts with a dot
-    probes for markers. The root listing is reused for at most a second, and only while the root's
-    mtime is unchanged and old enough to show a further change.
-  - *Fails closed.* An error other than "not there" counts as a marker found, and an unlistable root
-    denies every dot-folder. The segment is probed as written and as every entry it folds to.
+  because it misses other names and hits the server's own default trace folder, which shares it.
+  - *Live, not resolved at startup.* One look at the root's dot-entries answers for 250 ms
+    (`SNAPSHOT_MAX_AGE_MS`), so a folder created later is covered, and a scan over a large vault
+    pays for a few looks rather than one per path. An unlisted name is asked about directly.
+  - *Fails closed.* An error other than "not there" counts as a marker found. An unlistable root
+    denies every dot-folder, and links are then taken from the fixed names and the last listing.
+  - *Markers are denied before they exist.* Otherwise a caller that may write `.raw/` could create
+    `.raw/app.json` and close the folder to everyone, with the marker itself out of reach.
   - *Links.* The ACL judges real paths, so `.obsidian -> settings` would leave `settings/` open. The
     in-vault target of a linked control folder is denied as well. The target `""` (the root) is
     skipped, since it would deny the vault. The control-file grant does not extend to a link's
     target: the owning tools already refuse a linked config folder when they open the file.
+    A `session_rerun` sandbox copies no links, so it leaves those targets out of the copy.
   - *One answer everywhere.* The probe rides on the per-vault `FolderAcl`, so every vault with a root
     gets one, including a vault added at runtime (`VaultRegistry.onRegister`). `write_attachment`
     also checks without an ACL and asks the same module by root.
