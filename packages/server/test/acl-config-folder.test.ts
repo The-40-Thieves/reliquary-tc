@@ -163,6 +163,21 @@ describe("which dot-folders count as a config folder", () => {
     for (const p of [".raw/a.md", "cfg/a.md"]) expect(verdicts(p)).toEqual(ALLOWED);
   });
 
+  it.each([
+    ["plugins", ALLOWED],
+    ["plugins/p", ALLOWED],
+    ["plugins/data.json", ALLOWED],
+    ["plugins/p/data.json", DENIED],
+    ["plugins/p/manifest.json", DENIED],
+    ["plugins/p/other.json", ALLOWED],
+    ["plugins/p/deep/data.json", ALLOWED],
+    ["plugins/p/data.json/x.md", ALLOWED],
+    ["other/p/data.json", ALLOWED],
+  ])("in an ordinary dot-folder, %s is judged by its exact shape", (rest, expected) => {
+    open({ files: { ".raw/a.md": "x" } });
+    expect(verdicts(`.raw/${rest}`)).toEqual(expected);
+  });
+
   it("denies every dot-folder when the vault root cannot be listed", () => {
     open();
     const gone = buildAcls(OPEN, [{ id: "g", path: join(v.root, "missing") }]).aclByVault.get("g");

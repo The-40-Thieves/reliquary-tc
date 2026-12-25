@@ -73,8 +73,9 @@ const isConfigFolder = (dir: string): boolean =>
 /** Is `rest`, a folded path inside a folder, a file that would mark that folder? */
 function isMarker(rest: string): boolean {
   if (DENY_MARKERS.includes(rest)) return true;
-  const [top, id, file, ...deeper] = rest.split("/");
-  return top === "plugins" && !!id && PLUGIN_MARKERS.includes(file ?? "") && deeper.length === 0;
+  const parts = rest.split("/");
+  if (parts.length !== 3 || parts[0] !== "plugins" || parts[1] === "") return false;
+  return PLUGIN_MARKERS.some((marker) => parts[2] === marker);
 }
 
 /** The folded in-vault path the link at `abs` leads to, or null. The vault root itself does not
