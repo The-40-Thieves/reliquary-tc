@@ -2,11 +2,14 @@
 // dot-folders. A source outside that walk passed validation, never entered the plan, and its row
 // still said `ok: true` with the file left in place. move_note moves the same files, so bulk does
 // too; a row may say `ok` only for a file the plan moves.
+import { execFileSync } from "node:child_process";
 import {
   existsSync,
   linkSync,
+  mkdirSync,
   readdirSync,
   readFileSync,
+  rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -94,7 +97,7 @@ describe("bulk_move_notes moves a source the .md walk does not list", () => {
     expect(h.read("link.md")).toBe(`see [[${to.replace(/\.md$/, "")}]]\n`);
   });
 
-  it("repoints a moved note's link to it, and keeps its own text", async () => {
+  it("repoints links both ways between a moved note and a file moved to a note", async () => {
     const h = vault({ "dir/a.md": "to [[dir/b.txt]]\n", "dir/b.txt": "to [[dir/a]]\n" });
     const { dry, real } = await bothRuns(h, [
       { from: "dir/a.md", to: "a2.md" },
@@ -103,7 +106,7 @@ describe("bulk_move_notes moves a source the .md walk does not list", () => {
     expect(real.map((r) => r.ok)).toEqual([true, true]);
     expect(dry).toEqual(real);
     expect(h.read("a2.md")).toBe("to [[b2]]\n");
-    expect(h.read("b2.md")).toBe("to [[dir/a]]\n");
+    expect(h.read("b2.md")).toBe("to [[a2]]\n");
   });
 
   it.each(["c2.canvas", "c2.md"])("keeps the text of a canvas moved to %s", async (to) => {
@@ -234,6 +237,77 @@ describe.runIf(!FOLDS_CASE)("bulk_move_notes on a disk that tells case apart", (
     if (r.ok) expect(rowsOf(r)[0]?.ok).toBe(false);
     expect(h.read("dir/a.md")).toBe("A\n");
     expect(h.exists("m.md")).toBe(false);
+  });
+});
+
+/** Sets whether one empty Windows folder tells case apart (a folder made in it later inherits that),
+ *  and says whether it took: fsutil exits 0 even when it refuses. */
+function tellCaseApart(dir: string, on: boolean): boolean {
+  const setting = on ? "enable" : "disable";
+  try {
+    execFileSync("fsutil.exe", ["file", "setCaseSensitiveInfo", dir, setting], {
+      stdio: "ignore",
+    });
+  } catch {
+    return false;
+  }
+  writeFileSync(join(dir, "keep.md"), "");
+  return existsSync(join(dir, "KEEP.md")) !== on;
+}
+
+const CASE_PER_FOLDER = ((): boolean => {
+  if (process.platform !== "win32") return false;
+  const dir = makeTempDir("obtc-case-folder-");
+  try {
+    return tellCaseApart(dir, true);
+  } finally {
+    rmTemp(dir);
+  }
+})();
+
+describe.runIf(CASE_PER_FOLDER)("bulk_move_notes where folders differ on case", () => {
+  /** Moves two notes to `to` under names differing only by case; `prepare` sets the folders up. */
+  async function moveBoth(to: string, prepare: (root: string) => void) {
+    const h = vault({});
+    prepare(h.root);
+    writeFileSync(join(h.root, "a.md"), "A\n");
+    writeFileSync(join(h.root, "b.md"), "B\n");
+    const { dry, real } = await bothRuns(h, [
+      { from: "a.md", to: `${to}/new.md` },
+      { from: "b.md", to: `${to}/NEW.md` },
+    ]);
+    expect(dry).toEqual(real);
+    expect(h.read(`${to}/new.md`)).toBe("A\n");
+    return { h, ok: real.map((r) => r.ok) };
+  }
+
+  it.each(["dir", "dir/sub"])("moves both notes into %s, which tells case apart", async (to) => {
+    const { h, ok } = await moveBoth(to, (root) => {
+      mkdirSync(join(root, "dir"));
+      expect(tellCaseApart(join(root, "dir"), true)).toBe(true);
+    });
+    expect(ok).toEqual([true, true]);
+    expect(h.read(`${to}/NEW.md`)).toBe("B\n");
+  });
+
+  it("refuses the second note into a folder that folds case under one that does not", async () => {
+    const { h, ok } = await moveBoth("dir", (root) => {
+      expect(tellCaseApart(root, true)).toBe(true);
+      mkdirSync(join(root, "dir"));
+      expect(tellCaseApart(join(root, "dir"), false)).toBe(true);
+    });
+    expect(ok).toEqual([true, false]);
+    expect(h.read("b.md")).toBe("B\n");
+  });
+
+  it("refuses the second note into an empty folder, whose rule cannot be read", async () => {
+    const { h, ok } = await moveBoth("dir", (root) => {
+      mkdirSync(join(root, "dir"));
+      expect(tellCaseApart(join(root, "dir"), true)).toBe(true);
+      rmSync(join(root, "dir/keep.md"));
+    });
+    expect(ok).toEqual([true, false]);
+    expect(h.read("b.md")).toBe("B\n");
   });
 });
 
