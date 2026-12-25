@@ -215,11 +215,12 @@ export const CONTROL_FILES = {
   workspaces: ".obsidian/workspaces.json",
 } as const;
 export type ControlFile = keyof typeof CONTROL_FILES;
+const CONTROL_PATHS: ReadonlyMap<string, string> = new Map(Object.entries(CONTROL_FILES));
 
 /** True under a hard-denied control directory, except for exactly the control file `grant` names. */
 export function isDefaultDenied(path: string, grant?: ControlFile): boolean {
   const p = path.normalize("NFC"); // THE-272: decide on the logical name, not its NFC/NFD byte form
-  if (grant !== undefined && p === CONTROL_FILES[grant]) return false;
+  if (grant !== undefined && p === CONTROL_PATHS.get(grant)) return false;
   // Case-fold the control-directory match unconditionally (THE-272): a mis-cased root could alias
   // the real one on a case-insensitive filesystem. Only ever denies MORE, never exempts, so it is
   // safe on a case-sensitive filesystem too; the grant check above stays exact. See

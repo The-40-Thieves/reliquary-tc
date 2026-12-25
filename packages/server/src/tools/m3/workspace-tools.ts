@@ -21,7 +21,7 @@ import type { M3Deps } from "./shared";
 
 /** The control file these tools own, and the grant that opens it past the `.obsidian` default-deny. */
 const OWNED = "workspaces";
-const WORKSPACES_PATH = CONTROL_FILES[OWNED];
+const WORKSPACES_PATH = CONTROL_FILES.workspaces;
 
 interface WorkspacesDoc {
   workspaces?: Record<string, unknown>;

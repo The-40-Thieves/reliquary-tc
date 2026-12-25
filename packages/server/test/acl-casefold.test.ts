@@ -24,6 +24,8 @@ describe("THE-272 case-fold folder-ACL hardening", () => {
     expect(isDefaultDenied(".obsidian/workspaces.json", "bookmarks")).toBe(true);
     expect(isDefaultDenied(".obsidian/app.json", "bookmarks")).toBe(true);
     expect(isDefaultDenied(".obsidian/Bookmarks.json", "bookmarks")).toBe(true);
+    // an id that names no control file opens nothing
+    expect(isDefaultDenied(".obsidian/bookmarks.json", "toString" as never)).toBe(true);
   });
 
   it("folds whitelist globs only on request (case-insensitive filesystem)", () => {

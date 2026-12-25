@@ -19,7 +19,7 @@ import type { M3Deps } from "./shared";
 
 /** The control file these tools own, and the grant that opens it past the `.obsidian` default-deny. */
 const OWNED = "bookmarks";
-const BOOKMARKS_PATH = CONTROL_FILES[OWNED];
+const BOOKMARKS_PATH = CONTROL_FILES.bookmarks;
 
 type Item = Record<string, unknown>;
 interface BookmarksDoc {
