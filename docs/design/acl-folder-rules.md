@@ -71,20 +71,28 @@ byte/case form a rule was authored in:
     (`SNAPSHOT_MAX_AGE_MS`), so a folder created later is covered, and a scan over a large vault
     pays for a few looks rather than one per path. An unlisted name is asked about directly.
   - *Fails closed.* An error other than "not there" counts as a marker found. An unlistable root
-    denies every dot-folder, and links are then taken from the fixed names and the last listing.
+    denies every dot-folder, and links are then taken from the last listing. With no listing yet,
+    every path is denied, since any folder could be the target of a link nobody has seen.
   - *Markers are denied before they exist.* Otherwise a caller that may write `.raw/` could create
-    `.raw/app.json` and close the folder to everyone, with the marker itself out of reach.
+    `.raw/app.json` and close the folder to everyone, with the marker itself out of reach. For the
+    same reason a *folder* with a marker's name does not count: `write_note` creates parents.
   - *Links.* The ACL judges real paths, so `.obsidian -> settings` would leave `settings/` open. The
     in-vault target of a linked control folder is denied as well. The target `""` (the root) is
     skipped, since it would deny the vault. The control-file grant does not extend to a link's
     target: the owning tools already refuse a linked config folder when they open the file.
     A `session_rerun` sandbox copies no links, so it leaves those targets out of the copy.
+  - *A target is an ordinary folder,* so a vault walk lists it and the index can hold rows from
+    before it was linked. A caller is therefore a restricted reader while one exists
+    (`readEnumerationUnrestricted`), link maintenance after a move neither reads nor rewrites notes
+    in it, and `git_diff` / `git_stage` refuse a folder above it, which git would take whole.
   - *One answer everywhere.* The probe rides on the per-vault `FolderAcl`, so every vault with a root
     gets one, including a vault added at runtime (`VaultRegistry.onRegister`). `write_attachment`
     also checks without an ACL and asks the same module by root.
   - *Fingerprint.* The answer depends on the disk, so the folders in force are part of
     `FolderAcl.fingerprint`. Without that, a permitted-path set built before the folder became a
-    config folder would keep serving its paths.
+    config folder would keep serving its paths. The idempotency binding uses `policyFingerprint`
+    instead: a folder appearing elsewhere must not orphan a finished write, and a replay runs the
+    path ACL again.
 - **Control-file grants.** `.obsidian/bookmarks.json` and `.obsidian/workspaces.json` are
   hard-denied like the rest of the folder. The bookmark tools and the workspace tools open their own
   file with a typed grant (`CONTROL_FILES`): an id with a fixed path, declared in the tool's

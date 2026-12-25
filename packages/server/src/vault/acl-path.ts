@@ -291,14 +291,14 @@ export function callerCanReadVaultPath(
   }
 }
 
-/**
- * Is `rel` default-denied under EITHER name: as written, or as the symlink-resolved target it reaches
- * (a `pics -> .obsidian` alias must not turn a lexically innocent path into a control directory).
- */
+/** Is `rel` default-denied under EITHER name: as written, or as the symlink-resolved target it reaches
+ *  (a `pics -> .obsidian` alias must not turn a lexically innocent path into a control directory). */
 export function defaultDeniedUnderEitherName(root: string, rel: string): boolean {
   const folders = controlFoldersOf(root);
-  return [normalizeVaultPath(rel), resolveVaultPathChecked(root, rel).aclRel].some((p) =>
-    isDefaultDenied(p, undefined, folders),
+  // The name first: a link that cannot be resolved must not turn this denial into a path error.
+  return (
+    isDefaultDenied(normalizeVaultPath(rel), undefined, folders) ||
+    isDefaultDenied(resolveVaultPathChecked(root, rel).aclRel, undefined, folders)
   );
 }
 
@@ -355,6 +355,11 @@ export class ImmutableRewriteSkips {
     } catch {
       return true;
     }
+  }
+
+  /** Is `rel` in a protected control folder? Such a note is not even read for a rewrite. */
+  isControl(rel: string): boolean {
+    return this.acl?.defaultDenied(normalizeVaultPath(rel)) === true;
   }
 
   /** May the caller read `rel`: whether an error or report may name it (callerCanReadVaultPath). */

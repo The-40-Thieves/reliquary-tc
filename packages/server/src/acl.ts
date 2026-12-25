@@ -212,7 +212,7 @@ export const DEFAULT_DENY_ROOTS: readonly string[] = [".obsidian", ".git", ".tra
 export interface ControlFolders {
   /** Is NFC path `p` in a renamed config folder, or in the real folder a linked one leads to? */
   covers(p: string): boolean;
-  /** The folders `covers` speaks for now, sorted: part of the fingerprint. */
+  /** The folders `covers` speaks for now, folded and sorted; a name with `*` if it cannot tell. */
   names(): string[];
 }
 
@@ -233,8 +233,7 @@ export function isDefaultDenied(
 ): boolean {
   const p = path.normalize("NFC"); // THE-272: decide on the logical name, not its NFC/NFD byte form
   if (grant !== undefined && p === CONTROL_PATHS.get(grant)) return false;
-  // Case-fold unconditionally (THE-272): a mis-cased root could alias the real one. Only ever denies
-  // MORE; the grant check above stays exact. See docs/design/acl-folder-rules.md.
+  // Folded always (THE-272): it only ever denies MORE. See docs/design/acl-folder-rules.md.
   const lower = p.toLowerCase();
   if (DEFAULT_DENY_ROOTS.some((r) => lower === r || lower.startsWith(`${r}/`))) return true;
   return folders?.covers(p) === true;
@@ -393,9 +392,18 @@ export class FolderAcl {
     const accept = folds === undefined ? this.caseMatchFlags.allow : folds === true;
     return accept ? folded.glob : null;
   }
-  /** The hard default-deny for this vault: the fixed roots plus its own control folders. */
   defaultDenied(path: string, grant?: ControlFile): boolean {
     return isDefaultDenied(path, grant, this.options.controlFolders);
+  }
+  /** Is a protected folder below `path`? For a backend that takes a folder as all it holds. */
+  holdsControlFolder(path: string): boolean {
+    const p = foldPath(path, true);
+    const below = (n: string): boolean => p === "" || n.startsWith(`${p}/`) || n.startsWith("*");
+    return this.options.controlFolders?.names().some(below) === true;
+  }
+  /** Is an ordinary folder protected, as the target of a link? The index may still have its rows. */
+  get protectsOrdinaryFolder(): boolean {
+    return this.options.controlFolders?.names().some((n) => !n.startsWith(".")) === true;
   }
   /** Whether any path is immutable for this ACL (a vault with a raw-sources folder). */
   get hasImmutablePaths(): boolean {
@@ -445,6 +453,11 @@ export class FolderAcl {
   }
   get deletePaths(): string[] | undefined {
     return this.cfg.deletePaths ? [...this.cfg.deletePaths] : undefined;
+  }
+  /** The configured policy alone. For a binding that must survive a config folder appearing. */
+  policyFingerprint(grantedScopes: Iterable<string>): string {
+    this.settle();
+    return aclFingerprint(this.cfg, grantedScopes);
   }
   /** THE-496: the fingerprint of THIS vault's effective ACL for a caller holding `grantedScopes`. */
   fingerprint(grantedScopes: Iterable<string>): string {

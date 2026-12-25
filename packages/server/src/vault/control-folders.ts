@@ -15,6 +15,8 @@ const DENY_MARKERS = [
   "appearance.json",
   "workspace.json",
   "workspace-mobile.json",
+  "workspaces.json",
+  "bookmarks.json",
 ];
 /** What a plugin folder holds. A plugin is what the deny protects, so one is a marker by itself. */
 const PLUGIN_MARKERS = ["manifest.json", "data.json"];
@@ -33,10 +35,20 @@ interface DotFolder {
 }
 interface Snapshot {
   readonly at: number;
-  /** False when the vault root could not be listed: `folders` is then only what was known before. */
-  readonly listed: boolean;
+  /** Is `folders` this look's own listing? If not: "stale" is an earlier one, "none" is no listing
+   *  at all, "gone" is a root that is not there: `folders` is then what was last known. */
+  readonly source: "listed" | "stale" | "none" | "gone";
   readonly folders: readonly DotFolder[];
 }
+
+/** What `names` adds when the root could not be listed: every dot-folder is then denied, and with no
+ *  listing at all every path. Each state needs its own name, since the fingerprint is built on them. */
+const UNKNOWN_NAMES: Record<Snapshot["source"], readonly string[]> = {
+  listed: [],
+  gone: [".*"],
+  stale: ["*"],
+  none: ["**"],
+};
 
 const fold = (p: string): string => foldPath(p, true);
 
@@ -46,11 +58,12 @@ const isAbsent = (e: unknown): boolean => {
   return code === "ENOENT" || code === "ENOTDIR";
 };
 
+/** Is there a file (or a link) at `abs`? A folder does not count: writing `app.json/note.md` creates
+ *  one, and that must not close the folder around it. */
 function present(abs: string): boolean {
   try {
     // eslint-disable-next-line security/detect-non-literal-fs-filename -- a fixed marker name under a top-level folder of the vault root; read-only lstat.
-    lstatSync(abs);
-    return true;
+    return !lstatSync(abs).isDirectory();
   } catch (e) {
     return !isAbsent(e);
   }
@@ -94,8 +107,10 @@ class VaultControlFolders implements ControlFolders {
 
   covers(path: string): boolean {
     const p = fold(path);
-    const { listed, folders } = this.snapshot();
-    if (p.startsWith(".") && this.coversDotPath(path, p, listed, folders)) return true;
+    const { source, folders } = this.snapshot();
+    // Never listed: any folder could be the target of a link nobody has seen.
+    if (source === "none") return true;
+    if (p.startsWith(".") && this.coversDotPath(path, p, source === "listed", folders)) return true;
     return folders.some(({ target, control }) => {
       if (target === null) return false;
       if (p === target) return control;
@@ -104,8 +119,8 @@ class VaultControlFolders implements ControlFolders {
   }
 
   names(): string[] {
-    const { listed, folders } = this.snapshot();
-    const names = new Set(listed ? [] : ["*"]);
+    const { source, folders } = this.snapshot();
+    const names = new Set(UNKNOWN_NAMES[source]);
     for (const f of folders) {
       if (!f.control) continue;
       if (!DEFAULT_DENY_ROOTS.includes(f.folded)) names.add(f.folded);
@@ -138,16 +153,19 @@ class VaultControlFolders implements ControlFolders {
     const now = performance.now();
     if (this.last !== undefined && now - this.last.at < SNAPSHOT_MAX_AGE_MS) return this.last;
     let names: string[];
-    let listed = true;
+    let source: Snapshot["source"] = "listed";
     try {
       // eslint-disable-next-line security/detect-non-literal-fs-filename -- the registered vault root; read-only listing.
       names = readdirSync(this.root).filter((name) => name.startsWith("."));
-    } catch {
-      listed = false;
+    } catch (e) {
+      const seen = this.last?.source === "listed" || this.last?.source === "stale";
+      source = isAbsent(e) ? "gone" : seen ? "stale" : "none";
       const known = this.last?.folders.map((f) => f.name) ?? [];
       names = [...new Set([...DEFAULT_DENY_ROOTS, ...known])];
     }
-    this.last = { at: now, listed, folders: names.map((name) => this.inspect(name)) };
+    // Rows in the index outlive a root that went away, so what was protected stays protected.
+    const kept = source === "gone" ? this.last?.folders : undefined;
+    this.last = { at: now, source, folders: kept ?? names.map((name) => this.inspect(name)) };
     return this.last;
   }
 

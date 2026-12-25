@@ -7,6 +7,7 @@
 // fail closed under one (THE-270 contract, matching list_templates/search_dql).
 import { err, VaultId, VaultPath } from "@the-40-thieves/reliquary-tc-shared";
 import { z } from "zod";
+import type { FolderAcl } from "../../acl";
 import type { ToolDefinition } from "../../mcp/registry";
 import { applyTrailers } from "../../provenance/stamp";
 import { enforcePathAcl } from "../../vault/acl-path";
@@ -107,6 +108,12 @@ async function stagedPaths(deps: M4Deps, vaultId: string): Promise<string[]> {
   }
 }
 
+/** Git takes a folder as everything below it, so one that holds a protected folder is refused. */
+function refuseFolderAroundControl(acl: FolderAcl | undefined, rel: string): void {
+  if (acl?.holdsControlFolder(rel))
+    throw err.aclDenied("path contains a protected folder; name the files instead", { path: rel });
+}
+
 export function buildGitTools(deps: M4Deps): ToolDefinition[] {
   return [
     defineTool({
@@ -168,6 +175,7 @@ export function buildGitTools(deps: M4Deps): ToolDefinition[] {
         const v = deps.vaultRegistry.resolve(input.vault);
         const rel = normalizeVaultPath(input.path);
         enforcePathAcl(ctx.acl, "read", rel, v.root, ctx.grantedScopes);
+        refuseFolderAroundControl(ctx.acl, rel);
         const { client } = openBridge(deps, v.id, "git");
         const result = await client.request<Record<string, unknown>>({
           method: "POST",
@@ -238,7 +246,10 @@ export function buildGitTools(deps: M4Deps): ToolDefinition[] {
       handler: async (input, ctx) => {
         const v = deps.vaultRegistry.resolve(input.vault);
         const rels = input.paths.map((p) => normalizeVaultPath(p));
-        for (const rel of rels) enforcePathAcl(ctx.acl, "write", rel, v.root, ctx.grantedScopes);
+        for (const rel of rels) {
+          enforcePathAcl(ctx.acl, "write", rel, v.root, ctx.grantedScopes);
+          refuseFolderAroundControl(ctx.acl, rel);
+        }
         const { client } = openBridge(deps, v.id, "git");
         const result = await client.request<Record<string, unknown>>({
           method: "POST",
