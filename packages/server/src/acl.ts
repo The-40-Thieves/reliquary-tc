@@ -445,8 +445,8 @@ export class FolderAcl {
 // rules changes the effective ACL and must change the fingerprint. See docs/design/acl-folder-rules.md.
 export function aclFingerprint(cfg: AclConfigT, grantedScopes: Iterable<string>): string {
   const canon = {
-    // v3 invalidates persisted path sets predating per-directory, fail-closed case matching.
-    predicate: 3,
+    // Bumped when the predicate changes. v4 drops path sets built while CONTROL_FILES were exempt.
+    predicate: 4,
     readOnly: cfg.readOnly === true,
     strictReadDefault: cfg.strictReadDefault === true,
     // The case behavior the globs match with is part of the effective ACL: identical configs on

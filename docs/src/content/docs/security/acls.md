@@ -23,13 +23,6 @@ rejected under a folder ACL: a hard link aliases an inode that path canonicaliza
 dereference, so it could otherwise serve a file outside the allowed folder. Reads run on the
 opened file descriptor (fstat + read on the same object).
 
-`.obsidian/bookmarks.json` and `.obsidian/workspaces.json` are denied with the rest of `.obsidian`.
-Only the bookmark tools (`list_bookmarks`, `add_bookmark`, `remove_bookmark`) and the workspace tools
-(`list_workspaces`, `open_workspace`, `save_workspace`) reach them, each only its own file and with
-its own scope (`read:bookmarks`, `write:workspaces`, and so on). Note, attachment and bulk tools and
-resource URIs get `acl_denied` for both files, whatever the whitelists say, and `inspect_acl` reports
-them as denied. If you set whitelists, they still have to cover the file for its tools to work.
-
 This refusal covers every read of a vault file, not only note reads: the `.obsidian` config
 readers, the `.obsidian/app.json` Excluded-files list the indexer loads, the git metadata
 `git_commit` binds its confirmation to, the session traces and the staged copy a sandboxed
@@ -45,6 +38,19 @@ the last good Excluded-files list (the doctor reports it), and a linked file und
 `git_commit` refuse rather than fingerprint it. To keep one file shared between vaults, copy it
 instead of linking it. A sandboxed `session_rerun` leaves a hard-linked or symlinked file out of its
 copy, so the replay of a call that read it fails there as it does live.
+
+### Bookmarks and workspaces
+
+`.obsidian/bookmarks.json` and `.obsidian/workspaces.json` are denied with the rest of `.obsidian`.
+Only the bookmark tools (`list_bookmarks`, `add_bookmark`, `remove_bookmark`) and the workspace tools
+(`list_workspaces`, `open_workspace`, `save_workspace`) reach them, each only its own file and with
+its own scope (`read:bookmarks`, `write:workspaces`, and so on). Note, attachment and bulk tools and
+resource URIs get `acl_denied` for both files, whatever the whitelists say. If you set whitelists,
+they still have to cover the file for its tools to work.
+
+Every other tool treats the two files like the rest of `.obsidian`: `inspect_acl` reports them as
+denied, `get_provenance` returns no records for them, `git_status` leaves them out, and `git_diff`
+and `git_stage` refuse them.
 
 ### Memory entities follow the read ACL
 
