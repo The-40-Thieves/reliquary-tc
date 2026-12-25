@@ -537,8 +537,10 @@ export async function stageSandbox(
     const root = join(base, "vault");
     const cache = join(base, "cache");
     touchSandboxHeartbeat(base);
-    const protectedFolders = controlFoldersOf(vaultRoot).names();
-    copyTreeKeepingIdentity(vaultRoot, root, protectedFolders);
+    // One look at the disk for both: a folder left out but not denied would show its rows.
+    const protectedFolders = controlFoldersOf(vaultRoot).namesOnDisk();
+    const omit = protectedFolders.map((name) => foldPath(name, true));
+    copyTreeKeepingIdentity(vaultRoot, root, omit);
     denyInCopy(root, protectedFolders);
     touchSandboxHeartbeat(base);
     for (const name of SANDBOX_DBS) {
