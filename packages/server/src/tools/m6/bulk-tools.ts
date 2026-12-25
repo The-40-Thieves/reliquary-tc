@@ -16,7 +16,6 @@
 //
 // idempotency_key / bulk_idempotency_key are accepted as forward-compat surface
 // (replay dedup is THE-197, Policy layer) — same stance as M1 WriteOptions.
-import { existsSync } from "node:fs";
 import {
   ElicitToken,
   err,
@@ -60,17 +59,22 @@ import {
   trashNote,
   writeNoteAtomicGuarded,
 } from "../../vault/notes-io";
-import { contentHash, normalizeVaultPath, resolveVaultPath, walkVault } from "../../vault/paths";
+import { contentHash, normalizeVaultPath, resolveVaultPath } from "../../vault/paths";
 import { applyWriteBatch, isIncompleteRollback } from "../../vault/write-batch";
 import { noteWriteOrigin, preflightNoteWrite } from "../../vault/write-gate";
 import { createModeConflictError, overwriteModeMissingError } from "../../vault/write-mode-errors";
 import { defineTool } from "../m1/define";
 import { immutableSkipShape, schemaSkipShape } from "../scan-warnings";
 import {
+  assertPlanMovesRows,
+  diskPath,
   type MoveRow,
   markWouldBlock,
   planMoves,
+  plannedSource,
   preflightRewrites,
+  refuseCollidingRows,
+  refuseTakenDestinations,
   unreadableOut,
 } from "./bulk-move-plan";
 import {
@@ -414,13 +418,15 @@ export function buildBulkTools(deps: M6Deps): ToolDefinition[] {
             const fromEx = noteExists(resolveVaultPath(v.root, fromRel));
             if (!fromEx.exists || fromEx.type === "folder")
               throw err.noteNotFound("source note not found", { path: fromRel });
+            const source = plannedSource(v.root, fromRel, toRel);
             const toEx = noteExists(resolveVaultPath(v.root, toRel));
             if (toEx.exists && toEx.type === "folder")
               throw err.invalidInput("destination is a folder", { path: toRel });
             const destExists = toEx.exists;
             if (destExists && !input.overwrite)
               throw err.noteExists("destination already exists; set overwrite", { path: toRel });
-            return { from: m.from, to: m.to, fromRel, toRel, destExists, ok: true };
+            const toDisk = diskPath(v.root, toRel);
+            return { from: m.from, to: m.to, fromRel: source, toRel, toDisk, destExists, ok: true };
           } catch (e) {
             const error = bulkItemError(e);
             return { from: m.from, to: m.to, ok: false, error };
@@ -428,67 +434,27 @@ export function buildBulkTools(deps: M6Deps): ToolDefinition[] {
         });
         refuseUnreadableBatch(ctx, v.root, unreadableSource, input.dry_run);
 
-        // In-batch hazards the per-row pass cannot see: a destination claimed by
-        // two moves (the 2nd clobbers the 1st, whose source is already hardDeleted
-        // -> permanent loss) and chained moves (a dest that is also a source) which
-        // corrupt order-dependently. Reject the offending rows so dry_run and the
-        // real run share outcomes (the all-or-nothing contract).
-        const okFrom = new Set<string>();
-        const okTo = new Set<string>();
-        const sourceRows = new Map<string, number[]>();
-        for (const [i, r] of rows.entries()) {
-          if (r.ok && r.fromRel && r.toRel) {
-            okFrom.add(r.fromRel);
-            okTo.add(r.toRel);
-            sourceRows.set(r.fromRel, [...(sourceRows.get(r.fromRel) ?? []), i]);
-          }
-        }
-        const claimed = new Set<string>();
-        for (const [i, r] of rows.entries()) {
-          if (!r.ok || !r.fromRel || !r.toRel) continue;
-          let reason: string | null = null;
-          // Two rows naming one source leave the destination ambiguous, so both are refused (the
-          // note moves nowhere), and each names the other.
-          const other = (sourceRows.get(r.fromRel) ?? []).find((j) => j !== i);
-          if (other !== undefined)
-            reason = `source is also claimed by row ${other + 1} of this batch`;
-          else if (okFrom.has(r.toRel))
-            reason = "destination is also a source of another move in this batch (chained move)";
-          else if (okTo.has(r.fromRel))
-            reason = "source is also a destination of another move in this batch (chained move)";
-          else if (claimed.has(r.toRel))
-            reason = "destination already claimed by another move in this batch";
-          if (reason) {
-            r.ok = false;
-            r.error = new ReliquaryTcError("invalid_input", reason, {
-              from: r.fromRel,
-              to: r.toRel,
-            }).toJSON();
-          } else {
-            claimed.add(r.toRel);
-          }
-        }
+        refuseCollidingRows(v.root, rows);
 
         const moveMap = new Map<string, string>();
         for (const r of rows) if (r.ok && r.fromRel && r.toRel) moveMap.set(r.fromRel, r.toRel);
-        const replacing = (): Set<string> =>
+        const replacing = (nameOf: (r: MoveRow) => string | undefined): Set<string> =>
           new Set(
-            rows.flatMap((r) =>
-              r.ok && r.toRel && r.destExists && input.overwrite ? [r.toRel] : [],
-            ),
+            rows.flatMap((r) => {
+              const to = nameOf(r);
+              return r.ok && to && r.destExists && input.overwrite ? [to] : [];
+            }),
           );
 
         // The caller-visible filter for the REPORT (the rewrite is vault-wide regardless), judged on
         // the canonical identity (read_note's decision), not the walked display path.
         const visible = memoizedReadableResolved(ctx.acl, v.root, ctx.grantedScopes);
         const skips = new ImmutableRewriteSkips(ctx.acl, v.root, ctx.grantedScopes);
-        const plan = (defense: VaultMemoryDefenseConfig, metrics: MetricsRecorder | undefined) =>
-          planMoves({
+        const plan = (defense: VaultMemoryDefenseConfig, metrics: MetricsRecorder | undefined) => {
+          const planned = planMoves({
             root: v.root,
             moveMap,
-            // the vault as it is NOW: a re-plan must see a note added since the last one
-            prePaths: walkVault(v.root, { extensions: [".md"] }).map((e) => e.relPath),
-            replacing: replacing(),
+            replacing: replacing((r) => r.toDisk),
             updateBacklinks: input.update_backlinks,
             defense,
             metrics,
@@ -496,6 +462,9 @@ export function buildBulkTools(deps: M6Deps): ToolDefinition[] {
             mayRead: (rel) => callerMayReadNote(ctx, v.root, rel),
             skips,
           });
+          assertPlanMovesRows(rows, planned.moved);
+          return planned;
+        };
 
         if (input.dry_run) {
           // The same plan the real run commits, minus the memoryDefense scan (a preview, not a write).
@@ -563,7 +532,7 @@ export function buildBulkTools(deps: M6Deps): ToolDefinition[] {
             ),
           commit: (p, recheck) => {
             const trashed: Array<{ trashedTo: string; abs: string }> = [];
-            const overwriting = replacing();
+            const overwriting = replacing((r) => r.toRel);
             try {
               // The write gate judges each moved note against its source (before the batch removes it), and
               // each planned rewrite as the batch will write it, before any trash or snapshot, so a refused
@@ -611,7 +580,8 @@ export function buildBulkTools(deps: M6Deps): ToolDefinition[] {
                   removals: p.moved.map((m) => ({
                     abs: m.fromAbs,
                     rel: m.fromRel,
-                    expected: m.raw,
+                    // exact bytes: two files can decode to the same text
+                    expected: Buffer.from(m.raw),
                   })),
                 },
               );
@@ -628,25 +598,9 @@ export function buildBulkTools(deps: M6Deps): ToolDefinition[] {
               if (!undone) ctx.markEffectCommitted?.();
               // A destination that appeared after the rows were validated refuses its create (the
               // batch rolled back whole): that row fails alone, the rest are planned again.
-              if (undone && e instanceof ReliquaryTcError && e.code === "note_exists") {
-                const raced = rows.filter(
-                  (r) =>
-                    r.ok &&
-                    r.toRel &&
-                    !overwriting.has(r.toRel) &&
-                    existsSync(resolveVaultPath(v.root, r.toRel)),
-                );
-                for (const r of raced) {
-                  r.ok = false;
-                  r.error = err
-                    .noteExists("destination already exists; set overwrite", {
-                      path: r.toRel,
-                    })
-                    .toJSON();
-                  if (r.fromRel) moveMap.delete(r.fromRel);
-                }
-                if (raced.length > 0) throw new PlanChanged();
-              }
+              const taken = undone && e instanceof ReliquaryTcError && e.code === "note_exists";
+              if (taken && refuseTakenDestinations(v.root, rows, moveMap, overwriting))
+                throw new PlanChanged();
               throw e;
             }
             ctx.markEffectCommitted?.();
