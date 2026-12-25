@@ -8,7 +8,7 @@
 // in the server goes through casConflict; the source-scan gate in test/cas-source-gate.test.ts keeps
 // it that way.
 import { err, grantsAll } from "@the-40-thieves/reliquary-tc-shared";
-import type { FolderAcl } from "../acl";
+import type { ControlFile, FolderAcl } from "../acl";
 import { callerCanReadVaultPath } from "./acl-path";
 import { noteReadProof } from "./write-gate";
 
@@ -24,10 +24,11 @@ export function callerMayReadFile(
   root: string,
   rel: string,
   readScope: string,
+  controlFile?: ControlFile,
 ): boolean {
   return (
     grantsAll(ctx.grantedScopes, [readScope]) &&
-    callerCanReadVaultPath(ctx.acl, ctx.grantedScopes, root, rel)
+    callerCanReadVaultPath(ctx.acl, ctx.grantedScopes, root, rel, controlFile)
   );
 }
 
@@ -46,8 +47,9 @@ export function requireContentRead(
   root: string,
   rel: string,
   readScope = "read:notes",
+  controlFile?: ControlFile,
 ): void {
-  if (!callerMayReadFile(ctx, root, rel, readScope))
+  if (!callerMayReadFile(ctx, root, rel, readScope, controlFile))
     throw err.invalidInput(CONTENT_READ_REQUIRED, { path: rel });
 }
 
@@ -74,6 +76,8 @@ export interface CasCheck {
   rel: string;
   /** The read scope the file's kind needs; read:notes for a note. */
   readScope?: string;
+  /** Set by the tool that owns the control file at `rel` (CONTROL_FILES). */
+  controlFile?: ControlFile;
   prevHash: string | undefined;
   /** null when the file does not exist yet (bookmarks.json and workspaces.json may not). */
   currentHash: string | null;
@@ -89,6 +93,7 @@ export function checkCas(check: CasCheck): void {
     check.root,
     check.rel,
     check.readScope ?? "read:notes",
+    check.controlFile,
   );
   if (!mayRead) throw err.invalidInput(CONTENT_READ_REQUIRED, { path: check.rel });
   if (check.prevHash === check.currentHash) {

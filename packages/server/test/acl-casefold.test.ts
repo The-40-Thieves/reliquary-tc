@@ -15,11 +15,17 @@ describe("THE-272 case-fold folder-ACL hardening", () => {
     expect(isDefaultDenied(".Trash/note.md")).toBe(true);
   });
 
-  it("keeps the exempt allowlist exact so a mis-cased path is not wrongly exempted", () => {
-    expect(isDefaultDenied(".obsidian/bookmarks.json")).toBe(false);
-    expect(isDefaultDenied(".obsidian/workspaces.json")).toBe(false);
-    // a mis-cased variant is not the exempt file where case is significant, so it stays denied
-    expect(isDefaultDenied(".obsidian/Bookmarks.json")).toBe(true);
+  it("opens a control file only to its own grant, matched exactly", () => {
+    expect(isDefaultDenied(".obsidian/bookmarks.json")).toBe(true);
+    expect(isDefaultDenied(".obsidian/workspaces.json")).toBe(true);
+    expect(isDefaultDenied(".obsidian/bookmarks.json", "bookmarks")).toBe(false);
+    expect(isDefaultDenied(".obsidian/workspaces.json", "workspaces")).toBe(false);
+    // neither the other file, nor a neighbour, nor a mis-cased variant where case is significant
+    expect(isDefaultDenied(".obsidian/workspaces.json", "bookmarks")).toBe(true);
+    expect(isDefaultDenied(".obsidian/app.json", "bookmarks")).toBe(true);
+    expect(isDefaultDenied(".obsidian/Bookmarks.json", "bookmarks")).toBe(true);
+    // an id that names no control file opens nothing
+    expect(isDefaultDenied(".obsidian/bookmarks.json", "toString" as never)).toBe(true);
   });
 
   it("folds whitelist globs only on request (case-insensitive filesystem)", () => {
