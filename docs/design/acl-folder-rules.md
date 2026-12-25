@@ -80,7 +80,8 @@ byte/case form a rule was authored in:
     in-vault target of a linked control folder is denied as well. The target `""` (the root) is
     skipped, since it would deny the vault. The control-file grant does not extend to a link's
     target: the owning tools already refuse a linked config folder when they open the file.
-    A `session_rerun` sandbox copies no links, so it leaves those targets out of the copy.
+    A `session_rerun` sandbox copies no links, so it leaves those targets out, and marks an empty
+    folder in their place: its copied database can still hold rows for them.
   - *A target is an ordinary folder,* so a vault walk lists it and the index can hold rows from
     before it was linked. A caller is therefore a restricted reader while one exists
     (`readEnumerationUnrestricted`), link maintenance after a move neither reads nor rewrites notes

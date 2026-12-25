@@ -26,7 +26,7 @@ import { tableExists } from "../db/introspect";
 import { openDatabase } from "../db/open";
 import type { Database } from "../db/types";
 import { READ_ONLY_DENIAL_MESSAGE, type ToolRegistry } from "../mcp/registry";
-import { controlFoldersOf } from "../vault/control-folders";
+import { controlFoldersOf, denyInCopy } from "../vault/control-folders";
 
 import {
   RERUN_TMP_PREFIX,
@@ -537,7 +537,9 @@ export async function stageSandbox(
     const root = join(base, "vault");
     const cache = join(base, "cache");
     touchSandboxHeartbeat(base);
-    copyTreeKeepingIdentity(vaultRoot, root, controlFoldersOf(vaultRoot).names());
+    const protectedFolders = controlFoldersOf(vaultRoot).names();
+    copyTreeKeepingIdentity(vaultRoot, root, protectedFolders);
+    denyInCopy(root, protectedFolders);
     touchSandboxHeartbeat(base);
     for (const name of SANDBOX_DBS) {
       const src = join(cacheDir, name);

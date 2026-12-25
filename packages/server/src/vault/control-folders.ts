@@ -1,8 +1,16 @@
 // Obsidian's config folder can carry another name (always a top-level dot-folder), a vault can hold
 // several, and any of them can be a link to an ordinary folder. This is what the hard default-deny
 // (acl.ts) asks about a vault beyond the fixed names. Design: docs/design/acl-folder-rules.md.
-import { lstatSync, readdirSync, realpathSync } from "node:fs";
+import {
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  realpathSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
+import { err } from "@the-40-thieves/reliquary-tc-shared";
 import { type ControlFolders, DEFAULT_DENY_ROOTS, foldPath } from "../acl";
 
 /** Files that mark a config folder for plugin discovery: Obsidian writes app.json on first open and
@@ -50,6 +58,7 @@ const UNKNOWN_NAMES: Record<Snapshot["source"], readonly string[]> = {
   none: ["**"],
 };
 
+const byCodeUnit = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 const fold = (p: string): string => foldPath(p, true);
 
 /** The entry is not there. Every other failure means "cannot tell", which counts as present. */
@@ -126,7 +135,7 @@ class VaultControlFolders implements ControlFolders {
       if (!DEFAULT_DENY_ROOTS.includes(f.folded)) names.add(f.folded);
       if (f.target !== null) names.add(f.target);
     }
-    return [...names].sort();
+    return [...names].sort(byCodeUnit);
   }
 
   private coversDotPath(
@@ -191,3 +200,25 @@ class VaultControlFolders implements ControlFolders {
 
 /** The control folders of the vault at `root`, read from disk as they are asked about. */
 export const controlFoldersOf = (root: string): ControlFolders => new VaultControlFolders(root);
+
+/**
+ * Make the copy of a vault at `root` deny the folders its original denied as `names`, which the copy
+ * left out. A copied database can still hold rows for them, and the copy has neither the link nor the
+ * files they were recognized by. Each becomes an empty folder with a marker, reached by a dot-link
+ * when it is not a top-level dot-folder itself. Throws when the original could not tell them all.
+ */
+export function denyInCopy(root: string, names: readonly string[]): void {
+  const unknown = new Set(Object.values(UNKNOWN_NAMES).flat());
+  if (names.some((name) => unknown.has(name)))
+    throw err.pathInvalid("the vault root could not be listed, so it cannot be copied safely", {});
+  for (const [i, name] of names.entries()) {
+    const dir = join(root, name);
+    // eslint-disable-next-line security/detect-non-literal-fs-filename -- a folder of the disposable copy, named by the original's own listing.
+    mkdirSync(dir, { recursive: true });
+    // eslint-disable-next-line security/detect-non-literal-fs-filename -- a fixed marker name in the folder just made.
+    writeFileSync(join(dir, "app.json"), "{}");
+    if (name.startsWith(".") && !name.includes("/")) continue;
+    // eslint-disable-next-line security/detect-non-literal-fs-filename -- a fixed link name in the disposable copy, to the folder just made.
+    symlinkSync(dir, join(root, `.left-out-${i}`), "junction");
+  }
+}
