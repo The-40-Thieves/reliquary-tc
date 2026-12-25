@@ -15,9 +15,10 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import type { ToolResult } from "@the-40-thieves/reliquary-tc-shared";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { issueElicitToken } from "../src/elicit";
 import { argsHash } from "../src/hash";
+import * as bulkMovePlan from "../src/tools/m6/bulk-move-plan";
 import {
   assertPlanMovesRows,
   type PlannedMove,
@@ -25,6 +26,7 @@ import {
 } from "../src/tools/m6/bulk-move-plan";
 import { buildBulkTools } from "../src/tools/m6/bulk-tools";
 import { nativeVaultIo } from "../src/vault/notes-io";
+import * as writeBatch from "../src/vault/write-batch";
 import { makeTestVault, type TestVault } from "./m1-helpers";
 import { type M6Vault, makeM6Vault } from "./m6-helpers";
 import { makeTempDir, rmTemp } from "./tmp";
@@ -39,6 +41,7 @@ interface Row {
 
 let v: M6Vault | TestVault | undefined;
 afterEach(() => {
+  vi.restoreAllMocks();
   v?.cleanup();
   v = undefined;
 });
@@ -255,15 +258,16 @@ function tellCaseApart(dir: string, on: boolean): boolean {
   return existsSync(join(dir, "KEEP.md")) !== on;
 }
 
-const CASE_PER_FOLDER = ((): boolean => {
-  if (process.platform !== "win32") return false;
+function canSetCasePerFolder(): boolean {
   const dir = makeTempDir("obtc-case-folder-");
   try {
     return tellCaseApart(dir, true);
   } finally {
     rmTemp(dir);
   }
-})();
+}
+
+const CASE_PER_FOLDER = process.platform === "win32" && canSetCasePerFolder();
 
 describe.runIf(CASE_PER_FOLDER)("bulk_move_notes where folders differ on case", () => {
   /** Moves two notes to `to` under names differing only by case; `prepare` sets the folders up. */
@@ -389,6 +393,59 @@ describe("bulk_move_notes refuses a source that is not UTF-8 text", () => {
     expect(readFileSync(join(h.root, "dir/a.png"))).toEqual(bytes);
     expect(h.exists("a.png")).toBe(false);
     expect(h.read("b.md")).toBe("b\n");
+  });
+});
+
+// Another process swaps the source for bytes that are not text while the move is under way. Decoded,
+// each invalid byte reads as U+FFFD, which is also what the original holds: only its bytes differ.
+describe("bulk_move_notes and a source replaced by one that is not UTF-8 text", () => {
+  const SWAPPED = Buffer.from([0x78, 0xff, 0x0a]);
+  const realPlan = bulkMovePlan.planMoves;
+  const realBatch = writeBatch.applyWriteBatch;
+
+  it.each([
+    [
+      "before it is planned",
+      (swap: () => void) =>
+        vi.spyOn(bulkMovePlan, "planMoves").mockImplementationOnce((args) => {
+          swap();
+          return realPlan(args);
+        }),
+    ],
+    [
+      "between the plan and the commit",
+      (swap: () => void) =>
+        vi.spyOn(writeBatch, "applyWriteBatch").mockImplementationOnce((writes, hooks) => {
+          swap();
+          realBatch(writes, hooks);
+        }),
+    ],
+    [
+      "after the last re-check",
+      (swap: () => void) =>
+        vi.spyOn(writeBatch, "applyWriteBatch").mockImplementationOnce((writes, hooks) =>
+          realBatch(writes, {
+            ...hooks,
+            beforeCommit: () => {
+              hooks?.beforeCommit?.();
+              swap();
+            },
+          }),
+        ),
+    ],
+  ])("%s: keeps the source and moves nothing", async (_when, arrange) => {
+    const h = vault({ "a.txt": "x\ufffd\n", "b.md": "[[a.txt]]\n" });
+    const spy = arrange(() => writeFileSync(join(h.root, "a.txt"), SWAPPED));
+    const moves = [
+      { from: "a.txt", to: "a2.txt" },
+      { from: "b.md", to: "b2.md" },
+    ];
+    const r = await h.callConfirmed("bulk_move_notes", { vault: h.id, moves, dry_run: false });
+    expect(spy).toHaveBeenCalled();
+    expect(readFileSync(join(h.root, "a.txt"))).toEqual(SWAPPED);
+    expect(h.exists("a2.txt")).toBe(false);
+    expect(r.ok ? "ok" : r.error.code).toBe("invalid_input");
+    expect([h.read("b.md"), h.exists("b2.md")]).toEqual(["[[a.txt]]\n", false]);
   });
 });
 
