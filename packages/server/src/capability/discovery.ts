@@ -6,6 +6,7 @@
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { z } from "zod";
+import { CONFIG_MARKERS } from "../vault/control-folders";
 import { readNote } from "../vault/notes-io";
 import { type PluginManifest, parseManifest } from "./manifest";
 
@@ -61,9 +62,6 @@ export interface ConfigDirResult {
 }
 
 const DEFAULT_CONFIG_DIR = ".obsidian";
-// A directory is an Obsidian config dir if it carries one of these. app.json is written on first
-// open; community-plugins.json appears once a community plugin is enabled. Either is a reliable marker.
-const CONFIG_MARKERS = ["app.json", "community-plugins.json"];
 
 function looksLikeConfigDir(dir: string): boolean {
   return CONFIG_MARKERS.some((m) => existsSync(join(dir, m)));

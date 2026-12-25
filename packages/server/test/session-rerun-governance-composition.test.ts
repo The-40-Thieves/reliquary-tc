@@ -120,10 +120,9 @@ describe("THE-645 item 3 fix round 1, finding 4 — withReadOnlyAcl composed wit
     // `aclByVault.get(vaultId) ?? acl` (governance.ts's real resolver formula) returns it un-forced
     // and the root-level forcing above is moot for this vault.
     expect(governance.aclByVault.get(WITH_OWN)?.readOnly).toBe(true);
-    // The vault with NO acl block of its own is correctly absent from aclByVault (wireGovernance
-    // only populates entries for vaults that HAD one — governance.ts's `.filter((v) => v.acl !==
-    // undefined)`), so it falls through to the now-forced root via the resolver's `?? acl`.
-    expect(governance.aclByVault.has(NO_OWN)).toBe(false);
+    // The vault with NO acl block of its own gets one built from the now-forced root config (it has a
+    // root folder, so its ACL knows that folder's control folders): it must be read-only as well.
+    expect(governance.aclByVault.get(NO_OWN)?.readOnly).toBe(true);
   });
 
   it("end-to-end: the real wireGovernance-built registry refuses a write for BOTH the per-vault-acl vault and the fallback-to-root vault", async () => {

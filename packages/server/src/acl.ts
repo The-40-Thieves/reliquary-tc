@@ -204,10 +204,17 @@ export function globPredicate(
   return (path) => matchTokens(tokens, path.normalize("NFC"), caseInsensitive);
 }
 
-// Hard default-deny baseline (THE-268): the Obsidian/VCS control directories are never reachable
-// through the folder ACL, regardless of the allowlist, for read/write/delete — `.obsidian/plugins/
-// */data.json` routinely holds plugin API keys and Obsidian Sync passwords.
-const DEFAULT_DENY_ROOTS = [".obsidian", ".git", ".trash"];
+// Hard default-deny baseline (THE-268): never reachable through the folder ACL, whatever the
+// allowlist: `.obsidian/plugins/*/data.json` routinely holds API keys and Obsidian Sync passwords.
+export const DEFAULT_DENY_ROOTS: readonly string[] = [".obsidian", ".git", ".trash"];
+
+/** The control folders only the vault's own disk shows (vault/control-folders.ts). */
+export interface ControlFolders {
+  /** Is NFC path `p` in a renamed config folder, or in the real folder a linked one leads to? */
+  covers(p: string): boolean;
+  /** The folders `covers` speaks for now, sorted: part of the fingerprint. */
+  names(): string[];
+}
 
 /** Control files a tool may own: granted by id, so no caller input can select or widen the path. */
 export const CONTROL_FILES = {
@@ -217,16 +224,20 @@ export const CONTROL_FILES = {
 export type ControlFile = keyof typeof CONTROL_FILES;
 const CONTROL_PATHS: ReadonlyMap<string, string> = new Map(Object.entries(CONTROL_FILES));
 
-/** True under a hard-denied control directory, except for exactly the control file `grant` names. */
-export function isDefaultDenied(path: string, grant?: ControlFile): boolean {
+/** True under a hard-denied control directory, except for exactly the control file `grant` names.
+ *  Given a FolderAcl, call its `defaultDenied`: it knows the vault's `folders`. */
+export function isDefaultDenied(
+  path: string,
+  grant?: ControlFile,
+  folders?: ControlFolders,
+): boolean {
   const p = path.normalize("NFC"); // THE-272: decide on the logical name, not its NFC/NFD byte form
   if (grant !== undefined && p === CONTROL_PATHS.get(grant)) return false;
-  // Case-fold the control-directory match unconditionally (THE-272): a mis-cased root could alias
-  // the real one on a case-insensitive filesystem. Only ever denies MORE, never exempts, so it is
-  // safe on a case-sensitive filesystem too; the grant check above stays exact. See
-  // docs/design/acl-folder-rules.md.
+  // Case-fold unconditionally (THE-272): a mis-cased root could alias the real one. Only ever denies
+  // MORE; the grant check above stays exact. See docs/design/acl-folder-rules.md.
   const lower = p.toLowerCase();
-  return DEFAULT_DENY_ROOTS.some((r) => lower === r || lower.startsWith(`${r}/`));
+  if (DEFAULT_DENY_ROOTS.some((r) => lower === r || lower.startsWith(`${r}/`))) return true;
+  return folders?.covers(p) === true;
 }
 
 /** The three per-path operation kinds carrying an independent whitelist. */
@@ -250,6 +261,7 @@ const sameScopes = (a: readonly string[], b: readonly string[]): boolean =>
 export interface FolderAclOptions {
   /** Per-directory case behavior: true all fold, false none do, null mixed or unknown. */
   readonly caseFolding?: (rel: string) => boolean | null;
+  readonly controlFolders?: ControlFolders;
 }
 
 // THE-618 item 3: compile a whitelist once. `undefined` (no whitelist for that op) is preserved and
@@ -367,9 +379,8 @@ export class FolderAcl {
     return [...new Set([...exact, ...folded])];
   }
   /** THE-618 item 3: the per-op whitelist decision, against precompiled globs. Returns the matched
-   *  glob string, `null` when a whitelist exists but nothing matched, `undefined` when the op has
-   *  NO whitelist (unrestricted — M0 back-compat); callers must keep the two distinct (allow-all vs
-   *  deny). Replaces the old per-call re-scan of a defensive whitelist copy on per-note hot paths. */
+   *  glob string, `null` when a whitelist exists but nothing matched, `undefined` when the op has NO
+   *  whitelist (unrestricted, M0 back-compat); callers must keep the two distinct (deny vs allow-all). */
   matchedPathGlob(op: AclPathOp, path: string): string | null | undefined {
     const list = this.compiledPaths[op];
     if (list === undefined) return undefined;
@@ -381,6 +392,10 @@ export class FolderAcl {
     const folds = this.folding(p);
     const accept = folds === undefined ? this.caseMatchFlags.allow : folds === true;
     return accept ? folded.glob : null;
+  }
+  /** The hard default-deny for this vault: the fixed roots plus its own control folders. */
+  defaultDenied(path: string, grant?: ControlFile): boolean {
+    return isDefaultDenied(path, grant, this.options.controlFolders);
   }
   /** Whether any path is immutable for this ACL (a vault with a raw-sources folder). */
   get hasImmutablePaths(): boolean {
@@ -434,7 +449,7 @@ export class FolderAcl {
   /** THE-496: the fingerprint of THIS vault's effective ACL for a caller holding `grantedScopes`. */
   fingerprint(grantedScopes: Iterable<string>): string {
     this.settle();
-    return aclFingerprint(this.cfg, grantedScopes);
+    return aclFingerprint(this.cfg, grantedScopes, this.options.controlFolders?.names());
   }
 }
 
@@ -444,10 +459,14 @@ export class FolderAcl {
 // and any difference is safe-by-default (over-conservative, never under). Sets are canonicalized by
 // sorting, but the RULES ARRAY ORDER IS PRESERVED — scopesForPath is last-match-wins, so reordering
 // rules changes the effective ACL and must change the fingerprint. See docs/design/acl-folder-rules.md.
-export function aclFingerprint(cfg: AclConfigT, grantedScopes: Iterable<string>): string {
+export function aclFingerprint(
+  cfg: AclConfigT,
+  grantedScopes: Iterable<string>,
+  controlFolders: readonly string[] = [],
+): string {
   const canon = {
-    // Bumped when the predicate changes. v4 drops path sets built while CONTROL_FILES were exempt.
-    predicate: 4,
+    // Bumped when the predicate changes. v5 drops path sets built without the vault's controlFolders.
+    predicate: 5,
     readOnly: cfg.readOnly === true,
     strictReadDefault: cfg.strictReadDefault === true,
     // The case behavior the globs match with is part of the effective ACL: identical configs on
@@ -461,6 +480,7 @@ export function aclFingerprint(cfg: AclConfigT, grantedScopes: Iterable<string>)
     deletePaths: cfg.deletePaths ? [...cfg.deletePaths].sort() : null,
     // Only when set, so a vault with none keeps the fingerprint (and the persisted rows) it had.
     ...(cfg.immutablePaths?.length ? { immutablePaths: [...cfg.immutablePaths].sort() } : {}),
+    ...(controlFolders.length > 0 ? { controlFolders } : {}),
     scopes: [...new Set(grantedScopes)].sort(),
   };
   return createHash("sha256").update(JSON.stringify(canon), "utf8").digest("hex");
@@ -479,11 +499,9 @@ export function makeIndexReadable(
 ): (vaultId: string) => (rel: string) => boolean {
   return (vaultId) => (rel) => {
     const a = aclByVault.get(vaultId) ?? rootAcl;
-    if (isDefaultDenied(rel)) return false;
-    // THE-618: match against the ACL's precompiled read whitelist. This predicate runs per note for
-    // a whole vault; the previous form allocated a defensive copy of readPaths per note and then
-    // re-normalized `rel` once per glob in it. `undefined` = no whitelist (unrestricted unless
-    // strictReadDefault fails it closed); `null` = a whitelist exists and this path is outside it.
+    if (a.defaultDenied(rel)) return false;
+    // THE-618: precompiled, since this runs per note for a whole vault. `undefined` = no whitelist
+    // (unrestricted unless strictReadDefault fails it closed); `null` = this path is outside it.
     const matched = a.matchedPathGlob("read", rel);
     if (matched === undefined) return a.strictReadDefault !== true;
     return matched !== null;

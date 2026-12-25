@@ -60,6 +60,29 @@ byte/case form a rule was authored in:
   alias the real one on a case-insensitive filesystem. This only ever denies *more*, never exempts,
   so it is safe on a case-sensitive filesystem too; the control-file check stays exact so a
   mis-cased path can never be wrongly opened where case is significant.
+- **Control folders with other names.** The fixed list is not enough: Obsidian lets the config
+  folder be any top-level dot-folder, and a vault can hold several. `FolderAcl.defaultDenied` adds
+  the vault's own (`vault/control-folders.ts`): a top-level dot-folder is denied when it holds a file
+  only a config folder holds, or a plugin. The deny recognizes more than plugin discovery does
+  (`CONFIG_MARKERS`), so the two can only differ on the safe side. Denying *every* dot-folder was
+  rejected because operators whitelist some on purpose, and denying by a `.obsidian` name prefix
+  because it misses other names and hits the server's own `.obsidian-tc` trace folder.
+  - *Live, not resolved at startup.* The disk is asked per check, so a folder created later is
+    covered. An ordinary path costs one `stat` of the vault root; only a path that starts with a dot
+    probes for markers. The root listing is reused for at most a second, and only while the root's
+    mtime is unchanged and old enough to show a further change.
+  - *Fails closed.* An error other than "not there" counts as a marker found, and an unlistable root
+    denies every dot-folder. The segment is probed as written and as every entry it folds to.
+  - *Links.* The ACL judges real paths, so `.obsidian -> settings` would leave `settings/` open. The
+    in-vault target of a linked control folder is denied as well. The target `""` (the root) is
+    skipped, since it would deny the vault. The control-file grant does not extend to a link's
+    target: the owning tools already refuse a linked config folder when they open the file.
+  - *One answer everywhere.* The probe rides on the per-vault `FolderAcl`, so every vault with a root
+    gets one, including a vault added at runtime (`VaultRegistry.onRegister`). `write_attachment`
+    also checks without an ACL and asks the same module by root.
+  - *Fingerprint.* The answer depends on the disk, so the folders in force are part of
+    `FolderAcl.fingerprint`. Without that, a permitted-path set built before the folder became a
+    config folder would keep serving its paths.
 - **Control-file grants.** `.obsidian/bookmarks.json` and `.obsidian/workspaces.json` are
   hard-denied like the rest of the folder. The bookmark tools and the workspace tools open their own
   file with a typed grant (`CONTROL_FILES`): an id with a fixed path, declared in the tool's
@@ -85,7 +108,8 @@ remains tracked separately; symlink canonicalization landed earlier.
 caller B. The read predicate (`readableRel`/`scopesForPath`) is a pure function of the ACL config
 plus the caller's granted scopes, so identical `(config, scopes)` provably yield the identical read
 set — a shared cache entry is safe. Any difference must yield a different fingerprint (safe, at
-worst over-conservative). There is no vault walk, so computing it is cheap on the hot path.
+worst over-conservative). There is no vault walk, so computing it is cheap on the hot path. The one
+input from the disk is the list of the vault's own control folders (above), left out when empty.
 
 Canonicalization is exact: every set (`defaultScopes`, each rule's scopes, the path whitelists, the
 caller's scopes) is sorted before hashing, but the **rules array order is preserved** —

@@ -60,7 +60,7 @@ import { resolveWikiJudgeBackend } from "../tools/m7/knowledge/wiki-judge-typesa
 import { registerM8Tools } from "../tools/m8";
 import type { VaultRegistry } from "../vault/registry";
 import { type ActiveSessionTracker, staleExplicitSessionSummary } from "../workspace/sessions";
-import { buildAcls } from "./acl-build";
+import { buildLiveAcls } from "./acl-build";
 import { resolveDeclaredReranker } from "./declared-reranker";
 import { rolesFrom } from "./gateway-roles";
 import type { IndexHealthState, IndexResources } from "./indexing-wiring";
@@ -552,7 +552,7 @@ export function wireDomainTools(deps: DomainToolsDeps): void {
   // rather than threading wireGovernance's already-built objects through — deliberately, at the
   // one-time cost of compiling the same glob rules twice. Rationale:
   // docs/design/runtime-gateway-seams.md.
-  const { acl, aclByVault } = buildAcls(config.acl, config.vaults);
+  const { acl, aclByVault } = buildLiveAcls(config.acl, config.vaults, deps.vaultRegistry);
   // THE-934 fix round 1 (Blocking-3): egress.excludePaths, compiled once here (deps.roles is
   // already guarded at the port — this is the CONSUMER-side filter reflect/knowledge_challenge
   // apply before building their gateway request).
