@@ -9,6 +9,7 @@
 // requires HITL confirmation; listing/opening never do.
 import { ElicitToken, err, VaultId } from "@the-40-thieves/reliquary-tc-shared";
 import { z } from "zod";
+import { CONTROL_FILES } from "../../acl";
 import { readJsonFile, writeJsonFile } from "../../formats/json-config";
 import type { ToolDefinition } from "../../mcp/registry";
 import { enforcePathAcl } from "../../vault/acl-path";
@@ -18,7 +19,9 @@ import { resolveVaultPath } from "../../vault/paths";
 import { defineTool } from "../m1/define";
 import type { M3Deps } from "./shared";
 
-const WORKSPACES_PATH = ".obsidian/workspaces.json";
+/** The control file these tools own, and the grant that opens it past the `.obsidian` default-deny. */
+const OWNED = "workspaces";
+const WORKSPACES_PATH = CONTROL_FILES.workspaces;
 
 interface WorkspacesDoc {
   workspaces?: Record<string, unknown>;
@@ -39,8 +42,8 @@ type Ctx = Parameters<typeof checkCas>[0]["ctx"];
  * to read it before it is opened.
  */
 function readForWrite(ctx: Ctx, root: string, prevHash: string | undefined) {
-  enforcePathAcl(ctx.acl, "write", WORKSPACES_PATH, root, ctx.grantedScopes);
-  requireContentRead(ctx, root, WORKSPACES_PATH, "read:workspaces");
+  enforcePathAcl(ctx.acl, "write", WORKSPACES_PATH, root, ctx.grantedScopes, OWNED);
+  requireContentRead(ctx, root, WORKSPACES_PATH, "read:workspaces", OWNED);
   const abs = resolveVaultPath(root, WORKSPACES_PATH);
   const file = readJsonFile<WorkspacesDoc>(abs, { workspaces: {} });
   checkCas({
@@ -48,6 +51,7 @@ function readForWrite(ctx: Ctx, root: string, prevHash: string | undefined) {
     root,
     rel: WORKSPACES_PATH,
     readScope: "read:workspaces",
+    controlFile: OWNED,
     prevHash,
     currentHash: file.hash,
     message: "workspaces.json changed since prev_hash",
@@ -96,7 +100,7 @@ export function buildWorkspaceTools(deps: M3Deps): ToolDefinition[] {
     defineTool({
       name: "list_workspaces",
       domain: "workspace",
-      pathAcl: () => [{ op: "read", path: WORKSPACES_PATH }],
+      pathAcl: () => [{ op: "read", path: WORKSPACES_PATH, controlFile: OWNED }],
       description:
         "List saved workspace names and the active workspace (.obsidian/workspaces.json).",
       inputSchema: z.object({ vault: VaultId }).strict(),
@@ -104,7 +108,7 @@ export function buildWorkspaceTools(deps: M3Deps): ToolDefinition[] {
       requiredScopes: ["read:workspaces"],
       handler: (input, ctx) => {
         const v = deps.vaultRegistry.resolve(input.vault);
-        enforcePathAcl(ctx.acl, "read", WORKSPACES_PATH, v.root, ctx.grantedScopes);
+        enforcePathAcl(ctx.acl, "read", WORKSPACES_PATH, v.root, ctx.grantedScopes, OWNED);
         const abs = resolveVaultPath(v.root, WORKSPACES_PATH);
         const file = readJsonFile<WorkspacesDoc>(abs, { workspaces: {} });
         const names = Object.keys(workspacesOf(file.data));
@@ -123,7 +127,7 @@ export function buildWorkspaceTools(deps: M3Deps): ToolDefinition[] {
       name: "open_workspace",
       domain: "workspace",
       vaultArg: "vault",
-      pathAcl: () => [{ op: "write", path: WORKSPACES_PATH }],
+      pathAcl: () => [{ op: "write", path: WORKSPACES_PATH, controlFile: OWNED }],
       description:
         "Mark a saved workspace active and return its stored layout. Fails if the workspace does not exist.",
       inputSchema: z
@@ -153,7 +157,7 @@ export function buildWorkspaceTools(deps: M3Deps): ToolDefinition[] {
       acceptsIdempotencyKey: true,
       domain: "workspace",
       vaultArg: "vault",
-      pathAcl: () => [{ op: "write", path: WORKSPACES_PATH }],
+      pathAcl: () => [{ op: "write", path: WORKSPACES_PATH, controlFile: OWNED }],
       description:
         "Save a workspace layout under a name (optionally making it active). Overwriting an existing workspace requires confirmation.",
       inputSchema: z

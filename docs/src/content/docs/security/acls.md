@@ -39,6 +39,19 @@ the last good Excluded-files list (the doctor reports it), and a linked file und
 instead of linking it. A sandboxed `session_rerun` leaves a hard-linked or symlinked file out of its
 copy, so the replay of a call that read it fails there as it does live.
 
+### Bookmarks and workspaces
+
+`.obsidian/bookmarks.json` and `.obsidian/workspaces.json` are denied with the rest of `.obsidian`.
+Only the bookmark tools (`list_bookmarks`, `add_bookmark`, `remove_bookmark`) and the workspace tools
+(`list_workspaces`, `open_workspace`, `save_workspace`) reach them, each only its own file and with
+its own scope (`read:bookmarks`, `write:workspaces`, and so on). Note, attachment and bulk tools and
+resource URIs get `acl_denied` for both files, whatever the whitelists say. If you set whitelists,
+they still have to cover the file for its tools to work.
+
+Every other tool treats the two files like the rest of `.obsidian`: `inspect_acl` reports them as
+denied, `get_provenance` returns no records for them, `git_status` leaves them out, and `git_diff`
+and `git_stage` refuse them.
+
 ### Memory entities follow the read ACL
 
 `get_entity` and `query_entity_graph` hold `read:memory`, and the folder read ACL applies to them
