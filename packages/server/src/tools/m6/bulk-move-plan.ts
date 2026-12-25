@@ -14,7 +14,12 @@ import { probeByExistingEntry } from "../../vault/case-sensitivity";
 import { buildVaultIndex, resolveTarget, type VaultIndex } from "../../vault/links";
 import { type PlannedRewrite, plannedRewrite, RewriteScan } from "../../vault/move-plan";
 import { noteExists, readFileChecked, statNote } from "../../vault/notes-io";
-import { resolveVaultPath, resolveVaultPathChecked, walkVault } from "../../vault/paths";
+import {
+  contentHash,
+  resolveVaultPath,
+  resolveVaultPathChecked,
+  walkVault,
+} from "../../vault/paths";
 import { noteWriteOrigin, preflightNoteWrite } from "../../vault/write-gate";
 
 const isMarkdown = (p: string): boolean => /\.md$/i.test(p);
@@ -22,7 +27,8 @@ const isMarkdown = (p: string): boolean => /\.md$/i.test(p);
 /** Whether a scanned file's own links are rewritten: a note's are, and so are those of a file that
  *  becomes one. A canvas is JSON whatever it is moved to, so its text is kept. */
 const linksRewritten = (from: string, to: string | undefined): boolean =>
-  isMarkdown(from) || (to !== undefined && isMarkdown(to) && !/\.canvas$/i.test(from));
+  isMarkdown(from) ||
+  (to !== undefined && isMarkdown(to) && !from.toLowerCase().endsWith(".canvas"));
 
 const foldPath = (p: string): string => p.normalize("NFC").toLowerCase();
 
@@ -31,31 +37,38 @@ const foldPath = (p: string): string => p.normalize("NFC").toLowerCase();
 export const diskPath = (root: string, rel: string): string =>
   resolveVaultPathChecked(root, rel).aclRel;
 
-/** Reads a source under the name the caller gave, which refuses a symlink, and returns the name the
- *  vault walk lists it by. Refuses a source that is not UTF-8: the move writes it back as text,
- *  which would replace its bytes. */
-export function plannedSource(root: string, fromRel: string, toRel: string): string {
-  if (!isUtf8(readFileChecked(resolveVaultPath(root, fromRel))))
+/** readNote for a source: refuses bytes that are not UTF-8, because the move writes the source back as
+ *  text, which would replace them. Every plan reads its sources through this, not only the first check:
+ *  the file can be replaced at any point until it is removed. */
+function readSource(abs: string): { raw: string; hash: string } {
+  const bytes = readFileChecked(abs);
+  if (!isUtf8(bytes))
     throw err.invalidInput(
       "source is not UTF-8 text, so moving it as a note would change its bytes; use move_attachment for an attachment",
-      { path: fromRel },
     );
+  const raw = bytes.toString("utf8");
+  return { raw, hash: contentHash(raw) };
+}
+
+/** Reads a source under the name the caller gave, which refuses a symlink, and returns the name the
+ *  vault walk lists it by. */
+export function plannedSource(root: string, fromRel: string, toRel: string): string {
+  readSource(resolveVaultPath(root, fromRel));
   const source = diskPath(root, fromRel);
   if (source === diskPath(root, toRel))
     throw err.invalidInput("from and to name the same file on this disk", { path: fromRel });
   return source;
 }
 
+const parentOf = (p: string): string => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
+
 /** `path` (a diskPath) with the part whose case the disk ignores folded. The existing folders keep
  *  their stored names; what follows is judged by the deepest one, whose rule a folder made in it
  *  inherits. A folder whose rule cannot be read counts as folding: refusing a move is recoverable. */
 function caseKey(root: string, path: string): string {
-  let dir = path;
-  let abs = root;
-  do {
-    dir = dir.includes("/") ? dir.slice(0, dir.lastIndexOf("/")) : "";
-    abs = dir === "" ? root : resolveVaultPath(root, dir);
-  } while (dir !== "" && !noteExists(abs).exists);
+  let dir = parentOf(path);
+  while (dir !== "" && !noteExists(resolveVaultPath(root, dir)).exists) dir = parentOf(dir);
+  const abs = dir === "" ? root : resolveVaultPath(root, dir);
   return probeByExistingEntry(abs) === false ? path : dir + foldPath(path.slice(dir.length));
 }
 
@@ -169,7 +182,8 @@ export interface PlannedMove {
   fromAbs: string;
   toAbs: string;
   hash: string;
-  /** The bytes `hash` is of: what the source removal compares against. */
+  /** The text `hash` is of. readSource proved it UTF-8, so its bytes are the file's own: what the
+   *  source removal compares against. */
   raw: string;
   content: string;
 }
@@ -239,7 +253,8 @@ export function planMoves(args: {
     // a note that vanished mid-pass is skipped (a source that vanished is not a plan: its row's
     // bytes are needed). An unreadable SOURCE is a recorded refusal (RewriteScan.read); an unreadable
     // note that is not moving is skipped, as it was before, so it cannot fail the other rows.
-    const note = scan.read(abs, p, toRel !== undefined);
+    const isSource = toRel !== undefined;
+    const note = scan.read(abs, p, isSource, isSource ? readSource : undefined);
     if (!note) {
       if (toRel !== undefined && !existsSync(abs))
         throw err.noteNotFound("source note not found", { path: p });

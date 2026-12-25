@@ -580,7 +580,8 @@ export function buildBulkTools(deps: M6Deps): ToolDefinition[] {
                   removals: p.moved.map((m) => ({
                     abs: m.fromAbs,
                     rel: m.fromRel,
-                    expected: m.raw,
+                    // exact bytes: two files can decode to the same text
+                    expected: Buffer.from(m.raw),
                   })),
                 },
               );
