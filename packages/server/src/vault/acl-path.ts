@@ -7,7 +7,13 @@ import { err, grantsAll } from "@the-40-thieves/reliquary-tc-shared";
 // tool's declarative pathAcl extractor, runDispatch calls enforcePathAcl before the
 // handler) AND here at the handler level as defense-in-depth. The M0 dispatch
 // read-only kill switch (forbidden) fires first for scope-mutating tools.
-import { CASE_INSENSITIVE_FS, type FolderAcl, foldPath, isDefaultDenied } from "../acl";
+import {
+  CASE_INSENSITIVE_FS,
+  type ControlFile,
+  type FolderAcl,
+  foldPath,
+  isDefaultDenied,
+} from "../acl";
 // GH #994 second security review, M1: `path` here is the caller-controlled (resolved but
 // unscanned) target of the op — memoryDefense has not run yet at this point in dispatch, and for
 // a hard-denied or whitelist-miss path this function is what throws. Sharing the same scanner
@@ -20,6 +26,13 @@ import { hardLinkReason } from "./hard-link";
 import { assertWritableVaultPath, normalizeVaultPath, resolveVaultPathChecked } from "./paths";
 
 export type AclOp = "read" | "write" | "delete";
+
+/** One path a tool's `pathAcl` declares; `controlFile` only on a tool that owns that control file. */
+export interface PathAclTarget {
+  op: AclOp;
+  path: string;
+  controlFile?: ControlFile;
+}
 
 export type PathAclDecision =
   | { allowed: true; deniedBy: null; matchedGlob: string | null }
@@ -45,8 +58,10 @@ export function evaluatePathAcl(
   grantedScopes: Iterable<string> = [],
   // The name as the caller wrote it, before symlinks are resolved (GH #1384). Defaults to `path`.
   written: string = path,
+  // The control file the calling tool owns (CONTROL_FILES). Fail closed: omitted, it stays denied.
+  controlFile?: ControlFile,
 ): PathAclDecision {
-  const decision = whitelistDecision(acl, op, path);
+  const decision = whitelistDecision(acl, op, path, controlFile);
   if (decision.allowed && schemaLayerRefused(acl, op, written, path, grantedScopes))
     return { allowed: false, deniedBy: "schema_file", matchedGlob: decision.matchedGlob };
   return decision;
@@ -92,11 +107,16 @@ function schemaLayerRefused(
   return isSchemaLayerPath(normalizeVaultPath(written), ci) || isSchemaLayerPath(real, ci);
 }
 
-function whitelistDecision(acl: FolderAcl | undefined, op: AclOp, path: string): PathAclDecision {
+function whitelistDecision(
+  acl: FolderAcl | undefined,
+  op: AclOp,
+  path: string,
+  controlFile: ControlFile | undefined,
+): PathAclDecision {
   if (!acl) return { allowed: true, deniedBy: null, matchedGlob: null };
   // Hard default-deny baseline (THE-268): .obsidian/.git/.trash are unreachable for every op,
-  // regardless of the allowlist (except the M3 config files in the exempt set).
-  if (isDefaultDenied(path))
+  // regardless of the allowlist. A control-file grant skips this step only, never those below.
+  if (isDefaultDenied(path, controlFile))
     return {
       allowed: false,
       deniedBy: `${op}_paths`,
@@ -165,6 +185,7 @@ export function enforcePathAcl(
   // stay folder-only, so a rule-scoped note was refused by read_note yet returned by every handler
   // that forgot to thread scopes. A caller that omits it must fail to compile.
   grantedScopes: Iterable<string>,
+  controlFile?: ControlFile,
 ): void {
   // THE-286: `root` is mandatory, so enforcement can never silently fall back to a lexical-only
   // check. We always gate on the REAL (symlink-resolved) vault-relative path (THE-269): an
@@ -207,7 +228,7 @@ export function enforcePathAcl(
   if (op !== "read" && acl?.immutableGlobFor(normalizeVaultPath(rel)) != null) immutableDenied();
   // GH #1384: the schema-layer check judges the name as written too, so a link named SCHEMA.md is
   // refused like the layer it stands for. It runs after the whitelist (see evaluatePathAcl).
-  const decision = evaluatePathAcl(acl, op, path, grantedScopes, rel);
+  const decision = evaluatePathAcl(acl, op, path, grantedScopes, rel, controlFile);
   if (!decision.allowed) {
     if (decision.immutable) immutableDenied();
     if (decision.deniedBy === "schema_file") schemaDenied();
@@ -259,9 +280,10 @@ export function callerCanReadVaultPath(
   grantedScopes: Iterable<string>,
   root: string,
   rel: string,
+  controlFile?: ControlFile,
 ): boolean {
   try {
-    enforcePathAcl(acl, "read", rel, root, grantedScopes);
+    enforcePathAcl(acl, "read", rel, root, grantedScopes, controlFile);
     return true;
   } catch {
     return false;

@@ -1,7 +1,7 @@
 // Obsidian's bookmarks.json and workspaces.json sit in the hard-denied `.obsidian` folder. Only the
 // bookmark and workspace tools may reach them, each only its own file: every other route (note,
 // attachment and bulk tools, resources) gets the refusal it gets for any other `.obsidian` file.
-import { symlinkSync } from "node:fs";
+import { readdirSync, readFileSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import type { ToolResult } from "@the-40-thieves/reliquary-tc-shared";
 import { afterEach, describe, expect, it } from "vitest";
@@ -83,7 +83,27 @@ function genericCalls(path: string): Array<[string, Record<string, unknown>]> {
   ];
 }
 
-afterEach(() => v.cleanup());
+afterEach(() => v?.cleanup());
+
+// A tool outside this list that wants a control file must be added here on purpose. Naming the grant
+// in its pathAcl is the only way in: dispatch refuses the path when the declaration lacks it.
+it("only the bookmark and workspace tools name a control-file grant", () => {
+  const src = join(import.meta.dirname, "..", "src");
+  const users = (readdirSync(src, { recursive: true }) as string[])
+    .filter(
+      (f) =>
+        f.endsWith(".ts") && /controlFile|CONTROL_FILES/.test(readFileSync(join(src, f), "utf8")),
+    )
+    .map((f) => f.replaceAll("\\", "/"));
+  expect(users.sort()).toEqual([
+    "acl.ts",
+    "mcp/registry/policy-gates.ts",
+    "tools/m3/bookmark-tools.ts",
+    "tools/m3/workspace-tools.ts",
+    "vault/acl-path.ts",
+    "vault/cas.ts",
+  ]);
+});
 
 describe.each(ACLS)("generic tools and the control files, %s", (_label, acl) => {
   it.each([BOOKMARKS, WORKSPACES])("refuse every generic call on %s", async (path) => {

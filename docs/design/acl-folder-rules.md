@@ -58,8 +58,17 @@ byte/case form a rule was authored in:
   (`isDefaultDenied`) case-folds unconditionally instead — `.obsidian`/`.git`/`.trash` must be
   denied under every case variant regardless of platform, because a mis-cased root could otherwise
   alias the real one on a case-insensitive filesystem. This only ever denies *more*, never exempts,
-  so it is safe on a case-sensitive filesystem too; the exempt-file check stays exact so a
-  mis-cased path can never be wrongly exempted where case is significant.
+  so it is safe on a case-sensitive filesystem too; the control-file check stays exact so a
+  mis-cased path can never be wrongly opened where case is significant.
+- **Control-file grants.** `.obsidian/bookmarks.json` and `.obsidian/workspaces.json` are
+  hard-denied like the rest of the folder. The bookmark tools and the workspace tools open their own
+  file with a typed grant (`CONTROL_FILES`): an id with a fixed path, declared in the tool's
+  `pathAcl` and passed again by the handler and the read gate. The grant skips the hard-deny step
+  only, and only when the *resolved* path is that exact file. The read-only switch, whitelists,
+  `strictReadDefault`, immutable folders, rule scopes, symlink resolution and the hard-link refusal
+  still apply. It is not an exemption by path, because a path cannot tell who is asking:
+  `remove_bookmark` and `delete_note` declare the same operation on the same file. A call that
+  passes no grant is refused.
 - **Unicode normalization.** macOS stores filenames as NFD while a config/glob authored elsewhere
   is almost always NFC. Without normalizing both sides, an NFC deny/whitelist rule silently fails
   to match its NFD path on disk — a deny that does not deny, or an allow that wrongly denies.

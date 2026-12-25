@@ -206,21 +206,23 @@ export function globPredicate(
 
 // Hard default-deny baseline (THE-268): the Obsidian/VCS control directories are never reachable
 // through the folder ACL, regardless of the allowlist, for read/write/delete — `.obsidian/plugins/
-// */data.json` routinely holds plugin API keys and Obsidian Sync passwords. The two config files
-// the M3 bookmark/workspace tools legitimately touch are exempted so those tools keep working.
+// */data.json` routinely holds plugin API keys and Obsidian Sync passwords.
 const DEFAULT_DENY_ROOTS = [".obsidian", ".git", ".trash"];
-const DEFAULT_DENY_EXEMPT: ReadonlySet<string> = new Set([
-  ".obsidian/bookmarks.json",
-  ".obsidian/workspaces.json",
-]);
 
-/** True when a vault-relative path is under a hard-denied control directory (and not exempt). */
-export function isDefaultDenied(path: string): boolean {
+/** Control files a tool may own: granted by id, so no caller input can select or widen the path. */
+export const CONTROL_FILES = {
+  bookmarks: ".obsidian/bookmarks.json",
+  workspaces: ".obsidian/workspaces.json",
+} as const;
+export type ControlFile = keyof typeof CONTROL_FILES;
+
+/** True under a hard-denied control directory, except for exactly the control file `grant` names. */
+export function isDefaultDenied(path: string, grant?: ControlFile): boolean {
   const p = path.normalize("NFC"); // THE-272: decide on the logical name, not its NFC/NFD byte form
-  if (DEFAULT_DENY_EXEMPT.has(p)) return false;
+  if (grant !== undefined && p === CONTROL_FILES[grant]) return false;
   // Case-fold the control-directory match unconditionally (THE-272): a mis-cased root could alias
   // the real one on a case-insensitive filesystem. Only ever denies MORE, never exempts, so it is
-  // safe on a case-sensitive filesystem too; the exempt check above stays exact. See
+  // safe on a case-sensitive filesystem too; the grant check above stays exact. See
   // docs/design/acl-folder-rules.md.
   const lower = p.toLowerCase();
   return DEFAULT_DENY_ROOTS.some((r) => lower === r || lower.startsWith(`${r}/`));
