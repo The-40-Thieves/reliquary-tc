@@ -280,7 +280,7 @@ gate in CI.
 | THE-681 | `doctor` pre-detects an unbuildable reranker, and names the declared one (THE-679, THE-681, #632). | CHANGELOG.md (1.14.0) | 1 |
 | THE-683 | `RepresentationManifest` has a production producer, and `embeddings.pooling` now moves the index identity (THE-683, #636). | CHANGELOG.md (1.14.0) | 8 |
 | THE-687 | _internal planning reference — see repo history_ | — | 2 |
-| THE-688 | `doctor` says "configured", not "ready", for the dense retrieval head (THE-688, #642). | CHANGELOG.md (1.14.0) | 11 |
+| THE-688 | `doctor` says "configured", not "ready", for the dense retrieval head (THE-688, #642). | CHANGELOG.md (1.14.0) | 12 |
 | THE-691 | The query router's rare-term signal no longer leaks term existence across the ACL (THE-691, #645). | CHANGELOG.md (1.14.0) | 1 |
 | THE-692 | `--max-per-cluster` in the eval harness (THE-692, #646). | CHANGELOG.md (1.14.0) | 2 |
 | THE-693 | `retrieval.graphStream` config surface (THE-693, #650). | CHANGELOG.md (1.14.0) | 3 |
@@ -395,6 +395,6 @@ gate in CI.
 | THE-1131 | New `toolFacade.profile` (`"full"` \| `"core"`, default `"full"`) — an OPT-IN, smaller curated tool surface; the default does not change (THE-1131, PR #984). | CHANGELOG.md (1.31.4) | 9 |
 | THE-1133 | `@modelcontextprotocol/server` 2.0.0→2.1.0, dev `@modelcontextprotocol/sdk` 1.29.0→1.30.1 (THE-1133, PR 1). | CHANGELOG.md (1.31.4) | 1 |
 
-376 distinct ticket(s) across 1049 source file(s) under
+376 distinct ticket(s) across 1050 source file(s) under
 `packages/*/src`; 222 resolved to a public summary, 154
 fall back to the internal-reference placeholder above.
