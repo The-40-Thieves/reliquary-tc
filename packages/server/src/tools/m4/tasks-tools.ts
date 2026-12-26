@@ -3,7 +3,13 @@
 // proxies the Tasks plugin's own DSL filter through the companion bridge. Reopening
 // a long-closed task (done -> open, completed >7d ago) is the one conditional-HITL
 // path; ordinary edits are not gated.
-import { ElicitToken, err, VaultId, VaultPath } from "@the-40-thieves/reliquary-tc-shared";
+import {
+  ElicitToken,
+  err,
+  ReliquaryTcError,
+  VaultId,
+  VaultPath,
+} from "@the-40-thieves/reliquary-tc-shared";
 import { z } from "zod";
 import { conventionsResultShape } from "../../conventions/schema";
 import type { ToolDefinition } from "../../mcp/registry";
@@ -17,7 +23,7 @@ import {
 } from "../../vault/acl-read-filter";
 import { requireContentRead } from "../../vault/cas";
 import { requireConfirmation } from "../../vault/hitl";
-import { readNote, writeNoteAtomicGuarded } from "../../vault/notes-io";
+import { readNote, readNoteForEdit, writeNoteAtomicGuarded } from "../../vault/notes-io";
 import { contentHash, normalizeVaultPath, resolveVaultPath, walkVault } from "../../vault/paths";
 import { defineTool } from "../m1/define";
 import { bridgeTimeouts, type M4Deps, openBridgeWithHint } from "./shared";
@@ -213,8 +219,9 @@ export function buildTasksTools(deps: M4Deps): ToolDefinition[] {
         const abs = resolveVaultPath(v.root, rel);
         let raw: string;
         try {
-          raw = readNote(abs).raw;
-        } catch {
+          raw = readNoteForEdit(abs).raw;
+        } catch (e) {
+          if (e instanceof ReliquaryTcError && e.code === "invalid_input") throw e;
           throw err.noteNotFound("note not found", { path: rel });
         }
         const eol = raw.includes("\r\n") ? "\r\n" : "\n";

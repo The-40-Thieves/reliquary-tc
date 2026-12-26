@@ -364,6 +364,28 @@ two guards keep a name from becoming link syntax:
   is deleted last; the steps after the batch (deleting the source, the search-index updates) are the
   only ones with no rollback.
 
+## Notes that are not UTF-8
+
+Every tool reads a note as UTF-8 text. Reading one saved in an older encoding, such as Windows-1252,
+shows a replacement character for each byte that is not UTF-8. Saving that text back would destroy
+those bytes, so a call that edits part of a file refuses with `invalid_input` and leaves the file as
+it is:
+
+- The edits to notes, frontmatter, tags, links, tables, Kanban boards, tasks, bases, canvases,
+  bookmarks and workspaces, and `append_to_periodic_note`, refuse the file they are given.
+  `bulk_set_property` fails that note only and edits the others.
+- `rewrite_link` refuses, in a dry run too, when a note holding the link is not UTF-8. It lists up to
+  20 of them in `details.notes`; notes that do not hold the link do not matter.
+- `commit_wiki_page` commits nothing if the page it replaces or a note it patches is not UTF-8.
+- The memory tools refuse to rewrite an entity note that is not UTF-8, and leave the entity unchanged.
+
+To fix such a note, convert the file to UTF-8, or replace it whole with `write_note`. Convert it first
+if you may want the old bytes back: a snapshot stores text, so `restore_note` cannot return them.
+`delete_note` without `permanent` moves the file to `.trash` byte for byte. Moves and copies are
+covered under [Renaming and link-safe names](#renaming-and-link-safe-names).
+
+`create_excalidraw` and `update_excalidraw` write through the Obsidian plugin and do not have this check.
+
 ## Wiki checks (page-exists and lint)
 
 Two read-only tools keep a wiki from growing duplicates. Both are advisory: they never write a note

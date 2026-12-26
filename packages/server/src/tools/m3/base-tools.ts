@@ -41,7 +41,7 @@ import {
   extractNoteLinks,
   resolveTarget,
 } from "../../vault/links";
-import { noteExists, readNote, writeNoteAtomic } from "../../vault/notes-io";
+import { noteExists, readNote, readNoteForEdit, writeNoteAtomic } from "../../vault/notes-io";
 import { contentHash, normalizeVaultPath, resolveVaultPath, walkVault } from "../../vault/paths";
 import { defineTool } from "../m1/define";
 import { readRefusalShape } from "../read-refusals";
@@ -305,7 +305,7 @@ export function buildBaseTools(deps: M3Deps): ToolDefinition[] {
         const ex = noteExists(abs);
         if (!ex.exists || ex.type === "folder")
           throw err.noteNotFound("base not found", { path: rel });
-        const { raw: text, hash } = readNote(abs);
+        const { raw: text, hash } = readNoteForEdit(abs);
         checkCas({
           ctx,
           root: v.root,

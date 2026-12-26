@@ -21,7 +21,7 @@ import { enforcePathAcl } from "../../../vault/acl-path";
 import { callerMayReadNote, checkCas, readGatedAck, requireContentRead } from "../../../vault/cas";
 import { parseNote, serializeNote } from "../../../vault/frontmatter";
 import { requireConfirmation } from "../../../vault/hitl";
-import { noteExists, readNote, writeNoteAtomic } from "../../../vault/notes-io";
+import { noteExists, readNoteForEdit, writeNoteAtomic } from "../../../vault/notes-io";
 import { contentHash, normalizeVaultPath, resolveVaultPath } from "../../../vault/paths";
 import { type ExactNoteReplacement, persistGovernedNote } from "../../../vault/persist-note";
 import { inspectNoteReviewText, MAX_REVIEW_TEXT_BYTES } from "../../../vault/review-text";
@@ -217,7 +217,7 @@ export function createAppendNoteTool(deps: M1Deps): ToolDefinition {
       if (ex.exists) {
         if (deps.requireCas && input.prev_hash === undefined)
           throw err.invalidInput(CAS_REQUIRED_APPEND, { path: rel });
-        const cur = readNote(abs);
+        const cur = readNoteForEdit(abs);
         prevHash = cur.hash;
         prevRaw = cur.raw;
         checkCas({
@@ -313,7 +313,7 @@ export function createPatchNoteTool(deps: M1Deps): ToolDefinition {
       if (!ex.exists || ex.type === "folder")
         throw err.noteNotFound("note not found", { path: rel });
 
-      const { raw, hash } = readNote(abs);
+      const { raw, hash } = readNoteForEdit(abs);
       if (deps.requireCas && input.prev_hash === undefined)
         throw err.invalidInput(CAS_REQUIRED_APPEND, { path: rel });
       checkCas({

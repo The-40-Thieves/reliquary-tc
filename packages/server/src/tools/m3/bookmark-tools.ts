@@ -202,7 +202,7 @@ export function buildBookmarkTools(deps: M3Deps): ToolDefinition[] {
         // The duplicate flag, count and hash all describe the file's content: read-gate it first.
         requireContentRead(ctx, v.root, BOOKMARKS_PATH, "read:bookmarks", OWNED);
         const abs = resolveVaultPath(v.root, BOOKMARKS_PATH);
-        const file = readJsonFile<BookmarksDoc>(abs, { items: [] });
+        const file = readJsonFile<BookmarksDoc>(abs, { items: [] }, { forEdit: true });
         checkCas({
           ctx,
           root: v.root,
@@ -276,7 +276,7 @@ export function buildBookmarkTools(deps: M3Deps): ToolDefinition[] {
         enforcePathAcl(ctx.acl, "delete", BOOKMARKS_PATH, v.root, ctx.grantedScopes, OWNED);
         requireContentRead(ctx, v.root, BOOKMARKS_PATH, "read:bookmarks", OWNED);
         const abs = resolveVaultPath(v.root, BOOKMARKS_PATH);
-        const file = readJsonFile<BookmarksDoc>(abs, { items: [] });
+        const file = readJsonFile<BookmarksDoc>(abs, { items: [] }, { forEdit: true });
         checkCas({
           ctx,
           root: v.root,

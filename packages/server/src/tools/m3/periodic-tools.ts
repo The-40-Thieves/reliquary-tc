@@ -39,6 +39,7 @@ import {
   hardDelete,
   noteExists,
   readNote,
+  readNoteForEdit,
   statNote,
   writeNoteAtomic,
   writeNoteAtomicGuarded,
@@ -583,7 +584,7 @@ export function buildPeriodicTools(deps: M3Deps): ToolDefinition[] {
         // A heading places the content by the note's bytes, so a caller who may not read the note is refused.
         if (input.heading !== undefined)
           requireContentRead(ctx, v.root, resolved.path, "read:periodic");
-        const existing = ex.exists ? readNote(abs).raw : "";
+        const existing = ex.exists ? readNoteForEdit(abs).raw : "";
         // THE-572: appending is the one effect here that CANNOT be made idempotent — re-running it
         // appends the content a second time — and `deps.reindex` below is fallible (the index
         // coordinator rejects under backpressure). Without this signal a reindex throw deleted the
@@ -594,8 +595,7 @@ export function buildPeriodicTools(deps: M3Deps): ToolDefinition[] {
         // append_note applies — before it reaches disk.
         const mdConfig = deps.memoryDefense?.(v.id) ?? MEMORY_DEFENSE_OFF;
         // A caller who may not read the note is scanned on its own bytes only, as append_note is: a
-        // refusal over the existing bytes would tell it what they hold, so those bytes are kept as
-        // they are. (A heading always needs the read, so only a headless append gets here.)
+        // refusal over them would tell it what they hold. (A heading always needs the read.)
         const mayRead = callerMayReadNote(ctx, v.root, resolved.path);
         const persist = (
           base: string,
@@ -633,7 +633,7 @@ export function buildPeriodicTools(deps: M3Deps): ToolDefinition[] {
         } catch (e) {
           if (!created || !(e instanceof ReliquaryTcError && e.code === "note_exists")) throw e;
           // Lost the create race: append to the winner's note instead (a normal update).
-          base = readNote(abs).raw;
+          base = readNoteForEdit(abs).raw;
           created = false;
           scan = persist(base, false);
         }

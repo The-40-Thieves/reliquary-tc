@@ -205,6 +205,19 @@ export function readNoteText(abs: string): { raw: string; hash: string; utf8: bo
   return { raw, hash: contentHash(raw), utf8: isUtf8(bytes) };
 }
 
+/** readNote for a call that writes the note back. It refuses a file that is not UTF-8: every edit saves
+ *  the whole note from its decoded text, which would turn each invalid byte into U+FFFD. Call it before
+ *  the snapshot, the confirmation and the effect mark, so a refusal leaves nothing behind. */
+export function readNoteForEdit(abs: string): { raw: string; hash: string } {
+  const { raw, hash, utf8 } = readNoteText(abs);
+  if (!utf8)
+    throw err.invalidInput(
+      "the file is not UTF-8 text, so saving this edit would change its other bytes; convert it to UTF-8 first",
+      { path: vaultDetailPath(abs) },
+    );
+  return { raw, hash };
+}
+
 /** readNote with a byte ceiling: `raw` is null over `maxBytes`; the JS path reads at most one byte past it. */
 export function readNoteBounded(abs: string, maxBytes: number): { raw: string | null } {
   if (nativeIo) {

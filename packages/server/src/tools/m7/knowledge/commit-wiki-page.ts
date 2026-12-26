@@ -38,7 +38,7 @@ import {
   extractNoteLinks,
   resolveTarget,
 } from "../../../vault/links";
-import { noteExists, readNote } from "../../../vault/notes-io";
+import { noteExists, readNoteForEdit } from "../../../vault/notes-io";
 import {
   contentHash,
   normalizeVaultPath,
@@ -365,7 +365,7 @@ export function createCommitWikiPageTool(
       for (const w of load.warnings)
         problems.push({ kind: "schema_file", path: load.path, message: w });
 
-      // Read every existing note the changeset touches, and check them all before judging any one.
+      // Read every note touched before judging any. Each must be UTF-8: a rollback restores its text.
       const stale: Array<{ path: string; expected: string; actual?: string }> = [];
       const checkStalePages = (
         path: string,
@@ -381,7 +381,7 @@ export function createCommitWikiPageTool(
       checkPageMode();
       let pagePrev: { raw: string; hash: string } | null = null;
       if (input.page.mode === "overwrite") {
-        pagePrev = readNote(pageAbs);
+        pagePrev = readNoteForEdit(pageAbs);
         checkStalePages(pageRel, input.page.prev_hash, pagePrev.hash);
       }
       const targets = input.patches.map((spec, i) => {
@@ -390,7 +390,7 @@ export function createCommitWikiPageTool(
         const ex = noteExists(abs);
         if (!ex.exists || ex.type === "folder")
           throw err.noteNotFound("note to patch not found", { path: rel });
-        const cur = readNote(abs);
+        const cur = readNoteForEdit(abs);
         checkStalePages(rel, spec.prev_hash, cur.hash);
         return { spec, rel, abs, cur };
       });

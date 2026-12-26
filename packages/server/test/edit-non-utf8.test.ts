@@ -284,8 +284,12 @@ describe("an entity note that is not UTF-8", () => {
     ["rename_entity", { status: "retired" }],
   ])("is refused by %s %o, and the entity stays as it was", async (tool, args) => {
     const { v, ann, bytes } = await setup();
-    const get = async (): Promise<Args> =>
-      dataOf(await confirmed(v, "get_entity", { entity_id: ann }));
+    const get = async (): Promise<Args> => {
+      const { as_of: _readAt, ...entity } = dataOf(
+        await confirmed(v, "get_entity", { entity_id: ann }),
+      );
+      return entity;
+    };
     const before = await get();
     refusal(await confirmed(v, tool, { entity_id: ann, ...args }));
     expect(bytesOf(v, PERSON)).toEqual(bytes);

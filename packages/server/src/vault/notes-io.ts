@@ -49,6 +49,7 @@ export {
   readFileChecked,
   readNote,
   readNoteBounded,
+  readNoteForEdit,
   readNoteReviewText,
   readNoteText,
 } from "./note-read-io";
