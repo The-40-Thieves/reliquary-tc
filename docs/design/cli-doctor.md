@@ -87,6 +87,9 @@ it became opt-in, every deployment that left the default alone was told two writ
 A missing inference gateway does not make them `disabled`. With the plane switched on, a gateway that
 is not there is the likeliest reason the tables stay empty, and that is worth a warning.
 
+A table that still holds rows is listed under `live` whatever its writer's state. When the writer is
+`disabled` it is also listed under `writerOff`, so rows from before the switch do not hide it.
+
 ## `probeDerivedColumns`
 
 Samples the signal-bearing columns for `derived.column-liveness`: total rows, non-NULL rows,
@@ -100,12 +103,18 @@ This is the reader `audit_reports` never had. The table held 301 rows in product
 minutes since the job shipped — and nothing in the tree selected from it outside its own test, so
 both liveness checks called it `live` while no operator could see a single report.
 
-The audit job runs only while `plane.enabled` is true, which is opt-in. With the plane off, old
-reports are expected: the check stays `ok`, says the audit is off, and gives the age of the last
-report so an old "clean" does not read as a current one. Damage that last report found still warns.
+The audit is scheduled only while `plane.enabled` is true, which is opt-in. With the plane off, old
+reports are expected: the check stays `ok`, says the scheduled audit is off, and gives the age of the
+last report so an old "clean" does not read as a current one. Damage that last report found still
+warns.
 
-With the plane on, one audit completes per UTC day, so a report counts as stalled after a day plus
-two plane intervals (32 hours by default). It was six hours, set while a dedupe bug re-ran the audit
+`consolidate --once` runs the same audit without the schedule, and its reports look the same. Doctor
+cannot know how often an outside scheduler such as cron is meant to run it, so it sets no limit
+there. To catch such runs stopping, monitor `latestAgeHours` in the `doctor --probe --json` details.
+
+With the plane on, at most one scheduled audit completes per UTC day, or one per interval when
+`plane.intervalMinutes` is longer than a day. A report therefore counts as stalled after a day plus
+two plane intervals (32 hours by default), and the warning names the limit. It was six hours, set while a dedupe bug re-ran the audit
 on every tick; once the audit was daily again, that limit called a healthy deployment stalled for
 most of each day.
 

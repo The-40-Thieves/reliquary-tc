@@ -1,9 +1,10 @@
 // audit.kbHealth (THE-722) — the read surface for a producer that had none.
 //
 // `plane/jobs/audit.ts` writes a kb_health report on every audit pass: 301 rows in production
-// across ~40 hours, one roughly every 8 minutes, none of them readable by anyone. Both liveness
-// checks reported `audit_reports` as `live` — it has rows — which is precisely the blind spot
-// check:table-readers exists to catch.
+// across ~40 hours, one roughly every 8 minutes (a dedupe bug, since fixed: a scheduled audit now
+// completes at most once a day), none of them readable by anyone. Both liveness checks reported
+// `audit_reports` as `live` — it has rows — which is precisely the blind spot check:table-readers
+// exists to catch.
 //
 // THE FIX FOR AN ORPHANED PRODUCER IS TO BUILD THE READER. Deleting the writer would have been
 // cheaper and would have destroyed the only vault-integrity signal the system collects: null
@@ -44,14 +45,15 @@ export interface KbHealthView {
 }
 
 /**
- * How old a report gets before it counts as STALE. The audit's job key is the UTC day, so one
- * completes per day, at the first plane pass after midnight: a healthy report is up to a day plus
- * one interval old. The second interval allows one missed pass. (The original six hours was measured
- * while a dedupe bug re-ran the audit on every tick.)
+ * How many hours old a report gets before it counts as STALE. The audit's job key is the UTC day, so
+ * at most one completes per day, at the first plane pass after midnight: a healthy report is up to a
+ * day plus one interval old. The second interval allows one missed pass. (The original six hours was
+ * measured while a dedupe bug re-ran the audit on every tick.)
  */
-const staleAfterMs = (intervalMinutes: number) => (24 * 60 + 2 * intervalMinutes) * 60_000;
+const staleAfterHours = (intervalMinutes: number) => 24 + (2 * intervalMinutes) / 60;
 
-const AUDIT_OFF = "the audit job is off (plane.enabled is false)";
+/** Only the schedule: `consolidate --once` runs the same audit whatever plane.enabled says. */
+const AUDIT_OFF = "the scheduled audit is off (plane.enabled is false)";
 
 /**
  * audit.kbHealth — is the vault's stored content actually intact, and is anything still checking?
@@ -95,7 +97,8 @@ export function kbHealthCheck(view: KbHealthView): Check {
 
       const ageMs = p.now - p.latestAt;
       const ageH = (ageMs / 3_600_000).toFixed(1);
-      const stale = view.plane.enabled && ageMs > staleAfterMs(view.plane.intervalMinutes);
+      const limitH = staleAfterHours(view.plane.intervalMinutes);
+      const stale = view.plane.enabled && ageMs > limitH * 3_600_000;
       const age = `newest ${ageH}h old${view.plane.enabled ? "" : `; ${AUDIT_OFF}`}`;
       const details: Record<string, string | string[]> = {
         reports: String(p.totalReports),
@@ -115,7 +118,7 @@ export function kbHealthCheck(view: KbHealthView): Check {
         );
       if (stale)
         issues.push(
-          `the audit job appears to have stopped: newest report is ${ageH}h old and it normally writes once a day. The vault was clean when last measured — this is a finding about the CHECKER, not the content`,
+          `the audit job appears to have stopped: newest report is ${ageH}h old, past the ${Number(limitH.toFixed(1))}h limit for this schedule (a day plus two plane.intervalMinutes). This is a finding about the CHECKER, not the content`,
         );
 
       if (issues.length === 0) {
@@ -131,7 +134,7 @@ export function kbHealthCheck(view: KbHealthView): Check {
         details,
         issues,
         remediation:
-          "Null embeddings: re-index the affected vault — those chunks exist in the store but no semantic query can reach them, so retrieval is silently incomplete rather than wrong. Duplicate chunk positions: an ingest path wrote the same position twice, which double-counts content in ranking. If instead the reports have STOPPED, the vault is not the problem — check that an inference gateway is configured (without one the plane schedules nothing) and that its job runner is alive (job_runs, THE-716). Note audit_reports has no retention sweep: it grows by about a row a day.",
+          "Null embeddings: re-index the affected vault — those chunks exist in the store but no semantic query can reach them, so retrieval is silently incomplete rather than wrong. Duplicate chunk positions: an ingest path wrote the same position twice, which double-counts content in ranking. If instead the reports have STOPPED, the vault is not the problem — check that an inference gateway is configured (without one the plane schedules nothing) and that its job runner is alive (job_runs, THE-716). If plane.enabled was only just switched on, the next plane pass writes a new report. Note audit_reports has no retention sweep: it grows by up to a row a day.",
       };
     },
   };

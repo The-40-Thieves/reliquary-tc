@@ -740,7 +740,7 @@ export interface DerivedTablesView {
  * `experiential.evaluator` did when it keyed on pending count instead of promotable age. Empty is
  * only a finding when something was supposed to be writing:
  *
- *   rows > 0                  -> live      (ok)
+ *   rows > 0                  -> live      (ok; also listed as writerOff if its writer is disabled)
  *   rows = 0, writer disabled -> off       (ok — the feature is switched off, this is expected)
  *   rows = 0, writer enabled  -> SILENT    (warning — configured, never wrote)
  *   rows = 0, writer none     -> UNWRITTEN (warning — nothing can write it; THE-629's shape)
@@ -770,6 +770,7 @@ export function derivedTablesCheck(view: DerivedTablesView): Check {
       }
       const live = states.filter((s) => s.rows > 0);
       const off = states.filter((s) => s.rows === 0 && s.writer === "disabled");
+      const writerOff = live.filter((s) => s.writer === "disabled");
       const unused = states.filter((s) => s.rows === 0 && s.writer === "on-demand");
       const silent = states.filter((s) => s.rows === 0 && s.writer === "enabled");
       const unwritten = states.filter((s) => s.rows === 0 && s.writer === "none");
@@ -778,6 +779,8 @@ export function derivedTablesCheck(view: DerivedTablesView): Check {
         live: live.map((s) => `${s.table}=${s.rows}`),
         off: off.map((s) => s.table),
       };
+      // Rows from before a feature was switched off are not evidence that it still writes.
+      if (writerOff.length > 0) details.writerOff = writerOff.map((s) => `${s.table} (${s.lever})`);
       // Reported, never warned on: an on-demand table with no rows is a feature awaiting its first
       // use, not a fault. Surfacing it still matters — it is how you learn a verb is unexercised.
       if (unused.length > 0) details.neverUsed = unused.map((s) => s.table);
