@@ -10,6 +10,11 @@
 import { z } from "zod";
 import { ToolVisibilityConfigSchema } from "./tools.schema";
 
+/** The board spec's agent_id grammar (caravanserai spec/v1.md section 2): 1 to 256 characters from
+ *  `[A-Za-z0-9._:@/+-]`, not starting with `@`, so `@board` is never one. The server checks again
+ *  with the board package's own `isAgentId`, so a drift between the two refuses rather than admits. */
+const AGENT_ID = /^[A-Za-z0-9._:/+-][A-Za-z0-9._:@/+-]{0,255}$/;
+
 export const PersonaConfigSchema = z.object({
   vaults: z
     .array(z.string())
@@ -26,6 +31,27 @@ export const PersonaConfigSchema = z.object({
   toolVisibility: ToolVisibilityConfigSchema.optional().describe(
     "Optional per-persona tool-visibility mask, composed with the server's static `toolVisibility` at the same disabled > hidden > scope_denied > listed chokepoint (the existence-oracle constraint still holds). Can only narrow what the static config already allows, never restore a tool the static config hid or disabled.",
   ),
+  // Coordination boards: the agent id a token carrying this persona speaks as. Set by the operator
+  // here, never read from a claim the user controls, so a client cannot pick another agent's edges.
+  agent: z
+    .string()
+    .regex(AGENT_ID)
+    .optional()
+    .describe(
+      "The coordination-board agent id this persona speaks as on `/boards` (for example `codex@cave`). Absent: the persona's tokens are not board tokens.",
+    ),
+  board: z
+    .object({
+      to: z
+        .array(z.string().regex(AGENT_ID))
+        .min(1)
+        .describe(
+          "The only agents this persona may message on a board. Card writes are unaffected.",
+        ),
+    })
+    .strict()
+    .optional()
+    .describe("Narrows the edges a board grants this persona's agent."),
 });
 export type PersonaConfig = z.infer<typeof PersonaConfigSchema>;
 

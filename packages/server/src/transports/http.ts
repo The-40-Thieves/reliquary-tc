@@ -46,6 +46,7 @@ import type { VaultRegistry } from "../vault/registry";
 import { autoOpenSession } from "../workspace/auto-open";
 import { activeSessionFor, DEFAULT_TRACE_FOLDER } from "../workspace/sessions";
 import { anonymousGate, isAnonymousCandidate, mixedModeScopes } from "./anonymous-discovery";
+import { readBoundedBody } from "./bounded-body";
 import { corsMiddleware, corsOriginSet, type HttpAuthExtra } from "./cors";
 import { mountHealthz } from "./healthz";
 import { isHostAllowed, isOriginAllowed } from "./host-guard";
@@ -134,6 +135,13 @@ export interface HttpAppOptions {
   cacheDir?: string;
   /** Optional bearer-token verifier (W-AUTH seam). Defaults to an HS256 JWT verifier from `auth`. */
   verifier?: TokenVerifier;
+  /** Coordination boards served under `/boards/*` (boards/start.ts), with their own audience and
+   *  token check. `wireTransports` supplies them when `boards` is configured; absent, no route. */
+  boards?: {
+    fetch: (req: Request, server?: unknown) => Promise<Response | null>;
+    /** Bun.serve's `websocket` option, for the boards' wake stream. */
+    websocket?: unknown;
+  };
   /** THE-583: durable queue backing the Tasks extension; when absent, tasks/* are not served.
    *  Only caller-OWNED jobs are ever visible through it — everything this process enqueues for
    *  itself has a NULL owner and stays invisible (see mcp/tasks.ts). */
@@ -445,6 +453,30 @@ export function createHttpApp(opts: HttpAppOptions): HttpApp {
   // RFC 8414 metadata of the bundled authorization server (`auth.as`): public, built from config
   // alone (never the request's Host), and absent while the AS is off or has no issuing routes yet.
   mountAsMetadata(app, opts.auth);
+
+  // Coordination boards (caravanserai design 0004 section 2): MCP, A2A, the Agent Card, the home
+  // record and the wake stream under /boards, never sharing /mcp. The board package checks tokens
+  // itself (bound to {auth.resource}/boards); this edge adds the Host guard and the body cap /mcp has.
+  if (opts.boards !== undefined) {
+    const boards = opts.boards;
+    app.all("/boards/*", async (c) => {
+      if (
+        opts.enableDnsRebindingProtection !== false &&
+        !isHostAllowed(c.req.header("host") ?? "", opts.allowedHosts)
+      ) {
+        return c.json({ error: "host_not_allowed", message: "host not allowed" }, 403);
+      }
+      let req = c.req.raw;
+      if (req.method === "POST") {
+        const body = await readBoundedBody(req, AUTHENTICATED_BODY_BOUNDS);
+        if (!body.ok)
+          return c.json({ error: "bad_request", message: "request body refused" }, body.status);
+        req = new Request(req.url, { method: "POST", headers: req.headers, body: body.bytes });
+      }
+      // Null: the wake stream upgraded the socket, and Bun ignores what is returned after that.
+      return (await boards.fetch(req, c.env)) ?? new Response(null);
+    });
+  }
   // One client-address rule for every per-source limit the AS mounts below.
   const clientIp = createClientIpResolver({
     trustedProxies: opts.trustedProxies,
@@ -704,7 +736,11 @@ export async function startHttp(
   const { app, notify, close } = createHttpApp(opts);
   let handle: ServerHandle;
   try {
-    handle = await serveHono(app, { host: opts.host, port: opts.port });
+    handle = await serveHono(app, {
+      host: opts.host,
+      port: opts.port,
+      ...(opts.boards?.websocket !== undefined ? { websocket: opts.boards.websocket } : {}),
+    });
   } catch (error) {
     await close();
     throw error;

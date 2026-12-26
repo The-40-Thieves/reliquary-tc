@@ -82,7 +82,8 @@ const UNREACHABLE_ALLOWLIST = new Map([
   // so the entries are gone.
   //
   // Refs #1716: auth/board-keys.ts held an entry here until something took the board key store. The
-  // vault ledger (ledger/chains.ts) signs board anchors with it now, so the entry is gone.
+  // board host (boards/start.ts) keeps its keys there and the vault ledger (ledger/chains.ts) signs
+  // board anchors with it, so the entry is gone.
 ]);
 
 function run(cmd, args) {
@@ -145,6 +146,9 @@ async function main() {
     const src = queue.pop();
     if (reachable.has(src)) continue;
     reachable.add(src);
+    // Nothing imports a declaration file: it describes the .js beside it, so it is reached with it.
+    const declaration = src.replace(/\.js$/, ".d.ts");
+    if (bySource.has(declaration)) queue.push(declaration);
     for (const d of bySource.get(src)?.dependencies ?? []) {
       if (!reachable.has(d.resolved) && bySource.has(d.resolved)) queue.push(d.resolved);
     }

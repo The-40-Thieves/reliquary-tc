@@ -88,13 +88,8 @@ export async function verifyAsToken(
       clientId: payload.client_id,
       asResource: payload.aud,
       asKeyId: protectedHeader.kid,
-      asValidUntil:
-        Math.min(
-          Number(payload.exp),
-          rules.maxAgeSeconds === undefined
-            ? Infinity
-            : Math.floor(payload.iat + rules.maxAgeSeconds) + 1,
-        ) * 1000,
+      // Always set: `exp` is a required claim, and jose refuses one that is not a number.
+      ...(identity.expiresAt !== undefined ? { asValidUntil: identity.expiresAt * 1000 } : {}),
     };
   } catch (e) {
     throw classifyJwtFailure(e, token);

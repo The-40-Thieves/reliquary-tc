@@ -43,6 +43,8 @@ interface BunGlobal {
     /** THE-697: seconds of inactivity before Bun closes a connection. Bun's default is 10, which
      *  this file inherited by not passing one. Bun accepts 0 (disabled) through 255. */
     idleTimeout: number;
+    /** Bun's WebSocket handlers, for routes that upgrade (the board wake stream). */
+    websocket?: unknown;
   }): BunServer;
 }
 
@@ -92,7 +94,13 @@ export const NODE_SERVER_OPTIONS: ServerOptions = {
  */
 export function serveHono(
   app: Hono,
-  opts: { host: string; port: number; nodeServerOptions?: ServerOptions },
+  opts: {
+    host: string;
+    port: number;
+    nodeServerOptions?: ServerOptions;
+    /** Bun.serve's `websocket` option. Bun only: the Node branch has no WebSocket upgrade. */
+    websocket?: unknown;
+  },
 ): Promise<ServerHandle> {
   const hostname = normalizeHostForBind(opts.host);
   const fetch = closeIfBodyUnread(app.fetch);
@@ -104,6 +112,7 @@ export function serveHono(
       hostname,
       fetch,
       idleTimeout: BUN_IDLE_TIMEOUT_SECONDS,
+      ...(opts.websocket !== undefined ? { websocket: opts.websocket } : {}),
     });
     return Promise.resolve({
       port: server.port,
@@ -113,6 +122,9 @@ export function serveHono(
     });
   }
 
+  if (opts.websocket !== undefined) {
+    return Promise.reject(new Error("WebSocket routes need the Bun runtime"));
+  }
   return new Promise((resolve, reject) => {
     const serverOptions = { ...NODE_SERVER_OPTIONS, ...opts.nodeServerOptions };
     const server = serve({ fetch, hostname, port: opts.port, serverOptions }, (info) => {

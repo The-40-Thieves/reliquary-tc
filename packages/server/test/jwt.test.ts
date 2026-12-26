@@ -60,6 +60,27 @@ describe("verifyJwt (H2)", () => {
   });
 });
 
+describe("verifyJwt expiresAt", () => {
+  const now = Math.floor(Date.now() / 1000);
+  const expiry = async (iat: number | undefined, maxAgeSeconds?: number) => {
+    const token = await mint({ sub: "alice" }, (s) =>
+      (iat === undefined ? s : s.setIssuedAt(iat)).setExpirationTime(now + 600),
+    );
+    return (await verifyJwt(token, secret, { maxAgeSeconds })).expiresAt;
+  };
+
+  it("is the token's exp", async () => {
+    expect(await expiry(now)).toBe(now + 600);
+    expect(await expiry(now, 3600)).toBe(now + 600);
+    // Without iat the age cap does not apply.
+    expect(await expiry(undefined, 60)).toBe(now + 600);
+  });
+
+  it("is the first second the age cap refuses the token, when that comes before exp", async () => {
+    expect(await expiry(now - 10, 60)).toBe(now - 10 + 60 + 1);
+  });
+});
+
 describe("verifyJwt audience/issuer binding (THE-456)", () => {
   const AUD = "https://mcp.example.com/mcp";
   const ISS = "https://auth.example.com";

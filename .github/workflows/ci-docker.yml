@@ -14,6 +14,7 @@ on:
       - "packages/native/**"
       - "packages/embedder-local/**"
       - "deploy/**"
+      - "scripts/boards-boot-smoke.mjs"
       - "scripts/docker-boot-smoke.mjs"
       - "scripts/managed-review-smoke.mjs"
       - "scripts/managed-vault-deployment.mjs"
@@ -118,6 +119,12 @@ jobs:
         run: node scripts/docker-boot-smoke.mjs reliquary-tc:ci
       - name: smoke — the image serves authenticated MCP over HTTP
         run: node scripts/docker-boot-smoke.mjs reliquary-tc:ci --mode http
+      # The board host loads only when `boards` is configured, so the smokes above pass without it.
+      - name: smoke — the image serves a coordination board
+        run: |
+          docker run --rm --network none --entrypoint bun \
+            --mount "type=bind,src=$PWD/scripts/boards-boot-smoke.mjs,dst=/smoke.mjs,readonly" \
+            reliquary-tc:ci /smoke.mjs bun /app/packages/server/dist/cli.js
       # The -git image clones a bare repository mounted into the container and keeps it in step:
       # a laptop push must reach read_note, and write_note must land on the repository as a commit.
       - name: smoke — the -git image syncs the vault both ways over MCP and a bare repository
