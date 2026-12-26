@@ -154,8 +154,7 @@ export async function probeDerivedTables(
         // plane.ts's recordRun writes this unconditionally when the table exists, and plane-wiring
         // imports wrapPlaneJob — so an empty table here is worth surfacing, not assuming.
         ["job_runs", "enabled", "plane jobs recording their runs via wrapPlaneJob"],
-        // Opt-in, so off is expected. A missing gateway is NOT treated as off: with the plane
-        // switched on it is the likeliest reason these stay empty, so the lever names it.
+        // A missing gateway is a finding, not "off": docs/design/cli-doctor.md.
         [
           "contradictions",
           planeWriter,
@@ -166,8 +165,6 @@ export async function probeDerivedTables(
           planeWriter,
           "the weekly synthesis plane job (needs plane.enabled and an inference gateway)",
         ],
-        // Writing today — included so `live` is non-empty and the check can demonstrate it
-        // distinguishes success from silence, not just report problems.
         ["vault_edges", "enabled", "the indexer deriving links from notes"],
       ];
       for (const [table, writer, lever] of spec) {
