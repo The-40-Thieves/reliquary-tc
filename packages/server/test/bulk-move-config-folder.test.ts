@@ -99,10 +99,10 @@ describe.each([".obsidian", ".obsidian-work", "settings"])("a config folder at %
   it("is not opened by the reader a move uses for its sources", () => {
     const { h, acl } = vault(folder);
     const scan = new RewriteScan(new ImmutableRewriteSkips(acl, h.root, ["*"]));
-    const reader = vi.fn(() => ({ raw: "text", hash: "hash" }));
+    const reader = vi.fn(() => ({ raw: "text", hash: "hash", utf8: true }));
     const read = (rel: string) => scan.read(join(h.root, rel), rel, true, reader);
     expect(read(`${folder}/links.md`)).toBeNull();
     expect(reader).not.toHaveBeenCalled();
-    expect(read("open.md")).toEqual({ raw: "text", hash: "hash" });
+    expect(read("open.md")).toEqual({ raw: "text", hash: "hash", utf8: true });
   });
 });
