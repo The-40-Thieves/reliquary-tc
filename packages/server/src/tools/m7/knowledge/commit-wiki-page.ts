@@ -38,7 +38,7 @@ import {
   extractNoteLinks,
   resolveTarget,
 } from "../../../vault/links";
-import { noteExists, readNoteForEdit } from "../../../vault/notes-io";
+import { noteExists, readNoteForEdit, readNoteText, requireUtf8 } from "../../../vault/notes-io";
 import {
   contentHash,
   normalizeVaultPath,
@@ -365,7 +365,7 @@ export function createCommitWikiPageTool(
       for (const w of load.warnings)
         problems.push({ kind: "schema_file", path: load.path, message: w });
 
-      // Read every note touched before judging any. Each must be UTF-8: a rollback restores its text.
+      // Read every note touched before judging any. One that is written must be UTF-8: a rollback restores its text.
       const stale: Array<{ path: string; expected: string; actual?: string }> = [];
       const checkStalePages = (
         path: string,
@@ -390,7 +390,7 @@ export function createCommitWikiPageTool(
         const ex = noteExists(abs);
         if (!ex.exists || ex.type === "folder")
           throw err.noteNotFound("note to patch not found", { path: rel });
-        const cur = readNoteForEdit(abs);
+        const cur = readNoteText(abs);
         checkStalePages(rel, spec.prev_hash, cur.hash);
         return { spec, rel, abs, cur };
       });
@@ -469,6 +469,7 @@ export function createCommitWikiPageTool(
       for (const t of targets) {
         const r = computePatch(t.cur.raw, t.spec, t.rel, { link, names });
         if (r.applied) {
+          requireUtf8(t.cur, t.abs);
           vet(t.rel, r.added);
           if (t.spec.operation === "append" && !linksTo(extractLinks(r.added), names))
             problems.push({
@@ -622,9 +623,8 @@ export function createCommitWikiPageTool(
         if (!isIncompleteRollback(e)) discardSnapshots(ctx.db, snapshotIds);
         throw e;
       }
-      // The batch has landed: nothing below can take it back, so nothing below may turn the call into
-      // an error. Retention and reindexing are best-effort; a fault is logged and returned as a
-      // warning, and the next write's pass catches up.
+      // The batch has landed, so nothing below may turn the call into an error. Retention and reindexing
+      // are best-effort: a fault is logged and returned as a warning, and the next write catches up.
       const authored = problems.length;
       const postCommit = (what: string, fn: () => void): void => {
         try {

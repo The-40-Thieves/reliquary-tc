@@ -3,13 +3,7 @@
 // proxies the Tasks plugin's own DSL filter through the companion bridge. Reopening
 // a long-closed task (done -> open, completed >7d ago) is the one conditional-HITL
 // path; ordinary edits are not gated.
-import {
-  ElicitToken,
-  err,
-  ReliquaryTcError,
-  VaultId,
-  VaultPath,
-} from "@the-40-thieves/reliquary-tc-shared";
+import { ElicitToken, err, VaultId, VaultPath } from "@the-40-thieves/reliquary-tc-shared";
 import { z } from "zod";
 import { conventionsResultShape } from "../../conventions/schema";
 import type { ToolDefinition } from "../../mcp/registry";
@@ -23,7 +17,7 @@ import {
 } from "../../vault/acl-read-filter";
 import { requireContentRead } from "../../vault/cas";
 import { requireConfirmation } from "../../vault/hitl";
-import { readNote, readNoteForEdit, writeNoteAtomicGuarded } from "../../vault/notes-io";
+import { readNote, readNoteText, requireUtf8, writeNoteAtomicGuarded } from "../../vault/notes-io";
 import { contentHash, normalizeVaultPath, resolveVaultPath, walkVault } from "../../vault/paths";
 import { defineTool } from "../m1/define";
 import { bridgeTimeouts, type M4Deps, openBridgeWithHint } from "./shared";
@@ -217,13 +211,13 @@ export function buildTasksTools(deps: M4Deps): ToolDefinition[] {
         // gets the fixed refusal, whichever line it names.
         requireContentRead(ctx, v.root, rel, "read:tasks");
         const abs = resolveVaultPath(v.root, rel);
-        let raw: string;
+        let note: ReturnType<typeof readNoteText>;
         try {
-          raw = readNoteForEdit(abs).raw;
-        } catch (e) {
-          if (e instanceof ReliquaryTcError && e.code === "invalid_input") throw e;
+          note = readNoteText(abs);
+        } catch {
           throw err.noteNotFound("note not found", { path: rel });
         }
+        const { raw } = note;
         const eol = raw.includes("\r\n") ? "\r\n" : "\n";
         const lines = raw.split(/\r?\n/);
         const idx = input.line - 1;
@@ -232,6 +226,11 @@ export function buildTasksTools(deps: M4Deps): ToolDefinition[] {
         if (!parsed) throw err.invalidInput("line is not a task", { path: rel, line: input.line });
 
         const set = input.set ?? {};
+        const updated = applyTaskSet(parsed, set);
+        const nextLine = serializeTask(updated);
+        // A call that leaves the line as it is writes nothing, as remove_tag does: the note keeps its bytes.
+        const unchanged = nextLine === original;
+        if (!unchanged) requireUtf8(note, abs);
         const now = (ctx.now ?? Date.now)();
         const reopeningStale =
           parsed.status === "done" &&
@@ -244,10 +243,6 @@ export function buildTasksTools(deps: M4Deps): ToolDefinition[] {
           line: input.line,
         });
 
-        const updated = applyTaskSet(parsed, set);
-        const nextLine = serializeTask(updated);
-        // A call that leaves the line as it is writes nothing, as remove_tag does: the note keeps its bytes.
-        const unchanged = nextLine === original;
         lines[idx] = nextLine;
         const content = unchanged ? raw : lines.join(eol);
         // `set.description` (or any other caller-supplied task field) can be

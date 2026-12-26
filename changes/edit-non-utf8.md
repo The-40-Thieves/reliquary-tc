@@ -7,4 +7,6 @@ type: Fixed
   refuse with `invalid_input` before anything is written: the note, frontmatter, tag, link, table, Kanban,
   task, base, canvas, bookmark, workspace and periodic-note edits, `bulk_set_property` (that note only),
   `commit_wiki_page`, and the memory tools when they would rewrite such an entity note. `rewrite_link`
-  lists the notes that stop it. Convert the note to UTF-8, or replace it whole with `write_note`.
+  lists the notes that stop it. A preview, or a call that would change nothing, still works. A caller who
+  may write a note but not read it is not told: its append goes after the note's own bytes, which are
+  kept. Convert the note to UTF-8, or replace it whole with `write_note`.

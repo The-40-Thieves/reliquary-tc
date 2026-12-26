@@ -21,7 +21,15 @@ import { enforcePathAcl } from "../../../vault/acl-path";
 import { callerMayReadNote, checkCas, readGatedAck, requireContentRead } from "../../../vault/cas";
 import { parseNote, serializeNote } from "../../../vault/frontmatter";
 import { requireConfirmation } from "../../../vault/hitl";
-import { noteExists, readNoteForEdit, writeNoteAtomic } from "../../../vault/notes-io";
+import {
+  type AppendBase,
+  NO_APPEND_BASE,
+  noteExists,
+  readNoteForAppend,
+  readNoteForEdit,
+  writeAppended,
+  writeNoteAtomic,
+} from "../../../vault/notes-io";
 import { contentHash, normalizeVaultPath, resolveVaultPath } from "../../../vault/paths";
 import { type ExactNoteReplacement, persistGovernedNote } from "../../../vault/persist-note";
 import { inspectNoteReviewText, MAX_REVIEW_TEXT_BYTES } from "../../../vault/review-text";
@@ -211,15 +219,15 @@ export function createAppendNoteTool(deps: M1Deps): ToolDefinition {
         );
 
       let prevHash: string | null = null;
-      let prevRaw: string | null = null;
+      let prev: AppendBase | null = null;
       let next: string;
       let head = "";
       if (ex.exists) {
         if (deps.requireCas && input.prev_hash === undefined)
           throw err.invalidInput(CAS_REQUIRED_APPEND, { path: rel });
-        const cur = readNoteForEdit(abs);
+        const cur = readNoteForAppend(abs, mayRead);
         prevHash = cur.hash;
-        prevRaw = cur.raw;
+        prev = cur;
         checkCas({
           ctx,
           root: v.root,
@@ -259,9 +267,9 @@ export function createAppendNoteTool(deps: M1Deps): ToolDefinition {
       // the same key appended `content` again on top of the already-appended file. Marked
       // write-ahead of the first durable effect (the snapshot row).
       ctx.markEffectCommitted?.();
-      if (prevRaw !== null)
-        captureSnapshot(ctx.db, deps.snapshots, v.id, rel, prevRaw, "append_note", ctx.now);
-      writeNoteAtomic(abs, next, input.options.create_dirs);
+      if (prev !== null)
+        captureSnapshot(ctx.db, deps.snapshots, v.id, rel, prev.raw, "append_note", ctx.now);
+      writeAppended(abs, prev ?? NO_APPEND_BASE, next, input.options.create_dirs);
       deps.reindex?.(v.id, rel, next);
       return shapeWriteAck(
         readGatedAck(

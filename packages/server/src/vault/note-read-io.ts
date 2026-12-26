@@ -205,17 +205,44 @@ export function readNoteText(abs: string): { raw: string; hash: string; utf8: bo
   return { raw, hash: contentHash(raw), utf8: isUtf8(bytes) };
 }
 
-/** readNote for a call that writes the note back. It refuses a file that is not UTF-8: every edit saves
- *  the whole note from its decoded text, which would turn each invalid byte into U+FFFD. Call it before
- *  the snapshot, the confirmation and the effect mark, so a refusal leaves nothing behind. */
-export function readNoteForEdit(abs: string): { raw: string; hash: string } {
-  const { raw, hash, utf8 } = readNoteText(abs);
-  if (!utf8)
+/** Refuse to save an edit of a file that is not UTF-8: an edit saves the whole note from its decoded
+ *  text, which would turn each invalid byte into U+FFFD. Call it before the snapshot, the confirmation
+ *  and the effect mark, so a refusal leaves nothing behind, and only for a caller who may read the
+ *  note: the refusal says something about its bytes. */
+export function requireUtf8(note: { utf8: boolean }, abs: string): void {
+  if (!note.utf8)
     throw err.invalidInput(
       "the file is not UTF-8 text, so saving this edit would change its other bytes; convert it to UTF-8 first",
       { path: vaultDetailPath(abs) },
     );
-  return { raw, hash };
+}
+
+/** readNoteText and requireUtf8 in one, for a call that always writes the note back. One that may
+ *  leave the note as it is calls them apart, and is refused only when it would write. */
+export function readNoteForEdit(abs: string): { raw: string; hash: string } {
+  const note = readNoteText(abs);
+  requireUtf8(note, abs);
+  return { raw: note.raw, hash: note.hash };
+}
+
+/** A note about to get text added at its end. `kept` is set when its bytes are not UTF-8. */
+export interface AppendBase {
+  raw: string;
+  hash: string;
+  kept: Buffer | null;
+}
+
+/** The base of an append that creates its note. */
+export const NO_APPEND_BASE: AppendBase = { raw: "", hash: "", kept: null };
+
+/** readNoteForEdit for an append. A caller who may not read the note is not refused, because that would
+ *  tell it how the note is encoded: `kept` holds the bytes, and `writeAppended` writes after them. */
+export function readNoteForAppend(abs: string, mayRead: boolean): AppendBase {
+  const bytes = readFileChecked(abs);
+  const raw = bytes.toString("utf8");
+  const utf8 = isUtf8(bytes);
+  if (mayRead) requireUtf8({ utf8 }, abs);
+  return { raw, hash: contentHash(raw), kept: utf8 ? null : bytes };
 }
 
 /** readNote with a byte ceiling: `raw` is null over `maxBytes`; the JS path reads at most one byte past it. */

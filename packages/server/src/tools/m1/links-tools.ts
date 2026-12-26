@@ -28,8 +28,8 @@ import { buildVaultIndex, normalizeLinkTarget, resolveTarget } from "../../vault
 import {
   noteExists,
   readNote,
-  readNoteForEdit,
   readNoteText,
+  requireUtf8,
   writeNoteAtomic,
 } from "../../vault/notes-io";
 import { contentHash, normalizeVaultPath, resolveVaultPath } from "../../vault/paths";
@@ -577,7 +577,8 @@ export function buildLinksTools(deps: M1Deps): ToolDefinition[] {
         const index = buildVaultIndex(
           input.dry_run ? await drainYielding(walk, ctx.signal) : drainSteps(walk),
         );
-        const { raw, hash } = readNoteForEdit(abs);
+        const note = readNoteText(abs);
+        const { raw, hash } = note;
         checkCas({
           ctx,
           root: v.root,
@@ -600,6 +601,7 @@ export function buildLinksTools(deps: M1Deps): ToolDefinition[] {
         let finalText = text;
         if (!input.dry_run && removed.length > 0) {
           enforcePathAcl(ctx.acl, "write", rel, v.root, ctx.grantedScopes);
+          requireUtf8(note, abs);
           requireConfirmation(ctx, "prune_hub_links", input, true, {
             path: rel,
             removed: removed.length,

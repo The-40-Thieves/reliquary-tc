@@ -90,7 +90,7 @@ describe("real runs plan and write in one turn", () => {
   }, async () => {
     const v = readableFixture(1000);
     const exists = notesIO.noteExists;
-    const read = notesIO.readNoteForEdit;
+    const read = notesIO.readNoteText;
     let pending: ReturnType<typeof setImmediate> | undefined;
     let fired = false;
     let hubReadAfterTurn: boolean | undefined;
@@ -100,7 +100,7 @@ describe("real runs plan and write in one turn", () => {
       });
       return exists(...args);
     });
-    const readSpy = vi.spyOn(notesIO, "readNoteForEdit").mockImplementation((...args) => {
+    const readSpy = vi.spyOn(notesIO, "readNoteText").mockImplementation((...args) => {
       if (args[0].endsWith("links.md")) hubReadAfterTurn ??= fired;
       return read(...args);
     });

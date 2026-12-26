@@ -39,19 +39,29 @@ import {
   refuseJsThroughPin,
 } from "./native-io";
 import { assertPinnedFolderNames, walkDirectoriesNoFollow } from "./no-follow-walk";
-import { assertRegularSingleLink, enoentAt, openRegularRead, relativeEnoent } from "./note-read-io";
+import {
+  type AppendBase,
+  assertRegularSingleLink,
+  enoentAt,
+  openRegularRead,
+  relativeEnoent,
+} from "./note-read-io";
 import { assertCreatableName } from "./paths";
 import { O_NOFOLLOW, removeTemp, writeAll, writeTempFile } from "./temp-write";
 import { splitTrashName } from "./trash-name";
 import { gateNoteWrite, markBeforeNoteWrite, preflightNoteWrite } from "./write-gate";
 
 export {
+  type AppendBase,
+  NO_APPEND_BASE,
   readFileChecked,
   readNote,
   readNoteBounded,
+  readNoteForAppend,
   readNoteForEdit,
   readNoteReviewText,
   readNoteText,
+  requireUtf8,
 } from "./note-read-io";
 export { nativeVaultIo };
 
@@ -385,6 +395,23 @@ export function writeNoteAtomic(
   opts: WriteFileOpts = {},
 ): void {
   writeFileAtomic(abs, Buffer.from(content, "utf8"), createDirs, opts);
+}
+
+/** Write `next`, which is `base.raw` with text added at its end. Bytes `readNoteForAppend` kept are
+ *  written back as they were, with only the added text after them. */
+export function writeAppended(
+  abs: string,
+  base: AppendBase,
+  next: string,
+  createDirs = true,
+  opts: WriteFileOpts = {},
+): void {
+  if (base.kept === null) {
+    writeNoteAtomic(abs, next, createDirs, opts);
+    return;
+  }
+  const added = Buffer.from(next.slice(base.raw.length), "utf8");
+  writeFileAtomic(abs, Buffer.concat([base.kept, added]), createDirs, opts);
 }
 
 /**
