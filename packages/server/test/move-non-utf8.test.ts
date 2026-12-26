@@ -166,6 +166,19 @@ describe("move_note and a linking note that is not UTF-8 text", () => {
     expect(bytesOf(v, "ok.md").toString()).toBe("[[b]]\n");
   });
 
+  // Every reader here decodes notes as UTF-8, so this link names "caf\ufffd", not the moved note.
+  it("is not stopped by a link whose own name is not UTF-8: it never resolved", async () => {
+    const link = latin1("see [[caf\u00e9]]\n");
+    const files = { "caf\u00e9.md": "body\n", "link.md": link, "ok.md": "[[caf\u00e9]]\n" };
+    const v = noteVault(files);
+    const before = await v.call("get_backlinks", { vault: v.id, path: "caf\u00e9.md" });
+    expect(JSON.stringify(dataOf(before))).toContain("ok.md");
+    expect(JSON.stringify(dataOf(before))).not.toContain("link.md");
+    dataOf(await confirmed(v, "move_note", { from: "caf\u00e9.md", to: "b.md" }));
+    expect(bytesOf(v, "link.md")).toEqual(link);
+    expect(v.exists("b.md")).toBe(true);
+  });
+
   it("is not stopped by an immutable one, which is reported as left alone", async () => {
     const v = noteVault(
       { "a.md": "body\n", "raw/link.md": LINKER },

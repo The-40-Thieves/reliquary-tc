@@ -10,4 +10,4 @@ type: Fixed
   read it. Convert it to UTF-8, or move with `update_backlinks: false` (`update_references: false` for
   an attachment). `bulk_move_notes` leaves the note alone and counts it in `unreadable_skipped`, as it
   does for a note it cannot read. A note that is not UTF-8 and does not link to the moved file does not
-  stop a move.
+  stop a move; nor does a link whose own name is not UTF-8, which did not resolve before the move either.
