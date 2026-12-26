@@ -1,7 +1,8 @@
 // audit.kbHealth (THE-722) — the read surface for a producer that had none.
 //
 // `plane/jobs/audit.ts` has written a kb_health report on every audit pass since it shipped: 301
-// rows in production across ~40 hours, one roughly every 8 minutes. Nothing read them. Both
+// rows in production across ~40 hours, one roughly every 8 minutes (a dedupe bug, since fixed: a
+// scheduled audit now completes at most once a day). Nothing read them. Both
 // liveness checks reported the table `live` because it has rows, which is exactly the blind spot
 // check:table-readers was added to catch — and the fix for an orphaned producer is to BUILD THE
 // READER, not to stop writing. Deleting the writer would have destroyed the only vault-integrity
@@ -72,7 +73,7 @@ describe("audit.kbHealth", () => {
   });
 
   // A clean report from 3 days ago is indistinguishable from a healthy vault unless staleness is
-  // its own finding. The job writes once a day, so days of silence means it stopped.
+  // its own finding. By default the job writes once a day, so days of silence means it stopped.
   it("WARNS when reports have stopped, even though the last one was clean", async () => {
     const r = await run(probe({ latestAt: NOW - 72 * HOUR }));
     expect(r.status).toBe("warning");
@@ -99,18 +100,37 @@ describe("audit.kbHealth", () => {
     );
   });
 
+  // "Normally once a day" is false for a longer interval, so the warning states the limit it used.
+  it("names the age limit for the configured schedule, not a daily one", async () => {
+    const byDefault = await run(probe({ latestAt: NOW - 72 * HOUR }));
+    expect(byDefault.issues?.join(" ")).toContain("32h limit");
+    const weekly = await run(probe({ latestAt: NOW - 30 * 24 * HOUR }), true, 7 * 24 * 60);
+    expect(weekly.issues?.join(" ")).toContain("360h limit");
+    expect(weekly.issues?.join(" ")).not.toContain("once a day");
+  });
+
   it("prefers the ISSUE verdict when the report is both stale and dirty", async () => {
     const r = await run(probe({ latestAt: NOW - 72 * HOUR, hasIssues: true, nullEmbeddings: 7 }));
     expect(r.status).toBe("warning");
     const joined = r.issues?.join(" ") ?? "";
     expect(joined).toContain("7");
     expect(joined).toMatch(/stopped|stale/i);
+    // The last report found damage, so nothing here may call the vault clean.
+    expect(joined).not.toContain("clean");
   });
 
   it("says the audit is off, not merely that it has not run yet, when the plane is off", async () => {
     const r = await run(probe({ totalReports: 0, latestAt: undefined }), false);
     expect(r.status).toBe("ok");
     expect(r.summary).toContain("plane.enabled is false");
+  });
+
+  // `consolidate --once` runs the audit with the plane off, so only the SCHEDULE is known to be off.
+  it("says the scheduled audit is off, because consolidate --once can still run one", async () => {
+    const r = await run(probe({ latestAt: NOW - 5 * HOUR }), false);
+    expect(r.status).toBe("ok");
+    expect(r.summary).toContain("the scheduled audit is off");
+    expect(r.details?.latestAgeHours).toBe("5.0");
   });
 
   it("reports the row count so unbounded growth is visible — the table is not pruned", async () => {
