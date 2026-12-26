@@ -15,8 +15,9 @@ import { describe, expect, it } from "vitest";
 import { type KbHealthProbe, kbHealthCheck } from "../src/doctor/kb-health";
 
 const ctx = { serverVersion: "test" };
-const run = (p?: KbHealthProbe, planeEnabled = true) =>
-  kbHealthCheck({ planeEnabled, ...(p ? { probe: () => p } : {}) }).run(ctx);
+const HOUR = 60 * 60 * 1000;
+const run = (p?: KbHealthProbe, enabled = true, intervalMinutes = 240) =>
+  kbHealthCheck({ plane: { enabled, intervalMinutes }, ...(p ? { probe: () => p } : {}) }).run(ctx);
 const NOW = 1_700_000_000_000;
 
 const probe = (over: Partial<KbHealthProbe>): KbHealthProbe => ({
@@ -71,19 +72,35 @@ describe("audit.kbHealth", () => {
   });
 
   // A clean report from 3 days ago is indistinguishable from a healthy vault unless staleness is
-  // its own finding. The job writes every ~8 minutes, so hours of silence means it stopped.
+  // its own finding. The job writes once a day, so days of silence means it stopped.
   it("WARNS when reports have stopped, even though the last one was clean", async () => {
-    const r = await run(probe({ latestAt: NOW - 30 * 60 * 60 * 1000 }));
+    const r = await run(probe({ latestAt: NOW - 72 * HOUR }));
     expect(r.status).toBe("warning");
     expect(r.issues?.join(" ")).toMatch(/stopped|stale/i);
     // Not reported as a vault-integrity problem — the vault was fine when last measured.
     expect(r.issues?.join(" ")).not.toContain("null embed");
   });
 
-  it("prefers the ISSUE verdict when the report is both stale and dirty", async () => {
-    const r = await run(
-      probe({ latestAt: NOW - 30 * 60 * 60 * 1000, hasIssues: true, nullEmbeddings: 7 }),
+  // One audit completes per UTC day, at the first pass after midnight, so a healthy report is
+  // regularly up to a day plus one interval old. A 6-hour limit called that "stalled" most of the
+  // day, on every deployment that had the plane switched on.
+  it("does not call a report stalled within its daily cadence", async () => {
+    for (const hours of [7, 24, 28]) {
+      const r = await run(probe({ latestAt: NOW - hours * HOUR }));
+      expect(r.status, `${hours}h`).toBe("ok");
+    }
+  });
+
+  it("allows for a configured interval longer than a day", async () => {
+    const weekly = 7 * 24 * 60;
+    expect((await run(probe({ latestAt: NOW - 8 * 24 * HOUR }), true, weekly)).status).toBe("ok");
+    expect((await run(probe({ latestAt: NOW - 30 * 24 * HOUR }), true, weekly)).status).toBe(
+      "warning",
     );
+  });
+
+  it("prefers the ISSUE verdict when the report is both stale and dirty", async () => {
+    const r = await run(probe({ latestAt: NOW - 72 * HOUR, hasIssues: true, nullEmbeddings: 7 }));
     expect(r.status).toBe("warning");
     const joined = r.issues?.join(" ") ?? "";
     expect(joined).toContain("7");

@@ -104,6 +104,11 @@ The audit job runs only while `plane.enabled` is true, which is opt-in. With the
 reports are expected: the check stays `ok`, says the audit is off, and gives the age of the last
 report so an old "clean" does not read as a current one. Damage that last report found still warns.
 
+With the plane on, one audit completes per UTC day, so a report counts as stalled after a day plus
+two plane intervals (32 hours by default). It was six hours, set while a dedupe bug re-ran the audit
+on every tick; once the audit was daily again, that limit called a healthy deployment stalled for
+most of each day.
+
 ## `probeEntryPoints` — two traps
 
 Reads the scheduler's own durable state (`job_schedule`) and the tool-invocation census

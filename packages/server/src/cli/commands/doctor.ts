@@ -494,7 +494,7 @@ export async function run_doctor(cmd: Cmd<"doctor">): Promise<void> {
         ...(derivedColumns !== undefined ? { probe: () => derivedColumns } : {}),
       },
       kbHealth: {
-        planeEnabled: config.plane.enabled,
+        plane: config.plane,
         ...(kbHealth !== undefined ? { probe: () => kbHealth } : {}),
       },
       // THE-891 item 5: `enabled` reflects whether the summary candidate stream can even run; the
