@@ -4,6 +4,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { contentHash } from "../src/vault/paths";
+import { makeTestVault } from "./m1-helpers";
 import { makeM3Vault } from "./m3-helpers";
 import { makeM4Vault } from "./m4-helpers";
 import { makeM6Vault } from "./m6-helpers";
@@ -116,6 +117,18 @@ describe("a caller who may write a note but not read it", () => {
     const error = refusal(await v.call("append_note", input, only("write:notes")));
     expect(error.message).not.toMatch(/UTF-8/);
     expect(bytesOf(v, "n.md")).toEqual(latin1(WORD));
+  });
+
+  // restore_note would write a snapshot of the decoded text over the bytes the append kept.
+  it.each([
+    ["no snapshot of a note that is not UTF-8", latin1(WORD), []],
+    ["a snapshot of a UTF-8 note", Buffer.from(WORD), [{ op: "append_note" }]],
+  ])("append_note takes %s", async (_name, bytes, rows) => {
+    const snapshots = { enabled: true, retention: 10 };
+    const v = holding(makeTestVault({ files: { "n.md": "" }, snapshots }), "n.md", "");
+    writeFileSync(join(v.root, "n.md"), bytes);
+    dataOf(await v.call("append_note", { vault: v.id, ...append }, only("write:notes")));
+    expect(v.db.prepare("SELECT op FROM note_snapshots").all()).toEqual(rows);
   });
 
   // read:periodic lets this caller place text under a heading, which rewrites the note from its text.
