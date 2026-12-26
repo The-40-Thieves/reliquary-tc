@@ -267,7 +267,8 @@ export function createAppendNoteTool(deps: M1Deps): ToolDefinition {
       // the same key appended `content` again on top of the already-appended file. Marked
       // write-ahead of the first durable effect (the snapshot row).
       ctx.markEffectCommitted?.();
-      if (prev !== null)
+      // A snapshot is text: of a note kept as bytes it would be a damaged copy for restore_note to write.
+      if (prev !== null && prev.kept === null)
         captureSnapshot(ctx.db, deps.snapshots, v.id, rel, prev.raw, "append_note", ctx.now);
       writeAppended(abs, prev ?? NO_APPEND_BASE, next, input.options.create_dirs);
       deps.reindex?.(v.id, rel, next);

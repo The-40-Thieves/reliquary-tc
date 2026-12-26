@@ -9,4 +9,5 @@ type: Fixed
   `commit_wiki_page`, and the memory tools when they would rewrite such an entity note. `rewrite_link`
   lists the notes that stop it. A preview, or a call that would change nothing, still works. A caller who
   may write a note but not read it is not told: its append goes after the note's own bytes, which are
-  kept. Convert the note to UTF-8, or replace it whole with `write_note`.
+  kept, and takes no snapshot, which could only hold a damaged copy. Convert the note to UTF-8, or
+  replace it whole with `write_note`.

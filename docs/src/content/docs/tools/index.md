@@ -378,7 +378,8 @@ it is:
   note does not have, setting a task to the state it is in, or a wiki patch that is skipped.
 - `append_note` and `append_to_periodic_note` do not refuse a caller who may write the note but not
   read it, because the refusal would say something about the note. They add the text after the note's
-  own bytes and change none of them. (An append under a heading always needs the read.)
+  own bytes and change none of them. Such an `append_note` takes no snapshot, because a snapshot stores
+  text and restoring it would damage the note. (An append under a heading always needs the read.)
 - `rewrite_link` refuses, in a dry run too, when a note holding the link is not UTF-8. It lists up to
   20 of them in `details.notes`; notes that do not hold the link do not matter.
 - `commit_wiki_page` commits nothing if the page it replaces or a note it would change is not UTF-8.
