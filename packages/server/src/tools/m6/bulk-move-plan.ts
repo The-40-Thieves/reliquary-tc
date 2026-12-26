@@ -1,6 +1,5 @@
 // bulk_move_notes' PLAN: every note a batch of moves rewrites, proven and scanned, before anything
 // moves. Split out of bulk-tools.ts so that file stays under the line ceiling; see planMoves.
-import { isUtf8 } from "node:buffer";
 import { existsSync } from "node:fs";
 import {
   err,
@@ -12,14 +11,14 @@ import { enforceMemoryDefenseOnNoteWrite } from "../../util/memory-defense";
 import type { ImmutableRewriteSkips } from "../../vault/acl-path";
 import { probeByExistingEntry } from "../../vault/case-sensitivity";
 import { buildVaultIndex, resolveTarget, type VaultIndex } from "../../vault/links";
-import { type PlannedRewrite, plannedRewrite, RewriteScan } from "../../vault/move-plan";
-import { noteExists, readFileChecked, statNote } from "../../vault/notes-io";
 import {
-  contentHash,
-  resolveVaultPath,
-  resolveVaultPathChecked,
-  walkVault,
-} from "../../vault/paths";
+  type PlannedRewrite,
+  plannedRewrite,
+  RewriteScan,
+  readMoveSource,
+} from "../../vault/move-plan";
+import { noteExists, statNote } from "../../vault/notes-io";
+import { resolveVaultPath, resolveVaultPathChecked, walkVault } from "../../vault/paths";
 import { noteWriteOrigin, preflightNoteWrite } from "../../vault/write-gate";
 
 const isMarkdown = (p: string): boolean => /\.md$/i.test(p);
@@ -37,23 +36,10 @@ const foldPath = (p: string): string => p.normalize("NFC").toLowerCase();
 export const diskPath = (root: string, rel: string): string =>
   resolveVaultPathChecked(root, rel).aclRel;
 
-/** readNote for a source: refuses bytes that are not UTF-8, because the move writes the source back as
- *  text, which would replace them. Every plan reads its sources through this, not only the first check:
- *  the file can be replaced at any point until it is removed. */
-function readSource(abs: string): { raw: string; hash: string } {
-  const bytes = readFileChecked(abs);
-  if (!isUtf8(bytes))
-    throw err.invalidInput(
-      "source is not UTF-8 text, so moving it as a note would change its bytes; use move_attachment for an attachment",
-    );
-  const raw = bytes.toString("utf8");
-  return { raw, hash: contentHash(raw) };
-}
-
 /** Reads a source under the name the caller gave, which refuses a symlink, and returns the name the
  *  vault walk lists it by. */
 export function plannedSource(root: string, fromRel: string, toRel: string): string {
-  readSource(resolveVaultPath(root, fromRel));
+  readMoveSource(resolveVaultPath(root, fromRel));
   const source = diskPath(root, fromRel);
   if (source === diskPath(root, toRel))
     throw err.invalidInput("from and to name the same file on this disk", { path: fromRel });
@@ -182,7 +168,7 @@ export interface PlannedMove {
   fromAbs: string;
   toAbs: string;
   hash: string;
-  /** The text `hash` is of. readSource proved it UTF-8, so its bytes are the file's own: what the
+  /** The text `hash` is of. readMoveSource proved it UTF-8, so its bytes are the file's own: what the
    *  source removal compares against. */
   raw: string;
   content: string;
@@ -254,7 +240,7 @@ export function planMoves(args: {
     // bytes are needed). An unreadable SOURCE is a recorded refusal (RewriteScan.read); an unreadable
     // note that is not moving is skipped, as it was before, so it cannot fail the other rows.
     const isSource = toRel !== undefined;
-    const note = scan.read(abs, p, isSource, isSource ? readSource : undefined);
+    const note = scan.read(abs, p, isSource, isSource ? readMoveSource : undefined);
     if (!note) {
       if (toRel !== undefined && !existsSync(abs))
         throw err.noteNotFound("source note not found", { path: p });

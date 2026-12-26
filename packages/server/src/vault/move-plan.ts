@@ -20,7 +20,7 @@ import { enforceMemoryDefenseOnMovedBytes } from "../util/memory-defense";
 import { redactSecrets } from "../util/redact";
 import type { ImmutableRewriteSkips } from "./acl-path";
 import { casConflict } from "./cas";
-import { readNote } from "./notes-io";
+import { readNoteText } from "./notes-io";
 import { contentHash } from "./paths";
 import { type LinkRewrite, rewriteLinks } from "./rewrite";
 import type { TargetMapper } from "./rewrite-properties";
@@ -48,6 +48,18 @@ const isVanished = (e: unknown): boolean =>
   (e as NodeJS.ErrnoException | undefined)?.code === "ENOENT" ||
   (e instanceof ReliquaryTcError && e.code === "note_not_found");
 
+/** Reads the file a move or a copy writes back as a note, and refuses one that is not UTF-8: decoding it
+ *  replaces every invalid byte, so what lands would not be the file. Every plan reads its source
+ *  through this, not only the first: the file can be replaced at any point until it is removed. */
+export function readMoveSource(abs: string): ReturnType<typeof readNoteText> {
+  const note = readNoteText(abs);
+  if (!note.utf8)
+    throw err.invalidInput(
+      "source is not UTF-8 text, so writing it back as a note would change its bytes; convert it to UTF-8 first, or use move_attachment for an attachment",
+    );
+  return note;
+}
+
 /** A refusal collected while scanning: the link in `rel` cannot be written as exactly one link. */
 interface ScanFailure {
   rel: string;
@@ -61,12 +73,15 @@ interface ScanFailure {
  *     learn whether it links the moved target, and reported as skipped if it does. An
  *     unrepresentable link inside it must not refuse the move, which is why the skip comes first;
  *   - any other note is rewritten and every changed link proven (rewriteLinks, exactTarget);
+ *   - a note that is not UTF-8 cannot be saved without changing its other bytes, so it is never
+ *     written: a link in it to the moved target is recorded like one that cannot be proven;
  *   - a note whose link cannot be proven is recorded, not thrown, so `refuseIfFailed` can refuse
  *     the whole move once with every failure in hand and name only the notes the caller may read.
  */
 export class RewriteScan {
   private readonly failures: ScanFailure[] = [];
   private readonly unreadable = new Set<string>();
+  private readonly notUtf8 = new Set<string>();
 
   constructor(private readonly skips: ImmutableRewriteSkips) {}
 
@@ -77,17 +92,25 @@ export class RewriteScan {
    *  can read it, and never with the reader's own message or details (they carry absolute paths).
    *  `record: false` skips such a note instead and only counts it (`unreadableSkipped`):
    *  bulk_move_notes does this for a note that is not one of its moves, so one unreadable bystander
-   *  does not fail the other rows, and reports that its links were not updated. `reader` replaces
-   *  readNote for a file that needs a stricter read. */
+   *  does not fail the other rows, and reports that its links were not updated. There a note that is
+   *  not UTF-8 counts too, whether or not it links a moved one: the count must not tell a caller
+   *  what a note they cannot read links to. `reader` replaces readNoteText for a stricter read. */
   read(
     abs: string,
     rel: string,
     record = true,
-    reader: typeof readNote = readNote,
+    reader: typeof readNoteText = readNoteText,
   ): { raw: string; hash: string } | null {
     if (this.skips.isControl(rel)) return null;
     try {
-      return reader(abs);
+      const note = reader(abs);
+      if (note.utf8) return note;
+      if (record) this.notUtf8.add(rel);
+      else if (this.skips.skipKind(rel) === null) {
+        this.unreadable.add(rel);
+        return null;
+      }
+      return note;
     } catch (e) {
       if (isVanished(e)) return null;
       if (!record) {
@@ -134,7 +157,7 @@ export class RewriteScan {
     }
     let last: string | null = null;
     try {
-      return rewriteLinks(
+      const rewrite = rewriteLinks(
         raw,
         (target, kind) => {
           const next = map(target, kind);
@@ -143,6 +166,16 @@ export class RewriteScan {
         },
         { exactTarget: true },
       );
+      if (rewrite.count === 0 || !this.notUtf8.has(rel)) return rewrite;
+      this.failures.push({
+        rel,
+        target: undefined,
+        cause: new ReliquaryTcError(
+          "invalid_input",
+          "The note is not UTF-8 text, so saving it would change its other bytes; convert it to UTF-8 first",
+        ),
+      });
+      return null;
     } catch (e) {
       if (!(e instanceof ReliquaryTcError) || e.code !== "invalid_input") throw e;
       this.failures.push({

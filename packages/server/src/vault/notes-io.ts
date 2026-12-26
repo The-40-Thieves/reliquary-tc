@@ -45,7 +45,13 @@ import { O_NOFOLLOW, removeTemp, writeAll, writeTempFile } from "./temp-write";
 import { splitTrashName } from "./trash-name";
 import { gateNoteWrite, markBeforeNoteWrite, preflightNoteWrite } from "./write-gate";
 
-export { readFileChecked, readNote, readNoteBounded, readNoteReviewText } from "./note-read-io";
+export {
+  readFileChecked,
+  readNote,
+  readNoteBounded,
+  readNoteReviewText,
+  readNoteText,
+} from "./note-read-io";
 export { nativeVaultIo };
 
 export interface NoteStat {

@@ -1,3 +1,4 @@
+import { isUtf8 } from "node:buffer";
 import {
   type BigIntStats,
   closeSync,
@@ -194,6 +195,14 @@ export function readNote(abs: string): { raw: string; hash: string } {
   } finally {
     closeSync(fd);
   }
+}
+
+/** readNote, plus whether the file's bytes are UTF-8. When they are not, `raw` holds U+FFFD in place of
+ *  each invalid byte, so writing it back would change the file. */
+export function readNoteText(abs: string): { raw: string; hash: string; utf8: boolean } {
+  const bytes = readFileChecked(abs);
+  const raw = bytes.toString("utf8");
+  return { raw, hash: contentHash(raw), utf8: isUtf8(bytes) };
 }
 
 /** readNote with a byte ceiling: `raw` is null over `maxBytes`; the JS path reads at most one byte past it. */
