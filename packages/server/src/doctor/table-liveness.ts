@@ -33,6 +33,29 @@ export interface DerivedTablesView {
   probe?: () => DerivedTableState[];
 }
 
+/** Sort the tables into the states documented on derivedTablesCheck, and list each for `details`. */
+function classify(states: DerivedTableState[]) {
+  const live = states.filter((s) => s.rows > 0);
+  const off = states.filter((s) => s.rows === 0 && s.writer === "disabled");
+  const writerOff = live.filter((s) => s.writer === "disabled");
+  const unused = states.filter((s) => s.rows === 0 && s.writer === "on-demand");
+  const silent = states.filter((s) => s.rows === 0 && s.writer === "enabled");
+  const unwritten = states.filter((s) => s.rows === 0 && s.writer === "none");
+
+  const details: Record<string, string | string[]> = {
+    live: live.map((s) => `${s.table}=${s.rows}`),
+    off: off.map((s) => s.table),
+  };
+  // Rows from before a feature was switched off are not evidence that it still writes.
+  if (writerOff.length > 0) details.writerOff = writerOff.map((s) => `${s.table} (${s.lever})`);
+  // Reported, never warned on: an on-demand table with no rows is a feature awaiting its first
+  // use, not a fault. Surfacing it still matters — it is how you learn a verb is unexercised.
+  if (unused.length > 0) details.neverUsed = unused.map((s) => s.table);
+  if (silent.length > 0) details.silent = silent.map((s) => `${s.table} (${s.lever})`);
+  if (unwritten.length > 0) details.unwritten = unwritten.map((s) => `${s.table} (${s.lever})`);
+  return { live, off, unused, silent, unwritten, details };
+}
+
 /**
  * derived.liveness — is each derived table actually being written, or is it silently empty?
  *
@@ -75,24 +98,7 @@ export function derivedTablesCheck(view: DerivedTablesView): Check {
           details: { liveness: "no store" },
         };
       }
-      const live = states.filter((s) => s.rows > 0);
-      const off = states.filter((s) => s.rows === 0 && s.writer === "disabled");
-      const writerOff = live.filter((s) => s.writer === "disabled");
-      const unused = states.filter((s) => s.rows === 0 && s.writer === "on-demand");
-      const silent = states.filter((s) => s.rows === 0 && s.writer === "enabled");
-      const unwritten = states.filter((s) => s.rows === 0 && s.writer === "none");
-
-      const details: Record<string, string | string[]> = {
-        live: live.map((s) => `${s.table}=${s.rows}`),
-        off: off.map((s) => s.table),
-      };
-      // Rows from before a feature was switched off are not evidence that it still writes.
-      if (writerOff.length > 0) details.writerOff = writerOff.map((s) => `${s.table} (${s.lever})`);
-      // Reported, never warned on: an on-demand table with no rows is a feature awaiting its first
-      // use, not a fault. Surfacing it still matters — it is how you learn a verb is unexercised.
-      if (unused.length > 0) details.neverUsed = unused.map((s) => s.table);
-      if (silent.length > 0) details.silent = silent.map((s) => `${s.table} (${s.lever})`);
-      if (unwritten.length > 0) details.unwritten = unwritten.map((s) => `${s.table} (${s.lever})`);
+      const { live, off, unused, silent, unwritten, details } = classify(states);
 
       if (silent.length === 0 && unwritten.length === 0) {
         return {
