@@ -993,7 +993,11 @@ so operators can reason about them rather than discover them.
   all (a hard-linked file, an I/O error) is refused the same way, with a fixed message: the reader's own
   error carries an absolute path and is never passed on (`bulk_move_notes` skips such a note when it is
   not itself one of the moves, so a bystander cannot fail the other rows, and reports `unreadable_skipped`,
-  a count, with a warning that its links were not updated). The plan records each note's
+  a count, with a warning that its links were not updated). A note that is not UTF-8 is never rewritten,
+  because saving it as text would replace every byte that is not UTF-8: `move_note` and `move_attachment`
+  refuse if it links the target, and `bulk_move_notes` counts it in `unreadable_skipped` whether or not it
+  does, so the count is not a link-graph oracle either. A moved or copied source that is not UTF-8 is
+  refused for the same reason. The plan records each note's
   pre-image (the exact bytes it was planned from) and is NOT recomputed afterwards: `bulk_move_notes`
   commits the plan it proved.
   The COMMIT reuses the wiki-core batch (`applyWriteBatch`, `vault/write-batch.ts`). Order: (1) pre-image
