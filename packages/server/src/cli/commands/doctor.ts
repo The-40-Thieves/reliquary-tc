@@ -349,6 +349,7 @@ export async function run_doctor(cmd: Cmd<"doctor">): Promise<void> {
         // The SCHEDULER's own predicate, mirrored. scheduler-wiring registers the sweep on exactly
         // this; reading `experiential` here instead is what produced the wrong classification.
         gapSweepScheduled: experientialEnabled && config.experiential.gapSweep.enabled,
+        planeEnabled: config.plane.enabled,
       })
     : undefined;
   // THE-720: column-level companion; same probe gate and experiential predicate as the table probe.
@@ -493,6 +494,7 @@ export async function run_doctor(cmd: Cmd<"doctor">): Promise<void> {
         ...(derivedColumns !== undefined ? { probe: () => derivedColumns } : {}),
       },
       kbHealth: {
+        planeEnabled: config.plane.enabled,
         ...(kbHealth !== undefined ? { probe: () => kbHealth } : {}),
       },
       // THE-891 item 5: `enabled` reflects whether the summary candidate stream can even run; the

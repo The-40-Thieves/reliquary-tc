@@ -79,6 +79,14 @@ widened the lever beyond "a client": with `sessions.autoOpen`, the server opens 
 a principal's first authenticated dispatch, which is why this table stopped being empty on
 2026-08-04. It is still classified `on-demand` — off by default, and nothing writes it unasked.
 
+## `probeDerivedTables` — `contradictions` and `syntheses`
+
+Both are written by the background plane, so they are `disabled` while `plane.enabled` is false. They
+were listed as `enabled` unconditionally, which was right only while the plane was on by default: once
+it became opt-in, every deployment that left the default alone was told two writers had never worked.
+A missing inference gateway does not make them `disabled`. With the plane switched on, a gateway that
+is not there is the likeliest reason the tables stay empty, and that is worth a warning.
+
 ## `probeDerivedColumns`
 
 Samples the signal-bearing columns for `derived.column-liveness`: total rows, non-NULL rows,
@@ -91,6 +99,10 @@ has no rows", which would report every OTHER column on that table as inconclusiv
 This is the reader `audit_reports` never had. The table held 301 rows in production — one every ~8
 minutes since the job shipped — and nothing in the tree selected from it outside its own test, so
 both liveness checks called it `live` while no operator could see a single report.
+
+The audit job runs only while `plane.enabled` is true, which is opt-in. With the plane off, old
+reports are expected: the check stays `ok`, says the audit is off, and gives the age of the last
+report so an old "clean" does not read as a current one. Damage that last report found still warns.
 
 ## `probeEntryPoints` — two traps
 

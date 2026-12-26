@@ -89,6 +89,8 @@ export async function probeDerivedTables(
     snapshots: boolean;
     /** True when the coverage-gap sweep is SCHEDULED, not merely when the store is open. */
     gapSweepScheduled: boolean;
+    /** config.plane.enabled: false means nothing schedules synthesis or contradiction judging. */
+    planeEnabled: boolean;
   },
 ): Promise<DerivedTableState[]> {
   const out: DerivedTableState[] = [];
@@ -107,6 +109,7 @@ export async function probeDerivedTables(
     try {
       db = await openDatabase(cachePath, busyTimeoutMs);
       const multiVectorLever = "an embeddings provider emitting embedFull (bge-m3 / model-tier)";
+      const planeWriter = cfg.planeEnabled ? "enabled" : "disabled";
       const spec: Array<[string, DerivedTableState["writer"], string]> = [
         // Both heads come from the SAME gate: embedFull exists only on providers that emit it, so
         // a dense-only provider darkens both at once. One config line, two dark tables.
@@ -151,10 +154,20 @@ export async function probeDerivedTables(
         // plane.ts's recordRun writes this unconditionally when the table exists, and plane-wiring
         // imports wrapPlaneJob — so an empty table here is worth surfacing, not assuming.
         ["job_runs", "enabled", "plane jobs recording their runs via wrapPlaneJob"],
-        // Derived planes that ARE writing today — included so `live` is non-empty and the check can
-        // demonstrate it distinguishes success from silence, not just report problems.
-        ["contradictions", "enabled", "the contradiction plane job"],
-        ["syntheses", "enabled", "the weekly synthesis plane job"],
+        // Opt-in, so off is expected. A missing gateway is NOT treated as off: with the plane
+        // switched on it is the likeliest reason these stay empty, so the lever names it.
+        [
+          "contradictions",
+          planeWriter,
+          "the contradiction plane job (needs plane.enabled and an inference gateway)",
+        ],
+        [
+          "syntheses",
+          planeWriter,
+          "the weekly synthesis plane job (needs plane.enabled and an inference gateway)",
+        ],
+        // Writing today — included so `live` is non-empty and the check can demonstrate it
+        // distinguishes success from silence, not just report problems.
         ["vault_edges", "enabled", "the indexer deriving links from notes"],
       ];
       for (const [table, writer, lever] of spec) {

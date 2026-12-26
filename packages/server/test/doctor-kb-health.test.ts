@@ -15,7 +15,8 @@ import { describe, expect, it } from "vitest";
 import { type KbHealthProbe, kbHealthCheck } from "../src/doctor/kb-health";
 
 const ctx = { serverVersion: "test" };
-const run = (p?: KbHealthProbe) => kbHealthCheck(p ? { probe: () => p } : {}).run(ctx);
+const run = (p?: KbHealthProbe, planeEnabled = true) =>
+  kbHealthCheck({ planeEnabled, ...(p ? { probe: () => p } : {}) }).run(ctx);
 const NOW = 1_700_000_000_000;
 
 const probe = (over: Partial<KbHealthProbe>): KbHealthProbe => ({
@@ -87,6 +88,12 @@ describe("audit.kbHealth", () => {
     const joined = r.issues?.join(" ") ?? "";
     expect(joined).toContain("7");
     expect(joined).toMatch(/stopped|stale/i);
+  });
+
+  it("says the audit is off, not merely that it has not run yet, when the plane is off", async () => {
+    const r = await run(probe({ totalReports: 0, latestAt: undefined }), false);
+    expect(r.status).toBe("ok");
+    expect(r.summary).toContain("plane.enabled is false");
   });
 
   it("reports the row count so unbounded growth is visible — the table is not pruned", async () => {

@@ -36,6 +36,10 @@ export interface KbHealthProbe {
 }
 
 export interface KbHealthView {
+  /** config.plane.enabled. The plane is opt-in and schedules the audit job, so with it off no new
+   *  report is expected. Required, so a caller cannot leave it out and warn about a job that is
+   *  off on purpose. */
+  planeEnabled: boolean;
   probe?: () => KbHealthProbe;
 }
 
@@ -45,6 +49,8 @@ export interface KbHealthView {
  * cadence that will observe it.
  */
 const STALE_AFTER_MS = 6 * 60 * 60 * 1000;
+
+const AUDIT_OFF = "the audit job is off (plane.enabled is false)";
 
 /**
  * audit.kbHealth — is the vault's stored content actually intact, and is anything still checking?
@@ -57,6 +63,8 @@ const STALE_AFTER_MS = 6 * 60 * 60 * 1000;
  *   reports stopped           -> WARNING. A clean report from three days ago reads exactly like a
  *                                healthy vault, which is how a dead checker stays unnoticed. The
  *                                staleness IS the finding, and it is about the JOB, not the vault.
+ *                                Only while `plane.enabled` is true: switched off, no reports is
+ *                                the expected state, and the summary says so with the report's age.
  *
  * Never fails: an integrity finding breaks no request in flight. What it breaks is the belief that
  * the index covers what you think it covers.
@@ -77,14 +85,17 @@ export function kbHealthCheck(view: KbHealthView): Check {
       if (p.totalReports === 0 || p.latestAt === undefined) {
         return {
           status: "ok" as CheckStatus,
-          summary: "kb health: the audit job has not written a report yet",
+          summary: view.planeEnabled
+            ? "kb health: the audit job has not written a report yet"
+            : `kb health: no audit report, ${AUDIT_OFF}`,
           details: { kbHealth: "never run" },
         };
       }
 
       const ageMs = p.now - p.latestAt;
       const ageH = (ageMs / 3_600_000).toFixed(1);
-      const stale = ageMs > STALE_AFTER_MS;
+      const stale = view.planeEnabled && ageMs > STALE_AFTER_MS;
+      const age = `newest ${ageH}h old${view.planeEnabled ? "" : `; ${AUDIT_OFF}`}`;
       const details: Record<string, string | string[]> = {
         reports: String(p.totalReports),
         latestAgeHours: ageH,
@@ -109,17 +120,17 @@ export function kbHealthCheck(view: KbHealthView): Check {
       if (issues.length === 0) {
         return {
           status: "ok" as CheckStatus,
-          summary: `kb health: clean (${p.totalReports} report(s), newest ${ageH}h old)`,
+          summary: `kb health: ${view.planeEnabled ? "clean" : "clean when last checked"} (${p.totalReports} report(s), ${age})`,
           details,
         };
       }
       return {
         status: "warning" as CheckStatus,
-        summary: `kb health: ${p.hasIssues ? "issues found" : "clean"}${stale ? ", reports stalled" : ""} (${p.totalReports} report(s), newest ${ageH}h old)`,
+        summary: `kb health: ${p.hasIssues ? "issues found" : "clean"}${stale ? ", reports stalled" : ""} (${p.totalReports} report(s), ${age})`,
         details,
         issues,
         remediation:
-          "Null embeddings: re-index the affected vault — those chunks exist in the store but no semantic query can reach them, so retrieval is silently incomplete rather than wrong. Duplicate chunk positions: an ingest path wrote the same position twice, which double-counts content in ranking. If instead the reports have STOPPED, the vault is not the problem — check that the plane is enabled and its job runner is alive (`plane.enabled`, and job_runs per THE-716). Note audit_reports has no retention sweep: it grows ~170 rows/day unpruned.",
+          "Null embeddings: re-index the affected vault — those chunks exist in the store but no semantic query can reach them, so retrieval is silently incomplete rather than wrong. Duplicate chunk positions: an ingest path wrote the same position twice, which double-counts content in ranking. If instead the reports have STOPPED, the vault is not the problem — check that an inference gateway is configured (without one the plane schedules nothing) and that its job runner is alive (job_runs, THE-716). Note audit_reports has no retention sweep: it grows ~170 rows/day unpruned.",
       };
     },
   };
