@@ -20,7 +20,14 @@ import { enforcePathAcl } from "../../vault/acl-path";
 import { readableEntry, readableRel } from "../../vault/acl-read-filter";
 import { checkCas, requireContentRead } from "../../vault/cas";
 import { type Frontmatter, parseNote, serializeNote } from "../../vault/frontmatter";
-import { noteExists, readNote, writeNoteAtomic } from "../../vault/notes-io";
+import {
+  noteExists,
+  readNote,
+  readNoteForEdit,
+  readNoteText,
+  requireUtf8,
+  writeNoteAtomic,
+} from "../../vault/notes-io";
 import { contentHash, normalizeVaultPath, resolveVaultPath, walkVault } from "../../vault/paths";
 import { readableStoredRow } from "../../vault/stored-acl-path";
 import {
@@ -256,7 +263,7 @@ export function buildTagsTools(deps: M1Deps): ToolDefinition[] {
         const ex = noteExists(abs);
         if (!ex.exists || ex.type === "folder")
           throw err.noteNotFound("note not found", { path: rel });
-        const { raw, hash } = readNote(abs);
+        const { raw, hash } = readNoteForEdit(abs);
         checkCas({
           ctx,
           root: v.root,
@@ -341,7 +348,8 @@ export function buildTagsTools(deps: M1Deps): ToolDefinition[] {
         const ex = noteExists(abs);
         if (!ex.exists || ex.type === "folder")
           throw err.noteNotFound("note not found", { path: rel });
-        const { raw, hash } = readNote(abs);
+        const note = readNoteText(abs);
+        const { raw, hash } = note;
         checkCas({
           ctx,
           root: v.root,
@@ -378,6 +386,7 @@ export function buildTagsTools(deps: M1Deps): ToolDefinition[] {
           });
         }
 
+        if (removed > 0) requireUtf8(note, abs);
         const nextFm = Object.keys(fm).length > 0 ? fm : null;
         const rawContent = serializeNote(nextFm, body, parsed.rawFrontmatter, {
           frontmatterEol: parsed.frontmatterEol,

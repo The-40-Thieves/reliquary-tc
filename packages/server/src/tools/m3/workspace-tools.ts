@@ -45,7 +45,7 @@ function readForWrite(ctx: Ctx, root: string, prevHash: string | undefined) {
   enforcePathAcl(ctx.acl, "write", WORKSPACES_PATH, root, ctx.grantedScopes, OWNED);
   requireContentRead(ctx, root, WORKSPACES_PATH, "read:workspaces", OWNED);
   const abs = resolveVaultPath(root, WORKSPACES_PATH);
-  const file = readJsonFile<WorkspacesDoc>(abs, { workspaces: {} });
+  const file = readJsonFile<WorkspacesDoc>(abs, { workspaces: {} }, { forEdit: true });
   checkCas({
     ctx,
     root,

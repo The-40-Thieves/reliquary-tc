@@ -25,7 +25,13 @@ import { enforcePathAcl } from "../../vault/acl-path";
 import { callerMayReadNote, checkCas, requireContentRead } from "../../vault/cas";
 import { requireConfirmation } from "../../vault/hitl";
 import { buildVaultIndex, normalizeLinkTarget, resolveTarget } from "../../vault/links";
-import { noteExists, readNote, writeNoteAtomic } from "../../vault/notes-io";
+import {
+  noteExists,
+  readNote,
+  readNoteText,
+  requireUtf8,
+  writeNoteAtomic,
+} from "../../vault/notes-io";
 import { contentHash, normalizeVaultPath, resolveVaultPath } from "../../vault/paths";
 import { pruneHubLinks } from "../../vault/prune";
 import { rewriteLinks } from "../../vault/rewrite";
@@ -208,6 +214,16 @@ function requireNote(abs: string, rel: string): void {
   if (!ex.exists || ex.type === "folder") throw err.noteNotFound("note not found", { path: rel });
 }
 
+/** Refuse a rewrite, previewed or real, that would have to save a note that is not UTF-8. The planner
+ *  scans only notes the caller may read, so each may be named. */
+function refuseNotUtf8(rels: readonly string[]): void {
+  if (rels.length === 0) return;
+  throw err.invalidInput(
+    "a note holding this link is not UTF-8 text, so saving it would change its other bytes; nothing was rewritten. Convert the notes listed to UTF-8 first, or pass a folder that leaves them out",
+    { notes: rels.slice(0, 20), total: rels.length },
+  );
+}
+
 /** The edits a `rewrite_link` call would make, computed the same way for the dry run, the real run
  *  and the confirmation's target fingerprint. */
 function* planLinkRewriteSteps(
@@ -219,6 +235,8 @@ function* planLinkRewriteSteps(
   edits: Array<{ rel: string; text: string; count: number }>;
   totalLinks: number;
   warnings: RewriteWarning[];
+  /** Notes that hold the link but are not UTF-8: writing one back would change its other bytes. */
+  notUtf8: string[];
 }> {
   const sub = input.folder ? normalizeVaultPath(input.folder) : undefined;
   // A note the caller may not read is neither scanned nor named, so a match in it is never reported.
@@ -232,9 +250,10 @@ function* planLinkRewriteSteps(
   const fromLiteral = normTarget(input.from_target);
   const edits: Array<{ rel: string; text: string; count: number }> = [];
   const warnings: RewriteWarning[] = [];
+  const notUtf8: string[] = [];
   let totalLinks = 0;
   for (const p of paths) {
-    const { raw } = readNote(resolveVaultPath(root, p));
+    const { raw, utf8 } = readNoteText(resolveVaultPath(root, p));
     const rw = rewriteLinks(raw, (target, kind) => {
       if (!input.include_embeds && kind === "embed") return null;
       const match = fromPath
@@ -246,10 +265,11 @@ function* planLinkRewriteSteps(
     if (rw.count > 0) {
       edits.push({ rel: p, text: rw.text, count: rw.count });
       totalLinks += rw.count;
+      if (!utf8) notUtf8.push(p);
     }
     yield;
   }
-  return { edits, totalLinks, warnings };
+  return { edits, totalLinks, warnings, notUtf8 };
 }
 
 const PruneInput = z
@@ -470,9 +490,10 @@ export function buildLinksTools(deps: M1Deps): ToolDefinition[] {
         // created or changed during a yield would leave the plan resolving links against a stale
         // index, and no per-note hash check can see a note that did not exist when it was scanned.
         const plan = planLinkRewriteSteps(v.root, ctx.acl, ctx.grantedScopes, input);
-        const { edits, totalLinks, warnings } = input.dry_run
+        const { edits, totalLinks, warnings, notUtf8 } = input.dry_run
           ? await drainYielding(plan, ctx.signal)
           : drainSteps(plan);
+        refuseNotUtf8(notUtf8);
         const mdConfig = deps.memoryDefense?.(v.id) ?? MEMORY_DEFENSE_OFF;
 
         if (!input.dry_run) {
@@ -556,7 +577,8 @@ export function buildLinksTools(deps: M1Deps): ToolDefinition[] {
         const index = buildVaultIndex(
           input.dry_run ? await drainYielding(walk, ctx.signal) : drainSteps(walk),
         );
-        const { raw, hash } = readNote(abs);
+        const note = readNoteText(abs);
+        const { raw, hash } = note;
         checkCas({
           ctx,
           root: v.root,
@@ -579,6 +601,7 @@ export function buildLinksTools(deps: M1Deps): ToolDefinition[] {
         let finalText = text;
         if (!input.dry_run && removed.length > 0) {
           enforcePathAcl(ctx.acl, "write", rel, v.root, ctx.grantedScopes);
+          requireUtf8(note, abs);
           requireConfirmation(ctx, "prune_hub_links", input, true, {
             path: rel,
             removed: removed.length,

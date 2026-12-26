@@ -24,7 +24,7 @@ import {
   serializeNote,
 } from "../../vault/frontmatter";
 import { requireConfirmation } from "../../vault/hitl";
-import { noteExists, readNote, writeNoteAtomic } from "../../vault/notes-io";
+import { noteExists, readNote, readNoteForEdit, writeNoteAtomic } from "../../vault/notes-io";
 import { contentHash, normalizeVaultPath, resolveVaultPath, walkVault } from "../../vault/paths";
 import { captureSnapshot } from "../../vault/snapshots";
 import { readableStoredRow } from "../../vault/stored-acl-path";
@@ -333,7 +333,7 @@ export function buildFrontmatterTools(deps: M1Deps): ToolDefinition[] {
         let prevRaw: string | null = null;
         if (ex.exists) {
           if (ex.type === "folder") throw err.invalidInput("path is a folder", { path: rel });
-          const cur = readNote(abs);
+          const cur = readNoteForEdit(abs);
           prevHash = cur.hash;
           prevRaw = cur.raw;
           checkCas({

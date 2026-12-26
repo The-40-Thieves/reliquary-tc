@@ -202,7 +202,7 @@ export function buildBookmarkTools(deps: M3Deps): ToolDefinition[] {
         // The duplicate flag, count and hash all describe the file's content: read-gate it first.
         requireContentRead(ctx, v.root, BOOKMARKS_PATH, "read:bookmarks", OWNED);
         const abs = resolveVaultPath(v.root, BOOKMARKS_PATH);
-        const file = readJsonFile<BookmarksDoc>(abs, { items: [] });
+        const file = readJsonFile<BookmarksDoc>(abs, { items: [] }, { forEdit: true });
         checkCas({
           ctx,
           root: v.root,
@@ -271,12 +271,20 @@ export function buildBookmarkTools(deps: M3Deps): ToolDefinition[] {
       // Deletes every match recursively (a whole group + its children), so it requires a
       // HITL elicit token like delete_note / delete_attachment.
       destructive: true,
+      // A file that cannot be edited is refused before anyone is asked to approve the removal. Dispatch
+      // applies the folder ACL only after the approval, so it is applied here first.
+      precheck: (input, ctx) => {
+        const { root } = deps.vaultRegistry.resolve(input.vault);
+        enforcePathAcl(ctx.acl, "delete", BOOKMARKS_PATH, root, ctx.grantedScopes, OWNED);
+        requireContentRead(ctx, root, BOOKMARKS_PATH, "read:bookmarks", OWNED);
+        readJsonFile(resolveVaultPath(root, BOOKMARKS_PATH), {}, { forEdit: true });
+      },
       handler: (input, ctx) => {
         const v = deps.vaultRegistry.resolve(input.vault);
         enforcePathAcl(ctx.acl, "delete", BOOKMARKS_PATH, v.root, ctx.grantedScopes, OWNED);
         requireContentRead(ctx, v.root, BOOKMARKS_PATH, "read:bookmarks", OWNED);
         const abs = resolveVaultPath(v.root, BOOKMARKS_PATH);
-        const file = readJsonFile<BookmarksDoc>(abs, { items: [] });
+        const file = readJsonFile<BookmarksDoc>(abs, { items: [] }, { forEdit: true });
         checkCas({
           ctx,
           root: v.root,

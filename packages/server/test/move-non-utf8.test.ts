@@ -1,18 +1,15 @@
 // A move writes notes back as text, and decoding a file that is not UTF-8 turns each invalid byte into
 // U+FFFD. The moved note, a copy of one, and every note whose link was repointed used to be saved that
 // way while the call reported success. A file's bytes must survive a move or the move must not happen.
-import { readFileSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { ToolResult } from "@the-40-thieves/reliquary-tc-shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { issueElicitToken } from "../src/elicit";
 import { buildBulkTools } from "../src/tools/m6/bulk-tools";
 import * as writeBatch from "../src/vault/write-batch";
 import { type M3Vault, makeM3Vault } from "./m3-helpers";
 import { type M6Vault, type M6VaultOptions, makeM6Vault } from "./m6-helpers";
+import { bytesOf, confirmed, dataOf, latin1, refusal } from "./non-utf8-helpers";
 
-/** "café" as Windows-1252 or Latin-1 stores it: the lone 0xE9 is not UTF-8. */
-const latin1 = (text: string): Buffer => Buffer.from(text, "latin1");
 const LINKER = latin1("see [[a]], caf\u00e9\n");
 const SOURCE = latin1("# caf\u00e9\n");
 
@@ -26,28 +23,12 @@ afterEach(() => {
   open = undefined;
 });
 
-const bytesOf = (v: Vault, rel: string): Buffer => readFileSync(join(v.root, rel));
-
 /** Lays the files out as text first (which makes their folders), then puts the exact bytes in place. */
 function withBytes<T extends Vault>(files: Files, make: (text: Record<string, string>) => T): T {
   const v = make(Object.fromEntries(Object.keys(files).map((rel) => [rel, ""])));
   for (const [rel, content] of Object.entries(files)) writeFileSync(join(v.root, rel), content);
   open = v;
   return v;
-}
-
-/** Calls the tool, confirming when it asks: a move across folders or over an existing note does. */
-async function confirmed(
-  v: Vault,
-  toolName: string,
-  args: Record<string, unknown>,
-): Promise<ToolResult> {
-  const input = { vault: v.id, ...args };
-  const first = await v.call(toolName, input);
-  if (first.ok || first.error.code !== "elicit_required") return first;
-  const { args_hash: argsHash } = first.error.details as { args_hash: string };
-  const token = { vaultId: v.id, toolName, argsHash, caller: "test" };
-  return v.call(toolName, input, { elicitToken: issueElicitToken(v.db, token) });
 }
 
 const noteVault = (files: Files, acl?: M6VaultOptions["acl"]): M6Vault =>
@@ -63,17 +44,6 @@ const noteVault = (files: Files, acl?: M6VaultOptions["acl"]): M6Vault =>
 
 const attachmentVault = (files: Files): M3Vault =>
   withBytes(files, (text) => makeM3Vault({ files: text }));
-
-function refusal(r: ToolResult): { message: string; details?: Record<string, unknown> } {
-  if (r.ok) throw new Error(`expected a refusal, got ${JSON.stringify(r.data)}`);
-  expect(r.error.code).toBe("invalid_input");
-  return r.error as { message: string; details?: Record<string, unknown> };
-}
-
-function dataOf(r: ToolResult): Record<string, unknown> {
-  if (!r.ok) throw new Error(`expected ok, got ${JSON.stringify(r.error)}`);
-  return r.data as Record<string, unknown>;
-}
 
 describe.each(["move_note", "copy_note"])("%s and a source that is not UTF-8 text", (tool) => {
   it.each([

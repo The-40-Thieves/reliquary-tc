@@ -55,6 +55,7 @@ import {
 import {
   noteExists,
   readNote,
+  readNoteForEdit,
   restoreTrashed,
   trashNote,
   writeNoteAtomicGuarded,
@@ -333,7 +334,7 @@ export function buildBulkTools(deps: M6Deps): ToolDefinition[] {
             const ex = noteExists(abs);
             if (!ex.exists || ex.type === "folder")
               throw err.noteNotFound("note not found", { path: rel });
-            const parsed = parseNote(readNote(abs).raw, rel);
+            const parsed = parseNote(readNoteForEdit(abs).raw, rel);
             const fm = { ...(parsed.frontmatter ?? {}) };
             const prev = Object.hasOwn(fm, input.key) ? fm[input.key] : null;
             fm[input.key] = value;
