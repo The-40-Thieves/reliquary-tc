@@ -27,11 +27,11 @@ describe("packages/plugin/manifest.json — community-directory rules (THE-943)"
     expect(manifest.isDesktopOnly).toBe(true);
   });
 
-  // The owner's support link (2026-09-06). Pinned to the exact URL so a manifest edit cannot
+  // The organization support link (2026-12-28, owner-authorized). Pinned to the exact URL so a manifest edit cannot
   // silently repoint where users send money; the directory listing's Sponsor field is set by
   // hand at community.obsidian.md and must match this.
-  it("fundingUrl is the owner's Buy Me a Coffee page", () => {
-    expect(manifest.fundingUrl).toBe("https://buymeacoffee.com/suavecito585");
+  it("fundingUrl is The 40 Thieves GitHub Sponsors page", () => {
+    expect(manifest.fundingUrl).toBe("https://github.com/sponsors/The-40-Thieves");
   });
 
   it("minAppVersion is unchanged (1.7.0)", () => {
