@@ -1,11 +1,21 @@
 // One anchor in a vault's ledger (caravanserai design 0004, section 7): a chain's head at a moment,
 // signed by the key that chain is signed with. `.reliquary/ledger.jsonl` holds one per line and only
 // ever grows, so git history shows every head the server vouched for.
+import { foldPath } from "../acl";
 import { canonicalJson } from "../hash";
 import { sha256Hex } from "../provenance/store";
 
 /** The ledger's path in the vault, relative to the vault root. */
 export const LEDGER_PATH = ".reliquary/ledger.jsonl";
+
+const LEDGER_PLACE = /(?:^|\/)\.reliquary(?:$|\/ledger\.jsonl(?:$|\/))/;
+
+/**
+ * Whether `path` is a ledger, or would take a ledger's place: an entry with the name of its folder, or
+ * one below its own name. The server writes no ledger where something else is. In any letter case, and
+ * at any depth, as another configured vault may lie inside this one.
+ */
+export const isLedgerPlace = (path: string): boolean => LEDGER_PLACE.test(foldPath(path, true));
 
 const LEDGER_DOMAIN = "reliquary-tc:ledger:v1:";
 

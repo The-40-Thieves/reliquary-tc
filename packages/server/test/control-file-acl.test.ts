@@ -156,6 +156,37 @@ describe.each(ACLS)("the tools and the vault's ledger, %s", (_label, acl) => {
   );
 });
 
+describe("the place of a ledger that is not there yet", () => {
+  // The server refuses to write the ledger when something else has its name or its folder's name.
+  const TAKEN = [".reliquary", `${LEDGER_PATH}/x.md`];
+  const INNER = [LEDGER_PATH, ...TAKEN].map((path) => `team/${path}`);
+  const bare = () => open({ files: { "a.md": FILES["a.md"] ?? "", "pic.png": "png" } });
+
+  it.each([...TAKEN, ...INNER, `${LEDGER_PATH.toUpperCase()}/x.md`])(
+    "is not taken by a tool that writes %s",
+    async (path) => {
+      v = bare();
+      const calls = genericCalls(path).filter(([, args]) => "content" in args || args.to === path);
+      const got: string[] = [];
+      for (const [tool, args] of calls) got.push(`${tool} ${outcome(await confirmed(tool, args))}`);
+      expect(got).toEqual(calls.map(([tool]) => `${tool} acl_denied`));
+      expect(readdirSync(v.root).sort()).toEqual(["a.md", "pic.png"]);
+    },
+  );
+
+  it.each([
+    ".reliquary/other.md",
+    `${LEDGER_PATH}.bak`,
+    "team/.reliquary/other.md",
+    ".reliquary.md",
+  ])("leaves %s to the tools", async (path) => {
+    v = bare();
+    const write = { path, content: "x", mode: "create" };
+    expect(outcome(await confirmed("write_note", write))).toBe("ALLOWED");
+    expect(outcome(await confirmed("delete_note", { path }))).toBe("ALLOWED");
+  });
+});
+
 describe("other ways to reach a control file", () => {
   it("refuses a folder alias that leads to it, in the ACL and not only in the safe open", () => {
     v = open({

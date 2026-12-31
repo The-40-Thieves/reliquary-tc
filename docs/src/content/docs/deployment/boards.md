@@ -281,7 +281,8 @@ For each vault in `ledger.vaults`, the server writes a line for the vault's
 [write provenance](/security/write-provenance/) and a line for each board hosted for that vault. The
 lines go to `.reliquary/ledger.jsonl` in the vault and are committed through the companion plugin
 and Obsidian Git. A board's lines are signed with the board's own key. The vault's tools can read
-the file but not change, move or delete it.
+the file but not change, move or delete it, and they cannot put something else in its place. This
+also covers the ledger of a vault inside this one.
 
 - A board whose vault is not in `ledger.vaults` is not anchored. The log says so at the start.
 - The vault must be open in Obsidian with the companion plugin. A headless vault is not anchored.
