@@ -293,7 +293,7 @@ describe("a configured board whose database is gone", () => {
     const options = await hosting(cacheDir, { id }, { id: other });
     const onError = (error: unknown, during: string) => errors.push(`${during}: ${String(error)}`);
     const started = await startBoards({ ...options, onError });
-    const served = started.host.boards();
+    const served = [id, other].filter((board) => started.host.has(board));
     await started.close();
     return { served, errors };
   };
