@@ -3,6 +3,7 @@
 import type { Tracer } from "@opentelemetry/api";
 import type { Policy } from "@the-40-thieves/caravanserai-core/board";
 import type { Cursor, HubSocket } from "@the-40-thieves/caravanserai-core/hub";
+import type { TokenStanding } from "@the-40-thieves/caravanserai-core/mcp";
 import type { BoardKeyStore } from "../auth/board-keys";
 import type { BoardRoutesOptions } from "./routes";
 
@@ -71,11 +72,12 @@ export declare const PartialKey: new (message: string, options?: ErrorOptions) =
 
 export declare function wakeHandler(options: {
   host: Host;
-  /** The caller, whose stream closes at `expiresAt`, or undefined to refuse the token. */
+  /** The caller, or undefined to refuse the token. Its stream closes at `expiresAt`, and once
+   *  `standing` no longer has it. */
   authenticate: (
     token: string,
     board: string,
-  ) => Promise<{ agent: string; expiresAt?: number } | undefined>;
+  ) => Promise<{ agent: string; expiresAt?: number; standing?: TokenStanding } | undefined>;
   onError?: (error: unknown, during: string) => void;
 }): {
   /** `server` is Bun's own; a method, because this server hands it on without knowing its type. */

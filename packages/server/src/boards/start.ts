@@ -16,16 +16,11 @@ import { authKeysDir, BOARD_KEY_FILE_PREFIX } from "../auth/registry-markers";
 import { boardResources } from "../auth/resource-set";
 import type { TokenVerifier } from "../auth/verifier";
 import type { Database } from "../db/types";
-import {
-  type BoardAccess,
-  boardEdges,
-  type HostedBoard,
-  memberAt,
-  personaBoardAccess,
-} from "./access";
+import { type BoardAccess, boardEdges, type HostedBoard, personaBoardAccess } from "./access";
 import type { Host } from "./board-package.js";
 import { boardsDir } from "./paths";
 import { boardRoutes } from "./routes";
+import { standingMemberAt } from "./standing";
 
 /** True under the Bun runtime, the only one the board host runs on. */
 export const onBun = (): boolean => typeof (globalThis as { Bun?: unknown }).Bun !== "undefined";
@@ -36,6 +31,9 @@ export interface StartedBoards {
   fetch: (req: Request, server?: unknown) => Promise<Response | null>;
   /** Bun.serve's `websocket` option, for the wake stream. */
   websocket: unknown;
+  /** Answer every inbox call that waits, hold none from here on, and wait until no board request
+   *  runs, for `ms` at most. Before the HTTP server closes, which cuts what still runs. */
+  endRequests(ms: number): Promise<void>;
   host: Host;
   close(): Promise<void>;
 }
@@ -74,21 +72,45 @@ export async function openBoardHost(o: OpenBoardHostOptions): Promise<StartedBoa
   const wake = wakeHandler({
     host,
     onError: (error, during) => report(`wake ${during}`)(error),
-    authenticate: (token, board) => memberAt(o.access, token, board, "home"),
+    authenticate: (token, board) => standingMemberAt(o.access, token, board, "home"),
   });
-  return {
-    fetch: boardRoutes({
-      host,
-      access: o.access,
-      locator: o.locator,
-      ...(o.mcpResource ? { mcpResource: o.mcpResource } : {}),
-      home: homeHandler(host, {
-        onError: (error, board) => o.onError?.(error, `home ${board}`),
-      }),
-      wake: wake.fetch,
-      ...(o.onError ? { onError: o.onError } : {}),
+  const routes = boardRoutes({
+    host,
+    access: o.access,
+    locator: o.locator,
+    ...(o.mcpResource ? { mcpResource: o.mcpResource } : {}),
+    home: homeHandler(host, {
+      onError: (error, board) => o.onError?.(error, `home ${board}`),
     }),
+    wake: wake.fetch,
+    ...(o.onError ? { onError: o.onError } : {}),
+  });
+  /** The requests that run. An upgraded wake stream is none: its request ends with the upgrade. */
+  const running = new Set<Promise<unknown>>();
+  return {
+    fetch(req, server) {
+      const answer = routes(req, server);
+      running.add(answer);
+      const over = () => running.delete(answer);
+      answer.then(over, over);
+      return answer;
+    },
     websocket: wake.websocket,
+    async endRequests(ms) {
+      host.endHolds();
+      let late = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const limit = new Promise<void>((done) => {
+        timer = setTimeout(() => {
+          late = true;
+          done();
+        }, ms);
+      });
+      while (running.size > 0 && !late) await Promise.race([Promise.allSettled(running), limit]);
+      clearTimeout(timer);
+      // The last answer still has to go through the HTTP app to its socket.
+      await new Promise((done) => setImmediate(done));
+    },
     host,
     close: () => host.close(),
   };

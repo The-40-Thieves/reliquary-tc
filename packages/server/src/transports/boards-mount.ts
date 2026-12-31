@@ -51,7 +51,9 @@ export function mountBoards(app: Hono, o: BoardsMountOptions): void {
       const bounds = token === null ? TOKENLESS_BODY_BOUNDS : AUTHENTICATED_BODY_BOUNDS;
       const body = await readBoundedBody(req, bounds);
       if (!body.ok) return refusedBody(body.status, bounds.maxBytes);
-      req = new Request(req.url, { method: "POST", headers: req.headers, body: body.bytes });
+      // With the client's signal: an inbox call that waits ends when its client leaves.
+      const { url, headers, signal } = req;
+      req = new Request(url, { method: "POST", headers, body: body.bytes, signal });
     }
     // Null: the wake stream upgraded the socket, and Bun ignores what is returned after that.
     return (await o.fetch(req, c.env)) ?? new Response(null);

@@ -50,59 +50,13 @@ import { authKeysDir } from "../src/auth/registry-markers";
 import { allBoardResources, boardResources } from "../src/auth/resource-set";
 import type { TokenVerifier } from "../src/auth/verifier";
 import { type BoardAccess, boardEdges, personaBoardAccess } from "../src/boards/access";
-import { openBoardHost, type StartedBoards, startBoards } from "../src/boards/start";
+import { openBoardHost, startBoards } from "../src/boards/start";
 import { openDatabase } from "../src/db/open";
 import { provisionAuthDb, provisionCacheDb } from "../src/db/provision";
 import { ToolRegistry } from "../src/mcp/registry";
 import { MetricsRecorder } from "../src/metrics/registry";
 import { type TransportsWiring, wireTransports } from "../src/runtime/transport-wiring";
-import { type HttpHandle, startHttp } from "../src/transports/http";
-
-/** A reliquary-tc HTTP server with a board host mounted at /boards. */
-interface Home {
-  dir: string;
-  boards: StartedBoards;
-  http: HttpHandle;
-  origin: string;
-  locator: (board: string) => string;
-  close(): Promise<void>;
-}
-
-async function home(
-  name: string,
-  policy: (board: string) => Policy,
-  access: BoardAccess,
-): Promise<Home> {
-  const dir = mkdtempSync(join(tmpdir(), `reliquary-boards-${name}-`));
-  const locator = (board: string) => `https://${name}/boards/${board}`;
-  const boards = await openBoardHost({ dir, policy, access, locator });
-  const db = await openDatabase(":memory:");
-  provisionCacheDb(db);
-  const http = await startHttp({
-    name: "reliquary-tc",
-    version: "0.0.0-test",
-    registry: new ToolRegistry({ rootResolver: () => undefined }),
-    auth: { mode: "none" } as never,
-    db,
-    vaultId: "v1",
-    acl: new FolderAcl({ readOnly: false, defaultScopes: [], rules: [] }),
-    host: "127.0.0.1",
-    port: 0,
-    boards: { ids: [], fetch: boards.fetch, websocket: boards.websocket },
-  });
-  return {
-    dir,
-    boards,
-    http,
-    origin: `http://127.0.0.1:${http.port}`,
-    locator,
-    async close() {
-      await http.close();
-      await boards.close();
-      rmSync(dir, { recursive: true, force: true });
-    },
-  };
-}
+import { type Home, home, mcpAt } from "./boards-home";
 
 /** Looked up through a Map, so a token such as "__proto__" names no agent. */
 const TOKEN_AGENTS = new Map<string, string>(Object.entries(TOKENS));
@@ -124,9 +78,6 @@ const testAccess: BoardAccess = {
   member: ({ persona }, board) => !persona.startsWith("only:") || persona === onlyOn(board),
   mayWrite: () => true,
 };
-
-/** A board's MCP endpoint on the test's own server. */
-const mcpAt = (at: Home, board: string) => new URL(`/boards/${board}/mcp`, at.origin);
 
 function handle(
   at: Home,
@@ -333,7 +284,7 @@ describe("a server booted from a config with a board", () => {
   });
 
   /** Boot through `wireTransports` as `serve` does, with `auth`; the server's local origin. */
-  const boot = async (auth: Record<string, unknown>) => {
+  const boot = async (auth: Record<string, unknown>, personas?: Record<string, unknown>) => {
     const config = ServerConfigSchema.parse({
       cacheDir: root,
       vaults: [{ id: "team", path: root }],
@@ -343,6 +294,7 @@ describe("a server booted from a config with a board", () => {
         http: { enabled: true, host: "127.0.0.1", port: await freePort() },
       },
       boards: { hosted: [{ id, vault: "team", folder: "coord" }] },
+      ...(personas ? { personas } : {}),
     });
     if (config.auth.as?.enabled) {
       // Claimed, or it answers no authorize request. Nobody signs in here, so any hash will do.
@@ -420,6 +372,45 @@ describe("a server booted from a config with a board", () => {
       expect([endpoint, res.status]).toEqual([endpoint, 401]);
     }
   });
+
+  test("answers the inbox calls that wait when it closes", async () => {
+    const scopes = ["read:notes", "write:notes"];
+    const at = await boot(
+      { jwtSecret: "s".repeat(48) },
+      { writer: { vaults: ["team"], scopes, agent: "codex@cave" } },
+    );
+    const bearer = await new SignJWT({ aud: mcp, sub: "someone", persona: "writer" })
+      .setProtectedHeader({ alg: "HS256" })
+      .setIssuedAt()
+      .setExpirationTime("5m")
+      .sign(new TextEncoder().encode("s".repeat(48)));
+    let answered = 0;
+    const waiting = [1, 2, 3].map(async (n) => {
+      const res = await fetch(`${at}/boards/${id}/mcp`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+          authorization: `Bearer ${bearer}`,
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: n,
+          method: "tools/call",
+          params: { name: "inbox", arguments: { board: id, wait_ms: 50_000 } },
+        }),
+      });
+      answered += 1;
+      return res.json();
+    });
+    await Bun.sleep(500);
+    expect(answered).toBe(0);
+    const began = performance.now();
+    await wiring?.close();
+    expect(performance.now() - began).toBeLessThan(5_000);
+    const pages = [1, 2, 3].map((n) => ({ id: n, result: { structuredContent: { items: [] } } }));
+    expect(await Promise.all(waiting)).toMatchObject(pages);
+  }, 10_000);
 });
 
 describe("a configured board whose import is not finished", () => {

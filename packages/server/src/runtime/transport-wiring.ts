@@ -43,6 +43,9 @@ import { managedReviewKeysOn } from "./managed-review-enabled";
 import { startManagedReviewLifecycle } from "./managed-review-lifecycle";
 import { createManagedReviewPolicyResolver } from "./managed-review-policy";
 
+/** Time the running board requests get to finish at shutdown. */
+const BOARD_REQUESTS_MS = 2_000;
+
 export interface TransportWiringDeps {
   config: ServerConfig;
   managedReviewDeployment?: boolean;
@@ -207,7 +210,12 @@ export async function wireTransports(deps: TransportWiringDeps): Promise<Transpo
       deps.managedReviewAdmission?.unbind();
       managedReviews?.close();
       try {
-        await httpHandle?.close();
+        try {
+          // First, or the waiting inbox calls are cut with the listener.
+          await boards?.started.endRequests(BOARD_REQUESTS_MS);
+        } finally {
+          await httpHandle?.close();
+        }
       } finally {
         try {
           await metricsHandle?.close();

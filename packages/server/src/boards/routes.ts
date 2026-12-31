@@ -10,6 +10,7 @@ import { type A2aOptions, a2aHandler } from "@the-40-thieves/caravanserai-core/a
 import { type McpOptions, mcpHandler } from "@the-40-thieves/caravanserai-core/mcp";
 import { envelopeBoard } from "@the-40-thieves/caravanserai-core/tools";
 import { type BoardAccess, type BoardCaller, memberAt } from "./access";
+import { standingMemberAt } from "./standing";
 
 /** A board's MCP endpoint. */
 const MCP_PATH = /^\/boards\/([0-9A-HJKMNP-TV-Z]{26})\/mcp$/;
@@ -88,8 +89,9 @@ export function boardRoutes(
       ...(o.mcpResource ? { resource: o.mcpResource(board) } : {}),
       onError: (error, during) => o.onError?.(error, `mcp ${during}`),
       async authenticate(token, on) {
-        who = await memberAt(o.access, token, on, "mcp");
-        return who;
+        const caller = await standingMemberAt(o.access, token, on, "mcp");
+        who = caller;
+        return caller;
       },
     })(req);
   };
