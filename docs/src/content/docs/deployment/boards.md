@@ -72,7 +72,9 @@ The server starts without a board it cannot serve, and says why on a line that b
 - With `transports.http` off no board is served.
 - A board whose signing key is here but whose database is not is not created anew. Restore the
   database, or delete the key to get a new, empty board at the next start.
-- While `{cacheDir}/auth.db` is lost no board is served. Restore the file and restart the server.
+- While `{cacheDir}/auth.db` is lost no board is served: every address under `/boards` answers 503,
+  and a refresh of a board's token fails with `server_error`, so clients keep their tokens. Restore
+  the file and restart the server.
 
 ## Who may do what
 

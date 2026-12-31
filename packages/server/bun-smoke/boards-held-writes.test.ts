@@ -154,7 +154,7 @@ async function agentToken(at: string, scopes = WRITER): Promise<string> {
   if (token === undefined) {
     const { home } = boardResources(RESOURCE, BOARD);
     const asked = await askConsent(browserAt(at), new Jar(), home, scopes);
-    token = await asked.redeem(await asked.approve("writer"));
+    token = (await asked.redeem(await asked.approve("writer"))).access_token;
   }
   return token;
 }

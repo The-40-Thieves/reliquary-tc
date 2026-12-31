@@ -20,16 +20,23 @@ export interface OpenedBoards {
   /** The configured board ids. */
   ids: readonly string[];
   signIn: BoardSignIn;
-  started: StartedBoards;
-  /** auth.db, open until `close()`: the held writes the review pages decide. */
-  holds: Database;
+  started: Pick<StartedBoards, "fetch" | "websocket" | "endRequests">;
+  /** auth.db, open until `close()`: the held writes the review pages decide. Unset while it is lost. */
+  holds?: Database;
   close(): Promise<void>;
 }
 
+/** What stands for the host while no board can run: a client is to keep its token and try again. */
+const unavailable: OpenedBoards["started"] = {
+  fetch: () => Promise.resolve(Response.json({ error: "unavailable" }, { status: 503 })),
+  websocket: undefined,
+  endRequests: () => Promise.resolve(),
+};
+
 /**
  * Start `config.boards`. Throws, naming what is missing, when the deployment cannot host them.
- * Undefined, with a line on stderr, while the auth registry is lost: opening auth.db here would make
- * a new file where the operator has one to restore.
+ * While the auth registry is lost none is started, with a line on stderr: opening auth.db here would
+ * make a new file where the operator has one to restore. Their addresses stay known to sign-in.
  */
 export async function openBoards(
   config: ServerConfig,
@@ -37,7 +44,7 @@ export async function openBoards(
   oauthDb: Database | undefined,
   registry: Pick<ToolRegistry, "aclFor">,
   onRefused?: (detail: AuthRejectionDetail) => void,
-): Promise<OpenedBoards | undefined> {
+): Promise<OpenedBoards> {
   const resource = config.auth.resource;
   if (resource === undefined) {
     throw new Error("boards need auth.resource, so board tokens can be bound to a board's address");
@@ -48,11 +55,12 @@ export async function openBoards(
   const addresses = allBoardResources(resource, ids);
   const verifier = buildBoardsVerifier(config.auth, addresses, authRegistry, oauthDb);
   if (verifier === null) throw new Error("boards need auth.mode 'jwt' with a signing key");
+  const signIn = boardSignIn(resource, config.personas, hosted, aclFor);
   if (authRegistry?.health().state === "lost") {
     process.stderr.write(
       "[boards] the configured boards are not served until auth.db is restored and the server is restarted\n",
     );
-    return undefined;
+    return { ids, signIn, started: unavailable, close: () => Promise.resolve() };
   }
   const authDb = await openConfiguredDatabase(config, "auth.db", { ownerOnly: true });
   try {
@@ -73,7 +81,7 @@ export async function openBoards(
     });
     return {
       ids,
-      signIn: boardSignIn(resource, config.personas, hosted, aclFor),
+      signIn,
       started,
       holds: authDb,
       close: async () => {

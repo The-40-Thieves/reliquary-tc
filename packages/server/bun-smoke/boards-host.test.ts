@@ -53,7 +53,7 @@ import { hashPassword } from "../src/auth/as-password";
 import { BOARD_KEY_FILE_PREFIX, boardKeyStore } from "../src/auth/board-keys";
 import { buildBoardsVerifier } from "../src/auth/jwt-boot";
 import { ensureKeysDir } from "../src/auth/key-files";
-import { authKeysDir, registryMarkerPath } from "../src/auth/registry-markers";
+import { authKeysDir } from "../src/auth/registry-markers";
 import { allBoardResources, boardResources } from "../src/auth/resource-set";
 import type { TokenVerifier } from "../src/auth/verifier";
 import { type BoardAccess, boardEdges, personaBoardAccess } from "../src/boards/access";
@@ -407,22 +407,54 @@ describe("a server booted from a config with a board", () => {
     expect(readdirSync(root)).not.toContain("boards");
   });
 
-  test("it serves no board and makes no new auth.db while that file is lost", async () => {
-    const auth = { jwtSecret: "s".repeat(48) };
-    const status = async (at: string) =>
-      (await fetch(`${at}/boards/${id}/.well-known/agent-card.json`)).status;
-    const first = await reports(auth);
-    expect([await status(first.at), first.lines]).toEqual([200, []]);
+  test("while auth.db is lost a client keeps its tokens, and it uses them once the file is back", async () => {
+    const authDb = join(root, "auth.db");
+    const password = await hashPassword(PASSWORD);
+    /** Boots, and what a client that has `refresh_token` and a board's address is told. */
+    const told = async (refresh_token?: string) => {
+      const { at, lines } = await reports({ as: withAs }, password);
+      const browser = browserAt(at);
+      const post = (url: string, body: string | URLSearchParams) =>
+        browser.app.request(url, { method: "POST", body });
+      const form = { ...CLIENT, grant_type: "refresh_token", resource: mcp };
+      const token = refresh_token
+        ? await post(`${origin}/oauth/token`, new URLSearchParams({ ...form, refresh_token }))
+        : undefined;
+      const statuses: Record<string, number> = {};
+      for (const path of ["home", ".well-known/agent-card.json"])
+        statuses[path] = (await browser.app.request(`${atHome}/${path}`)).status;
+      for (const path of ["mcp", "a2a"])
+        statuses[path] = (await post(`${atHome}/${path}`, "{}")).status;
+      return { browser, lines, statuses, token };
+    };
+    const served = { home: 200, ".well-known/agent-card.json": 200, mcp: 401, a2a: 401 };
+
+    const first = await told();
+    expect(first).toMatchObject({ lines: [], statuses: served });
+    const asked = await askConsent(first.browser, new Jar(), mcp, SCOPES);
+    const { refresh_token } = await asked.redeem(await asked.approve("writer"));
     await wiring?.close();
-    // What the first recorded token leaves, which tells a lost auth.db from one that never was.
-    writeFileSync(registryMarkerPath(authKeysDir(root), "tokens"), "");
-    for (const suffix of ["", "-wal", "-shm"])
-      rmSync(join(root, "auth.db") + suffix, { force: true });
-    const { at, lines } = await reports(auth);
-    expect(lines).toEqual([expect.stringContaining("until auth.db is restored")]);
-    expect(await status(at)).toBe(404);
+    // Closed, auth.db is one file.
+    const saved = readFileSync(authDb);
+    for (const suffix of ["", "-wal", "-shm"]) rmSync(authDb + suffix, { force: true });
+
+    const lost = await told(refresh_token);
+    expect(lost.lines).toEqual([expect.stringContaining("until auth.db is restored")]);
+    expect(lost.statuses).toEqual({
+      home: 503,
+      ".well-known/agent-card.json": 503,
+      mcp: 503,
+      a2a: 503,
+    });
+    expect(lost.token?.status).toBe(500);
+    expect(await lost.token?.json()).toMatchObject({ error: "server_error" });
+    await wiring?.close();
     expect(readdirSync(root)).not.toContain("auth.db");
-  });
+
+    writeFileSync(authDb, saved);
+    const back = await told(refresh_token);
+    expect(back).toMatchObject({ lines: [], statuses: served, token: { status: 200 } });
+  }, 20_000);
 
   test("a refused token at a board is counted with those of /mcp", async () => {
     const at = await boot({ jwtSecret: "s".repeat(48) });
@@ -466,7 +498,7 @@ describe("a server booted from a config with a board", () => {
     expect(asked.page.text).toContain('<option value="writer"');
     expect(asked.page.text).not.toContain('<option value="unruled"');
     expect((await asked.approve("unruled")).status).toBe(400);
-    const access_token = await asked.redeem(await asked.approve("writer"));
+    const { access_token } = await asked.redeem(await asked.approve("writer"));
 
     const agent = await mcpAgent(new URL(`${at}/boards/${id}/mcp`), access_token);
     try {

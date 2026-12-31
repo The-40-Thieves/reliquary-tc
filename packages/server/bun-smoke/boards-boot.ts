@@ -139,8 +139,8 @@ export async function askConsent(
       const form = { csrf: page.csrf, request, shown: scopes.join(" "), persona };
       return (await post(browser, "/oauth/consent", { ...form, decision: "approve" }, jar)).res;
     },
-    /** The access token the client gets for the code an approval sent back. */
-    async redeem(approved: Response): Promise<string> {
+    /** The tokens the client gets for the code an approval sent back. */
+    async redeem(approved: Response): Promise<{ access_token: string; refresh_token: string }> {
       const back = new URL(approved.headers.get("location") ?? "", ORIGIN);
       const code = back.searchParams.get("code");
       if (code === null) throw new Error(`consent: ${approved.status} ${await approved.text()}`);
@@ -153,7 +153,7 @@ export async function askConsent(
       });
       const got = await browser.app.request(`${ORIGIN}/oauth/token`, { method: "POST", body });
       if (got.status !== 200) throw new Error(`token: ${got.status} ${await got.text()}`);
-      return ((await got.json()) as { access_token: string }).access_token;
+      return (await got.json()) as { access_token: string; refresh_token: string };
     },
   };
 }
