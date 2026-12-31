@@ -435,8 +435,8 @@ Usage:
                                           Needs --yes under the same rule.
   reliquary-tc auth as scopes show --user <name> [--config <path>] [--json]
                                           Show the scopes an account's grants are limited to
-                                          (unbounded, or a list), and whether the account may decide
-                                          held board writes in the browser.
+                                          (unbounded, or a list), and whether the list names
+                                          admin:board.
   reliquary-tc auth as scopes set --user <name> --scopes <scope>[,<scope>...] [--yes] [--config <path>] [--json]
                                           Limit every grant of an account to these scopes: a full scope
                                           (read:notes), a whole family (write:*) or *. The list is an
@@ -448,6 +448,7 @@ Usage:
                                           is non-zero.
                                           Deciding held board writes in the browser needs admin:board
                                           named here; '*,admin:board' allows it and limits no grant.
+                                          The board pages can be used only while the server serves them.
                                           Access tokens already issued work until they expire.
   reliquary-tc auth as scopes clear --user <name> [--yes] [--config <path>] [--json]
                                           Remove the bound: the account's grants are no longer limited,

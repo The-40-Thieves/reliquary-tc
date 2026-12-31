@@ -6,13 +6,7 @@
 import { grantsScope, isQualifiedScope, parseScope } from "@the-40-thieves/reliquary-tc-shared";
 import { inWriteTransaction } from "../db/txn";
 import type { Database } from "../db/types";
-import {
-  type AccountBounds,
-  accountBounds,
-  allowedList,
-  applyBounds,
-  narrowScopes,
-} from "./as-account";
+import { type AccountBounds, accountBounds, allowedList, applyBounds } from "./as-account";
 import { splitScope } from "./as-clients";
 
 export interface AccountScopes {
@@ -111,16 +105,25 @@ const widest = (scopes: readonly string[]): string[] =>
       ),
   );
 
+/** What two scopes both cover, as a list of at most one: `*:notes` and `read:*` share `read:notes`. */
+function shared(a: string, b: string): string[] {
+  if (grantsScope([b], a)) return [a];
+  if (grantsScope([a], b)) return [b];
+  const [x, y] = [parseScope(a), parseScope(b)];
+  if (x.family === "*" && y.resource === "*") return [`${y.family}:${x.resource}`];
+  if (y.family === "*" && x.resource === "*") return [`${x.family}:${y.resource}`];
+  return [];
+}
+
 /**
  * The widest scopes a token of a grant with `scopes` can carry under `bounds`. A sign-in that reuses
  * the consent, or a refresh that names `scope`, may hold less than the grant row says (`read:notes` of
- * `read:*`), so what the bound names inside a wildcard of the grant counts too.
+ * `read:*`), so every part the grant and the bound share counts, not only the scopes either one lists.
  */
-const reachable = (bounds: AccountBounds, scopes: readonly string[]): string[] =>
-  widest([
-    ...narrowScopes(bounds, scopes),
-    ...(bounds.scopes ?? []).filter((s) => grantsScope(scopes, s)),
-  ]);
+function reachable({ scopes: allowed }: AccountBounds, scopes: readonly string[]): string[] {
+  if (allowed === undefined) return widest(scopes);
+  return widest(scopes.flatMap((s) => allowed.flatMap((bound) => shared(s, bound))));
+}
 
 /** Each live grant of `sub` under its current bounds and under `next` as the scope bound. */
 function grantEffects(db: Database, sub: string, next: string[] | null): GrantScopeEffect[] {

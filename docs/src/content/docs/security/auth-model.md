@@ -677,7 +677,8 @@ The bundled server is off until you enable it. Set these in the config (every ke
   command prints what each live grant would lose or regain and needs `--yes` when that changes what it issues. Where the
   list holds only a part of a grant's wildcard (`read:notes` of `read:*`), that part is issued only where the sign-in or
   the refresh names it. An account may decide held board writes in the browser only while the list names `admin:board`;
-  `'*,admin:board'` allows that and limits no grant. All three commands print whether the account may.
+  `'*,admin:board'` allows that and limits no grant. All three commands print whether the list names it. That only opts the
+  account in: the board pages can be used only while the server serves them.
   `POST /oauth/revoke` (RFC 7009) revokes a refresh token's family or an access token's `jti`, and answers an empty
   200 for anything else. On the host, `reliquary-tc auth as grants list [--all]` shows what has been granted and
   `auth as grants revoke <id>` kills a grant's refresh tokens and live access tokens at once.

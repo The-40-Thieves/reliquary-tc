@@ -41,6 +41,16 @@ const bound = () =>
           | undefined
       )?.s,
   );
+/** The audit events in cache.db, oldest first. */
+async function events(): Promise<string[]> {
+  const cache = await openConfiguredDatabase(resolveServeConfig(configPath), "cache.db");
+  try {
+    const found = cache.prepare("SELECT event_type AS type FROM event_log").all();
+    return (found as { type: string }[]).map((e) => e.type);
+  } finally {
+    cache.close?.();
+  }
+}
 const seedGrant = (id: string, scope: string) =>
   run(
     `INSERT INTO grants (id, sub, client_id, redirect_uri, scope, resource, created_at) VALUES ('${id}', 'sub-1', 'app', 'https://app.example/cb', '${scope}', '${ORIGIN}/mcp', 1)`,
@@ -121,7 +131,7 @@ describe("the command", () => {
       user: "operator",
       sub: "sub-1",
       scopes: null,
-      mayDecideBoardWrites: false,
+      namesAdminBoard: false,
     });
     expect(await scopes("show", ...USER)).toContain("unbounded");
 
@@ -133,7 +143,7 @@ describe("the command", () => {
       after: ["*", "admin:board"],
       applied: true,
       needsYes: false,
-      mayDecideBoardWrites: { before: false, after: true },
+      namesAdminBoard: { before: false, after: true },
       grants: [],
     });
     expect(await bound()).toBe("*,admin:board");
@@ -144,13 +154,16 @@ describe("the command", () => {
     expect(await bound()).toBeNull();
     await scopes("clear", ...USER);
 
-    const cache = await openConfiguredDatabase(resolveServeConfig(configPath), "cache.db");
-    try {
-      const events = cache.prepare("SELECT event_type FROM event_log").all();
-      expect(events).toEqual(Array(2).fill({ event_type: "auth_account_scopes_changed" }));
-    } finally {
-      cache.close?.();
-    }
+    expect(await events()).toEqual(Array(2).fill("auth_account_scopes_changed"));
+  });
+
+  it("records the change even when its report cannot be printed", async () => {
+    vi.mocked(process.stdout.write).mockImplementation(() => {
+      throw new Error("EPIPE");
+    });
+    await expect(scopes("set", ...USER, "--scopes", "*")).rejects.toThrow("EPIPE");
+    expect(await bound()).toBe("*");
+    expect(await events()).toEqual(["auth_account_scopes_changed"]);
   });
 
   it("refuses a malformed scope and an account that is unknown or disabled, changing nothing", async () => {
@@ -203,19 +216,21 @@ describe("the command", () => {
     expect(await bound()).toBeNull();
   });
 
-  it("says whether the account may decide held board writes, before and after", async () => {
-    const line = "may decide held board writes in the browser: ";
+  it("says whether the list names admin:board, before and after", async () => {
+    const line = "names admin:board, which deciding held board writes in the browser needs: ";
     const set = (list: string) => scopes("set", ...USER, "--scopes", list);
     expect(await scopes("show", ...USER)).toContain(`${line}no\n`);
     expect(await set("*,admin:board")).toContain(`${line}no -> yes\n`);
     expect(await scopes("show", ...USER)).toContain(`${line}yes\n`);
-    expect(await json("show", ...USER)).toMatchObject({ mayDecideBoardWrites: true });
-    // A misspelled scope and a list without it both leave the account unable to decide.
-    expect(await set("*,admin:baord")).toContain(`${line}yes -> no\n`);
+    // The pages are served only while the server hosts a board, which the command cannot see.
+    expect(printed).toMatch(/only while the server serves them/);
+    expect(await json("show", ...USER)).toMatchObject({ namesAdminBoard: true });
+    // A scope that only resembles it and a list without it both leave the account unable to decide.
+    expect(await set("*,admin:boards")).toContain(`${line}yes -> no\n`);
     expect(await set("*")).toContain(`${line}no -> no\n`);
     await set("*,admin:board");
     expect(await json("clear", ...USER)).toMatchObject({
-      mayDecideBoardWrites: { before: true, after: false },
+      namesAdminBoard: { before: true, after: false },
     });
   });
 
@@ -227,8 +242,13 @@ describe("the command", () => {
     expect(printed).not.toMatch(/grant wide [^\n]*stops issuing/);
     expect(printed).toMatch(/grant gone [^\n]*stops issuing: the allowed scopes leave it none/);
 
+    // A scope written on the grant is issued unasked; only the rest of the wildcard must be named.
+    await seedGrant("both", "* read:notes");
+    await expect(scopes("set", ...USER, "--scopes", "read:*")).rejects.toThrow(/--yes/);
+    expect(printed).toMatch(/grant both [^\n]* carry read:notes, and read:\* only where/);
+
     await scopes("set", ...USER, "--scopes", "admin:board", "--yes");
-    await scopes("set", ...USER, "--scopes", "admin:vault");
+    await scopes("set", ...USER, "--scopes", "admin:vault", "--yes");
     expect(printed).toMatch(
       /grant gone [^\n]*does not issue now and still will not: the allowed scopes leave it none/,
     );

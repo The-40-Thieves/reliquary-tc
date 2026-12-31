@@ -263,6 +263,31 @@ describe("a grant whose wildcard covers more than a sign-in holds", () => {
   });
 });
 
+describe("a grant of one resource in every family", () => {
+  it("needs confirmation to stop a refresh that names the part the bound allows", async () => {
+    const flow = await makeFlow({ scopesSupported: ["*:notes"] });
+    const wide = await issue(flow, { scope: "*:notes" });
+    expect(grantRows(flow)).toMatchObject([{ scope: "*:notes" }]);
+    const reading = change(flow, ["read:*"], true);
+    expect(effects(reading)).toEqual([{ effect: "narrows", lost: ["*:notes"], gained: [] }]);
+    expect(reading).toMatchObject({
+      grants: [{ after: { issues: true, scopes: ["read:notes"] } }],
+    });
+    const named = await refresh(flow, wide.refresh, { scope: "read:notes" });
+    expect([named.res.status, named.body.scope]).toEqual([200, "read:notes"]);
+
+    const held = change(flow, ["write:*"]);
+    expect(held).toMatchObject({ ok: true, applied: false });
+    expect(effects(held)).toEqual([
+      { effect: "narrows", lost: ["read:notes"], gained: ["write:notes"] },
+    ]);
+    expect(stored(flow)).toBe("read:*");
+    expect(change(flow, ["write:*"], true)).toMatchObject({ ok: true, applied: true });
+    const refused = await refresh(flow, named.body.refresh_token, { scope: "read:notes" });
+    expect([refused.res.status, refused.body.error]).toEqual([400, "invalid_grant"]);
+  });
+});
+
 describe("a grant that stops and resumes", () => {
   it("is refused at refresh while no scope is left, and issues again after a clear", async () => {
     const flow = await makeFlow();

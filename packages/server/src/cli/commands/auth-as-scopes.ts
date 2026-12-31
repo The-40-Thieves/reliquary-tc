@@ -5,6 +5,7 @@
 // access to `<cacheDir>` is the credential. It revokes and edits no grant; it prints what the new
 // bound does to each live grant and refuses, without `--yes`, a change to what one issues.
 import { mkdirSync } from "node:fs";
+import { grantsScope } from "@the-40-thieves/reliquary-tc-shared";
 import {
   type AccountScopes,
   changeAccountScopes,
@@ -21,23 +22,29 @@ import { CliError } from "../cli-error";
 import { type Cmd, resolveOrUsageExit } from "../shared";
 import { auditAuthEvent } from "./auth-audit";
 
+/** The command reads oauth.db only, so it cannot tell whether a running server has the board pages. */
+const BOARD_NOTE =
+  "Deciding held board writes in the browser needs admin:board named in the list: neither a wildcard nor an unbounded account is enough. The list *,admin:board allows it and limits no grant. Naming it only opts the account in: the board pages can be used only while the server serves them.";
+
 const NOTES = [
   "The list is an upper bound on every grant of the account. It adds no scope to any grant.",
   "A wildcard scope is issued as it is only when the bound holds all of it. Where the bound holds a part, that part is issued only where the sign-in or the refresh names it: a refresh that names no scope, with a token that holds only the wildcard, is refused with invalid_grant.",
   "No grant is revoked or edited. The bound is read again at each code exchange, each refresh and each remembered consent. A refresh token holds only the scopes of its own sign-in: it issues what the bound leaves of those and stops when that is nothing, even where its grant goes on.",
   "A grant that stops issuing: its next code exchange and every refresh are refused with invalid_grant (the refresh token is not consumed). It issues again if the bound later allows it.",
-  "Deciding held board writes in the browser needs admin:board named in the list: neither a wildcard nor an unbounded account is enough. The list *,admin:board allows it and limits no grant.",
+  BOARD_NOTE,
   'Access tokens already issued are not revoked and work until they expire, except that managed review re-reads the bound on every call. To end them now: "reliquary-tc auth as grants revoke <grant id>".',
 ];
 
 const shown = (scopes: readonly string[] | null): string =>
   scopes === null ? "unbounded" : scopes.join(", ");
 
-/** What a grant's tokens carry; a part of one of its wildcards is issued only on request. */
+/**
+ * What a grant's tokens carry: the scopes written on it that the bound holds are issued unasked, any
+ * other part of one of its wildcards only on request.
+ */
 function issuedText(grantScope: string, scopes: readonly string[]): string {
-  const own = splitScope(grantScope);
-  const whole = scopes.filter((s) => own.includes(s));
-  const parts = scopes.filter((s) => !own.includes(s));
+  const whole = splitScope(grantScope).filter((s) => grantsScope(scopes, s));
+  const parts = scopes.filter((s) => !grantsScope(whole, s));
   return [
     ...(whole.length > 0 ? [whole.join(" ")] : []),
     ...(parts.length > 0
@@ -86,13 +93,13 @@ function refusalMessage(r: Extract<ScopesChange, { ok: false }>, username: strin
 
 const yesNo = (scopes: readonly string[] | null): string =>
   boundAllowsBoardReview(scopes) ? "yes" : "no";
-const DECIDES = "may decide held board writes in the browser:";
+const NAMES_BOARD = "names admin:board, which deciding held board writes in the browser needs:";
 
 function report(r: Extract<ScopesChange, { ok: true }>): { human: string; json: unknown } {
   const { account, next, applied, grants } = r;
   const lines = [
     `account ${account.username}: allowed scopes ${shown(account.scopes)} -> ${shown(next)}`,
-    `${DECIDES} ${yesNo(account.scopes)} -> ${yesNo(next)}`,
+    `${NAMES_BOARD} ${yesNo(account.scopes)} -> ${yesNo(next)}`,
     ...(grants.length > 0 ? grants.map(grantLine) : ["no live grants"]),
     ...NOTES,
     applied
@@ -108,7 +115,7 @@ function report(r: Extract<ScopesChange, { ok: true }>): { human: string; json: 
       after: next,
       applied,
       needsYes: !applied,
-      mayDecideBoardWrites: {
+      namesAdminBoard: {
         before: boundAllowsBoardReview(account.scopes),
         after: boundAllowsBoardReview(next),
       },
@@ -118,12 +125,12 @@ function report(r: Extract<ScopesChange, { ok: true }>): { human: string; json: 
 }
 
 const showReport = (a: AccountScopes): { human: string; json: unknown } => ({
-  human: `account ${a.username}: allowed scopes ${shown(a.scopes)}\n${DECIDES} ${yesNo(a.scopes)}`,
+  human: `account ${a.username}: allowed scopes ${shown(a.scopes)}\n${NAMES_BOARD} ${yesNo(a.scopes)}\n${BOARD_NOTE}`,
   json: {
     user: a.username,
     sub: a.sub,
     scopes: a.scopes,
-    mayDecideBoardWrites: boundAllowsBoardReview(a.scopes),
+    namesAdminBoard: boundAllowsBoardReview(a.scopes),
   },
 });
 
@@ -154,11 +161,13 @@ export async function runAuthAsScopes(cmd: Cmd<"auth">): Promise<void> {
     store.close();
   }
   if (!result.ok) throw new CliError(refusalMessage(result, username));
+  // Recorded before the report: a closed standard output can end the process, and a second run finds
+  // nothing left to change and records nothing.
+  if (result.applied && result.differs) await auditAuthEvent(cfg, "auth_account_scopes_changed");
   out(report(result));
   if (!result.applied) {
     throw new CliError(
       "nothing was changed: this changes what a live grant issues (repeat with --yes)",
     );
   }
-  if (result.differs) await auditAuthEvent(cfg, "auth_account_scopes_changed");
 }
