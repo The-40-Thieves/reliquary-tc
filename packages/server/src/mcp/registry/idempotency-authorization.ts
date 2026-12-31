@@ -35,7 +35,9 @@ export function idempotencyAuthorization(ctx: ReplayCaller, root?: string): stri
         persona: ctx.persona,
         visibility: ctx.toolVisibility,
         transport: ctx.transport,
-        acl: ctx.acl?.fingerprint(ctx.grantedScopes),
+        // Not `fingerprint`: a config folder that appears elsewhere in the vault must not orphan a
+        // finished write. The replay runs the path ACL again, so a path denied since is refused.
+        acl: ctx.acl?.policyFingerprint(ctx.grantedScopes),
         protectsSchemaFiles: ctx.acl?.protectsSchemaFiles === true,
       }),
     )

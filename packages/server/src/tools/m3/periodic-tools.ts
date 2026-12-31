@@ -36,10 +36,14 @@ import { readableResolved } from "../../vault/acl-read-filter";
 import { callerMayReadFile, callerMayReadNote, requireContentRead } from "../../vault/cas";
 import { parseNote } from "../../vault/frontmatter";
 import {
+  type AppendBase,
   hardDelete,
+  NO_APPEND_BASE,
   noteExists,
   readNote,
+  readNoteForAppend,
   statNote,
+  writeAppended,
   writeNoteAtomic,
   writeNoteAtomicGuarded,
 } from "../../vault/notes-io";
@@ -583,7 +587,10 @@ export function buildPeriodicTools(deps: M3Deps): ToolDefinition[] {
         // A heading places the content by the note's bytes, so a caller who may not read the note is refused.
         if (input.heading !== undefined)
           requireContentRead(ctx, v.root, resolved.path, "read:periodic");
-        const existing = ex.exists ? readNote(abs).raw : "";
+        const mayRead = callerMayReadNote(ctx, v.root, resolved.path);
+        // A heading rewrites the note from its text; an append at the end can leave its bytes alone.
+        const read = () => readNoteForAppend(abs, mayRead || input.heading !== undefined);
+        const existing = ex.exists ? read() : NO_APPEND_BASE;
         // THE-572: appending is the one effect here that CANNOT be made idempotent — re-running it
         // appends the content a second time — and `deps.reindex` below is fallible (the index
         // coordinator rejects under backpressure). Without this signal a reindex throw deleted the
@@ -594,18 +601,16 @@ export function buildPeriodicTools(deps: M3Deps): ToolDefinition[] {
         // append_note applies — before it reaches disk.
         const mdConfig = deps.memoryDefense?.(v.id) ?? MEMORY_DEFENSE_OFF;
         // A caller who may not read the note is scanned on its own bytes only, as append_note is: a
-        // refusal over the existing bytes would tell it what they hold, so those bytes are kept as
-        // they are. (A heading always needs the read, so only a headless append gets here.)
-        const mayRead = callerMayReadNote(ctx, v.root, resolved.path);
+        // refusal over them would tell it what they hold. (A heading always needs the read.)
         const persist = (
-          base: string,
+          base: AppendBase,
           exclusive: boolean,
         ): { content: string; redactions: number } => {
           if (mayRead)
             return writeNoteAtomicGuarded(
               abs,
               resolved.path,
-              appendContent(base, input.content, input.ensure_newline, input.heading),
+              appendContent(base.raw, input.content, input.ensure_newline, input.heading),
               true,
               mdConfig,
               { metrics: deps.metrics, exclusive },
@@ -613,15 +618,9 @@ export function buildPeriodicTools(deps: M3Deps): ToolDefinition[] {
           const own = enforceMemoryDefenseOnNoteWrite(mdConfig, resolved.path, input.content, {
             metrics: deps.metrics,
           });
-          const written = writeNoteAtomicGuarded(
-            abs,
-            resolved.path,
-            appendContent(base, own.content, input.ensure_newline, input.heading),
-            true,
-            MEMORY_DEFENSE_OFF,
-            { exclusive },
-          );
-          return { content: written.content, redactions: own.redactions };
+          const content = appendContent(base.raw, own.content, input.ensure_newline, input.heading);
+          writeAppended(abs, base, content, true, { exclusive });
+          return { content, redactions: own.redactions };
         };
         let base = existing;
         let created = !ex.exists;
@@ -633,13 +632,13 @@ export function buildPeriodicTools(deps: M3Deps): ToolDefinition[] {
         } catch (e) {
           if (!created || !(e instanceof ReliquaryTcError && e.code === "note_exists")) throw e;
           // Lost the create race: append to the winner's note instead (a normal update).
-          base = readNote(abs).raw;
+          base = read();
           created = false;
           scan = persist(base, false);
         }
         deps.reindex?.(v.id, resolved.path, scan.content);
         ctx.noteWritten?.(resolved.path);
-        const appended = Buffer.byteLength(scan.content, "utf8") - Buffer.byteLength(base, "utf8");
+        const appended = Buffer.byteLength(scan.content) - Buffer.byteLength(base.raw);
         const mayCount =
           created || mayRead || callerMayReadFile(ctx, v.root, resolved.path, "read:periodic");
         return {

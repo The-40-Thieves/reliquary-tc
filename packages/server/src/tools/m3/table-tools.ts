@@ -11,7 +11,7 @@ import type { ToolDefinition } from "../../mcp/registry";
 import { MEMORY_DEFENSE_OFF } from "../../util/memory-defense";
 import { enforcePathAcl } from "../../vault/acl-path";
 import { checkCas, requireContentRead } from "../../vault/cas";
-import { noteExists, readNote, writeNoteAtomicGuarded } from "../../vault/notes-io";
+import { noteExists, readNoteForEdit, writeNoteAtomicGuarded } from "../../vault/notes-io";
 import { contentHash, normalizeVaultPath, resolveVaultPath } from "../../vault/paths";
 import { defineTool } from "../m1/define";
 import type { M3Deps } from "./shared";
@@ -150,7 +150,7 @@ function withTable(
   requireContentRead(ctx, v.root, rel);
   const ex = noteExists(abs);
   if (!ex.exists || ex.type === "folder") throw err.noteNotFound("note not found", { path: rel });
-  const { raw, hash } = readNote(abs);
+  const { raw, hash } = readNoteForEdit(abs);
   checkCas({
     ctx,
     root: v.root,

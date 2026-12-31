@@ -30,7 +30,7 @@ import {
   getSession,
   resolveTraceAbs,
 } from "../workspace/sessions";
-import { buildAcls } from "./acl-build";
+import { buildAcls, buildAclsOnRegister } from "./acl-build";
 
 export interface GovernanceDeps {
   db: Database;
@@ -117,6 +117,7 @@ export function wireGovernance(deps: GovernanceDeps): Governance {
   const vaultRegistry = new VaultRegistry(deps.vaults, deps.defaultVaultId, deps.cacheDir, {
     boundVaultOnly: deps.boundVaultOnly === true,
   });
+  buildAclsOnRegister(vaultRegistry, deps.acl, aclByVault);
   const activeSessions = new ActiveSessionTracker();
   // THE-302: the configured elicit-token TTL governs every HITL token mint (issueElicitToken falls
   // back to this default when a caller passes no explicit ttlSeconds). Set once at startup.

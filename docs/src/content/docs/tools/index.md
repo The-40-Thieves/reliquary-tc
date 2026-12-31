@@ -346,7 +346,7 @@ two guards keep a name from becoming link syntax:
   written, the call is refused with `invalid_input` naming the note it sits in and the target it would
   have carried, nothing is moved or written (for `bulk_move_notes`, the whole batch is refused), and a
   retry is an ordinary refusal, not an `indeterminate_outcome`. A note you cannot read is never named:
-  the refusal says only that such notes exist (`details.hidden_notes: true`, a flag and never a count). A note that cannot be read at all, such as a hard-linked file, is refused the same way, except in `bulk_move_notes` when it is not one of the moves: it is skipped, and the result carries `unreadable_skipped` (a count, never a path) and `unreadable_warning` to say its links were not updated. Notes in a wiki's immutable raw
+  the refusal says only that such notes exist (`details.hidden_notes: true`, a flag and never a count). A note that cannot be read at all, such as a hard-linked file, is refused the same way, except in `bulk_move_notes` when it is not one of the moves: it is skipped, and the result carries `unreadable_skipped` (a count, never a path) and `unreadable_warning` to say its links were not updated. A note that is not UTF-8 text (saved as Windows-1252, for example) is never rewritten, because saving it would change its other bytes: `move_note` and `move_attachment` refuse when it links to the moved file, and `bulk_move_notes` skips it and counts it in `unreadable_skipped`. Links in such a note are read as UTF-8, like every other read: a link whose own name holds a byte that is not UTF-8 (`[[café]]` saved as Windows-1252) does not resolve to `café.md` before the move either, so it does not stop one. `move_note`, `copy_note` and `bulk_move_notes` also refuse a source that is not UTF-8; `move_attachment` moves an attachment byte for byte. Notes in a wiki's immutable raw
   folder are skipped and reported before any of this, so an unrepresentable link in one never refuses
   the move. Two things reach the refusal even though the destination's NEW segments pass the name
   check above. A path-qualified link into an EXISTING folder whose name holds `#` or `^` (`C#/Note`)
@@ -363,6 +363,34 @@ two guards keep a name from becoming link syntax:
   moved. Each rewritten note is snapshotted first, so `restore_note` can undo the rewrite. The source
   is deleted last; the steps after the batch (deleting the source, the search-index updates) are the
   only ones with no rollback.
+
+## Notes that are not UTF-8
+
+Every tool reads a note as UTF-8 text. Reading one saved in an older encoding, such as Windows-1252,
+shows a replacement character for each byte that is not UTF-8. Saving that text back would destroy
+those bytes, so a call that edits part of a file refuses with `invalid_input` and leaves the file as
+it is:
+
+- The edits to notes, frontmatter, tags, links, tables, Kanban boards, tasks, bases, canvases,
+  bookmarks and workspaces, and `append_to_periodic_note`, refuse the file they are given.
+  `bulk_set_property` fails that note only and edits the others.
+- A call that would leave the file as it is still works: a `prune_hub_links` dry run, removing a tag the
+  note does not have, setting a task to the state it is in, or a wiki patch that is skipped.
+- `append_note` and `append_to_periodic_note` do not refuse a caller who may write the note but not
+  read it, because the refusal would say something about the note. They add the text after the note's
+  own bytes and change none of them. Such an `append_note` takes no snapshot, because a snapshot stores
+  text and restoring it would damage the note. (An append under a heading always needs the read.)
+- `rewrite_link` refuses, in a dry run too, when a note holding the link is not UTF-8. It lists up to
+  20 of them in `details.notes`; notes that do not hold the link do not matter.
+- `commit_wiki_page` commits nothing if the page it replaces or a note it would change is not UTF-8.
+- The memory tools refuse to rewrite an entity note that is not UTF-8, and leave the entity unchanged.
+
+To fix such a note, convert the file to UTF-8, or replace it whole with `write_note`. Convert it first
+if you may want the old bytes back: a snapshot stores text, so `restore_note` cannot return them.
+`delete_note` without `permanent` moves the file to `.trash` byte for byte. Moves and copies are
+covered under [Renaming and link-safe names](#renaming-and-link-safe-names).
+
+`create_excalidraw` and `update_excalidraw` write through the Obsidian plugin and do not have this check.
 
 ## Wiki checks (page-exists and lint)
 

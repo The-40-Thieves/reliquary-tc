@@ -3,11 +3,12 @@
 // .obsidian/bookmarks.json — a { items: [...] } tree where each item is a
 // file/folder/search/graph/url/heading/block bookmark or a nested "group" with its
 // own items. The config path is accessed through resolveVaultPath + enforcePathAcl
-// like any vault file, and edits round-trip through json-config: parse to the raw
+// like any vault file (plus the control-file grant), and edits round-trip through json-config: parse to the raw
 // object, mutate only items in place, re-serialize with the file's own indentation,
 // so unknown keys and on-disk key order survive. add/remove are deduped/idempotent.
 import { err, VaultId } from "@the-40-thieves/reliquary-tc-shared";
 import { z } from "zod";
+import { CONTROL_FILES } from "../../acl";
 import { readJsonFile, writeJsonFile } from "../../formats/json-config";
 import type { ToolDefinition } from "../../mcp/registry";
 import { enforcePathAcl } from "../../vault/acl-path";
@@ -16,7 +17,9 @@ import { resolveVaultPath } from "../../vault/paths";
 import { defineTool } from "../m1/define";
 import type { M3Deps } from "./shared";
 
-const BOOKMARKS_PATH = ".obsidian/bookmarks.json";
+/** The control file these tools own, and the grant that opens it past the `.obsidian` default-deny. */
+const OWNED = "bookmarks";
+const BOOKMARKS_PATH = CONTROL_FILES.bookmarks;
 
 type Item = Record<string, unknown>;
 interface BookmarksDoc {
@@ -151,7 +154,7 @@ export function buildBookmarkTools(deps: M3Deps): ToolDefinition[] {
     defineTool({
       name: "list_bookmarks",
       domain: "workspace",
-      pathAcl: () => [{ op: "read", path: BOOKMARKS_PATH }],
+      pathAcl: () => [{ op: "read", path: BOOKMARKS_PATH, controlFile: OWNED }],
       description:
         "List the vault's bookmarks tree (.obsidian/bookmarks.json), preserving groups and unknown fields. Domain: workspace.",
       inputSchema: z.object({ vault: VaultId }).strict(),
@@ -159,7 +162,7 @@ export function buildBookmarkTools(deps: M3Deps): ToolDefinition[] {
       requiredScopes: ["read:bookmarks"],
       handler: (input, ctx) => {
         const v = deps.vaultRegistry.resolve(input.vault);
-        enforcePathAcl(ctx.acl, "read", BOOKMARKS_PATH, v.root, ctx.grantedScopes);
+        enforcePathAcl(ctx.acl, "read", BOOKMARKS_PATH, v.root, ctx.grantedScopes, OWNED);
         const abs = resolveVaultPath(v.root, BOOKMARKS_PATH);
         const file = readJsonFile<BookmarksDoc>(abs, { items: [] });
         const items = Array.isArray(file.data.items) ? file.data.items : [];
@@ -178,7 +181,7 @@ export function buildBookmarkTools(deps: M3Deps): ToolDefinition[] {
       acceptsIdempotencyKey: true,
       domain: "workspace",
       vaultArg: "vault",
-      pathAcl: () => [{ op: "write", path: BOOKMARKS_PATH }],
+      pathAcl: () => [{ op: "write", path: BOOKMARKS_PATH, controlFile: OWNED }],
       description:
         "Add a bookmark (optionally into a named group, created if absent). A duplicate is a no-op unless allow_duplicate is set. Domain: workspace.",
       inputSchema: z
@@ -195,16 +198,17 @@ export function buildBookmarkTools(deps: M3Deps): ToolDefinition[] {
       requiredScopes: ["write:bookmarks"],
       handler: (input, ctx) => {
         const v = deps.vaultRegistry.resolve(input.vault);
-        enforcePathAcl(ctx.acl, "write", BOOKMARKS_PATH, v.root, ctx.grantedScopes);
+        enforcePathAcl(ctx.acl, "write", BOOKMARKS_PATH, v.root, ctx.grantedScopes, OWNED);
         // The duplicate flag, count and hash all describe the file's content: read-gate it first.
-        requireContentRead(ctx, v.root, BOOKMARKS_PATH, "read:bookmarks");
+        requireContentRead(ctx, v.root, BOOKMARKS_PATH, "read:bookmarks", OWNED);
         const abs = resolveVaultPath(v.root, BOOKMARKS_PATH);
-        const file = readJsonFile<BookmarksDoc>(abs, { items: [] });
+        const file = readJsonFile<BookmarksDoc>(abs, { items: [] }, { forEdit: true });
         checkCas({
           ctx,
           root: v.root,
           rel: BOOKMARKS_PATH,
           readScope: "read:bookmarks",
+          controlFile: OWNED,
           prevHash: input.prev_hash,
           currentHash: file.hash,
           message: "bookmarks.json changed since prev_hash",
@@ -250,7 +254,7 @@ export function buildBookmarkTools(deps: M3Deps): ToolDefinition[] {
       acceptsIdempotencyKey: true,
       domain: "workspace",
       vaultArg: "vault",
-      pathAcl: () => [{ op: "delete", path: BOOKMARKS_PATH }],
+      pathAcl: () => [{ op: "delete", path: BOOKMARKS_PATH, controlFile: OWNED }],
       description:
         "Remove every bookmark matching the criteria (recursively, or within a named group). Returns the number removed.",
       inputSchema: z
@@ -267,17 +271,26 @@ export function buildBookmarkTools(deps: M3Deps): ToolDefinition[] {
       // Deletes every match recursively (a whole group + its children), so it requires a
       // HITL elicit token like delete_note / delete_attachment.
       destructive: true,
+      // A file that cannot be edited is refused before anyone is asked to approve the removal. Dispatch
+      // applies the folder ACL only after the approval, so it is applied here first.
+      precheck: (input, ctx) => {
+        const { root } = deps.vaultRegistry.resolve(input.vault);
+        enforcePathAcl(ctx.acl, "delete", BOOKMARKS_PATH, root, ctx.grantedScopes, OWNED);
+        requireContentRead(ctx, root, BOOKMARKS_PATH, "read:bookmarks", OWNED);
+        readJsonFile(resolveVaultPath(root, BOOKMARKS_PATH), {}, { forEdit: true });
+      },
       handler: (input, ctx) => {
         const v = deps.vaultRegistry.resolve(input.vault);
-        enforcePathAcl(ctx.acl, "delete", BOOKMARKS_PATH, v.root, ctx.grantedScopes);
-        requireContentRead(ctx, v.root, BOOKMARKS_PATH, "read:bookmarks");
+        enforcePathAcl(ctx.acl, "delete", BOOKMARKS_PATH, v.root, ctx.grantedScopes, OWNED);
+        requireContentRead(ctx, v.root, BOOKMARKS_PATH, "read:bookmarks", OWNED);
         const abs = resolveVaultPath(v.root, BOOKMARKS_PATH);
-        const file = readJsonFile<BookmarksDoc>(abs, { items: [] });
+        const file = readJsonFile<BookmarksDoc>(abs, { items: [] }, { forEdit: true });
         checkCas({
           ctx,
           root: v.root,
           rel: BOOKMARKS_PATH,
           readScope: "read:bookmarks",
+          controlFile: OWNED,
           prevHash: input.prev_hash,
           currentHash: file.hash,
           message: "bookmarks.json changed since prev_hash",

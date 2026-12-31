@@ -25,6 +25,7 @@ import {
   planFingerprint,
   plannedRewrite,
   RewriteScan,
+  readMoveSource,
 } from "../../../vault/move-plan";
 import { noteExists, readNote, replaceDestination, writeNoteAtomic } from "../../../vault/notes-io";
 import { contentHash, normalizeVaultPath, resolveVaultPath, walkVault } from "../../../vault/paths";
@@ -186,7 +187,7 @@ export function createMoveNoteTool(deps: M1Deps): ToolDefinition {
       const readable = (rel: string): boolean =>
         readableResolved(ctx.acl, v.root, rel, ctx.grantedScopes);
       const planMove = (record: boolean): MovePlan => {
-        const { raw, hash } = readNote(fromAbs);
+        const { raw, hash } = readMoveSource(fromAbs);
         checkCas({
           ctx,
           root: v.root,
@@ -283,7 +284,8 @@ export function createMoveNoteTool(deps: M1Deps): ToolDefinition {
                   ],
                   {
                     beforeCommit: recheck,
-                    removals: [{ abs: fromAbs, rel: fromRel, expected: p.raw }],
+                    // exact bytes: two files can decode to the same text
+                    removals: [{ abs: fromAbs, rel: fromRel, expected: Buffer.from(p.raw) }],
                   },
                 ),
               markEffectCommitted: ctx.markEffectCommitted,
@@ -355,7 +357,7 @@ export function createCopyNoteTool(deps: M1Deps): ToolDefinition {
       if (toEx.exists && !input.overwrite)
         throw err.noteExists("destination already exists; set overwrite", { path: toRel });
 
-      const { raw } = readNote(fromAbs);
+      const { raw } = readMoveSource(fromAbs);
       // Every refusal before the destination is touched (see move_note).
       const scannedRaw = enforceMemoryDefenseOnNoteWrite(mdConfig, toRel, raw, {
         metrics: deps.metrics,

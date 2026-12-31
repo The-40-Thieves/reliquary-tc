@@ -1,9 +1,10 @@
-// `reliquary-tc board holds|approve|deny` argv parsing. Split out of args.ts for the same reason
-// parse-auth.ts documents: args.ts sits at biome's file-length floor.
+// `reliquary-tc board holds|decisions|approve|deny` argv parsing. Split out of args.ts for the
+// same reason parse-auth.ts documents: args.ts sits at biome's file-length floor.
 import { flagValue, positional } from "./flag-value";
 
 export type BoardCommand =
   | { kind: "board"; sub: "holds"; all: boolean; json?: boolean; configPath?: string }
+  | { kind: "board"; sub: "decisions"; json?: boolean; configPath?: string }
   | { kind: "board"; sub: "approve" | "deny"; ref: string; configPath?: string };
 
 const VALUE_FLAGS = ["--config"];
@@ -18,12 +19,11 @@ export function parseBoard(rest: string[]): BoardCommand | { kind: "error"; mess
   );
   const configPath = flagValue(args, "--config");
   const config = configPath !== undefined ? { configPath } : {};
-  if (sub === "holds") {
+  if (sub === "holds" || sub === "decisions") {
     const path = configPath ?? positional(positionals);
     return {
       kind: "board",
-      sub,
-      all: args.includes("--all"),
+      ...(sub === "holds" ? { sub, all: args.includes("--all") } : { sub }),
       ...(args.includes("--json") ? { json: true } : {}),
       ...(path !== undefined ? { configPath: path } : {}),
     };

@@ -58,11 +58,11 @@ it("prune checks prev_hash after the yielding scan", { timeout: 60_000 }, async 
 describe("real runs plan and write in one turn", () => {
   it("rewrite_link reads every note without yielding", { timeout: 60_000 }, async () => {
     const v = readableFixture(1000);
-    const read = notesIO.readNote;
+    const read = notesIO.readNoteText;
     let pending: ReturnType<typeof setImmediate> | undefined;
     let fired = false;
     let readsAfterTurn = 0;
-    const spy = vi.spyOn(notesIO, "readNote").mockImplementation((...args) => {
+    const spy = vi.spyOn(notesIO, "readNoteText").mockImplementation((...args) => {
       if (fired) readsAfterTurn++;
       pending ??= setImmediate(() => {
         fired = true;
@@ -90,7 +90,7 @@ describe("real runs plan and write in one turn", () => {
   }, async () => {
     const v = readableFixture(1000);
     const exists = notesIO.noteExists;
-    const read = notesIO.readNote;
+    const read = notesIO.readNoteText;
     let pending: ReturnType<typeof setImmediate> | undefined;
     let fired = false;
     let hubReadAfterTurn: boolean | undefined;
@@ -100,7 +100,7 @@ describe("real runs plan and write in one turn", () => {
       });
       return exists(...args);
     });
-    const readSpy = vi.spyOn(notesIO, "readNote").mockImplementation((...args) => {
+    const readSpy = vi.spyOn(notesIO, "readNoteText").mockImplementation((...args) => {
       if (args[0].endsWith("links.md")) hubReadAfterTurn ??= fired;
       return read(...args);
     });

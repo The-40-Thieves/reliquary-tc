@@ -384,6 +384,7 @@ async function approveAuthorization(
     form: {
       csrf: field(consent.text, "csrf"),
       request: field(consent.text, "request"),
+      shown: field(consent.text, "shown"),
       decision: "approve",
       ...(persona ? { persona, vault: "v1" } : {}),
     },
@@ -665,7 +666,12 @@ describe("static-client conformance", () => {
     const c = await call(s, l.res.headers.get("location") ?? "", { jar });
     const ok = await call(s, "/oauth/consent", {
       jar,
-      form: { csrf: field(c.text, "csrf"), request: field(c.text, "request"), decision: "approve" },
+      form: {
+        csrf: field(c.text, "csrf"),
+        request: field(c.text, "request"),
+        shown: field(c.text, "shown"),
+        decision: "approve",
+      },
     });
     const code = new URL(ok.res.headers.get("location") ?? "").searchParams.get("code") ?? "";
     const t = await exchangeCode(s, code, verifier);

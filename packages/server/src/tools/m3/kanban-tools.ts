@@ -11,7 +11,7 @@ import { enforcePathAcl } from "../../vault/acl-path";
 import { readableEntry } from "../../vault/acl-read-filter";
 import { checkCas, requireContentRead } from "../../vault/cas";
 import { parseNote, serializeNote } from "../../vault/frontmatter";
-import { noteExists, readNote, writeNoteAtomic } from "../../vault/notes-io";
+import { noteExists, readNote, readNoteForEdit, writeNoteAtomic } from "../../vault/notes-io";
 import { contentHash, normalizeVaultPath, resolveVaultPath, walkVault } from "../../vault/paths";
 import { markBeforeNoteWrite } from "../../vault/write-gate";
 import { defineTool } from "../m1/define";
@@ -231,7 +231,7 @@ export function buildKanbanTools(deps: M3Deps): ToolDefinition[] {
         const ex = noteExists(abs);
         if (!ex.exists || ex.type === "folder")
           throw err.noteNotFound("note not found", { path: rel });
-        const { raw, hash } = readNote(abs);
+        const { raw, hash } = readNoteForEdit(abs);
         checkCas({
           ctx,
           root: v.root,
@@ -302,7 +302,7 @@ export function buildKanbanTools(deps: M3Deps): ToolDefinition[] {
         const ex = noteExists(abs);
         if (!ex.exists || ex.type === "folder")
           throw err.noteNotFound("note not found", { path: rel });
-        const { raw, hash } = readNote(abs);
+        const { raw, hash } = readNoteForEdit(abs);
         checkCas({
           ctx,
           root: v.root,

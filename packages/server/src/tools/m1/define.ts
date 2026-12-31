@@ -4,7 +4,7 @@
 // runs, so by the time the handler executes the input matches z.infer<S>.
 import type { z } from "zod";
 import type { CallerContext, ToolDefinition, ToolDomain, ToolIcon } from "../../mcp/registry";
-import type { AclOp } from "../../vault/acl-path";
+import type { PathAclTarget } from "../../vault/acl-path";
 
 /** `B`: the fields `resolveTarget` adds to the validated input (none by default). `pathAcl`,
  *  `precheck` and `handler` run after that merge, so they see `z.infer<S> & B`. */
@@ -58,10 +58,7 @@ export interface ToolSpec<S extends z.ZodTypeAny, O, B extends object = Record<n
    *  stays as defense-in-depth). See ToolDefinition.pathAcl. Extractors must mirror the handler's
    *  own enforcePathAcl calls; paths a handler computes at runtime (not derivable from input, e.g.
    *  backlink-rewrite targets) stay handler-enforced only. */
-  pathAcl?: (
-    input: z.infer<S> & B,
-    env?: { root: string },
-  ) => ReadonlyArray<{ op: AclOp; path: string }>;
+  pathAcl?: (input: z.infer<S> & B, env?: { root: string }) => ReadonlyArray<PathAclTarget>;
   /** See ToolDefinition.confirmationTargets. */
   confirmationTargets?: ToolDefinition<z.infer<S>>["confirmationTargets"];
   /** See ToolDefinition.confirmationScope. */

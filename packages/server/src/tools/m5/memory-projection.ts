@@ -16,7 +16,7 @@ import {
   setEntityVaultPath,
 } from "../../memory/entities";
 import {
-  assertNoteOwnership,
+  assertNoteRewritable,
   entityNotePath,
   materializeEntity,
   type RelationLink,
@@ -334,13 +334,13 @@ export function planNeighbors(
     const srcPath = currentNotePath(deps, v.id, src);
     if (memoryReadable(deps, ctx, src)) {
       enforcePathAcl(ctx.acl, "write", srcPath, v.root, ctx.grantedScopes);
-      assertNoteOwnership(v.root, srcPath, src.id);
+      assertNoteRewritable(v.root, srcPath, src.id);
       out.push({ id: src.id, rel: srcPath, visible: true });
       continue;
     }
     try {
       enforcePathAcl(ctx.acl, "write", srcPath, v.root, ctx.grantedScopes);
-      assertNoteOwnership(v.root, srcPath, src.id);
+      assertNoteRewritable(v.root, srcPath, src.id);
       out.push({ id: src.id, rel: srcPath, visible: false });
     } catch {
       /* skipped quietly: see above */

@@ -492,6 +492,7 @@ export function createHttpApp(opts: HttpAppOptions): HttpApp {
       opts.auth,
       opts.oauthDb,
       secret,
+      opts.db,
       clientIp,
       opts.privateReviewBrowser,
       (c) =>

@@ -33,7 +33,12 @@ import {
   relationsForEntity,
   updateEntity,
 } from "../../memory/entities";
-import { assertNoteOwnership, entityNotePath, sanitizeSegment } from "../../memory/materialize";
+import {
+  assertNoteOwnership,
+  assertNoteRewritable,
+  entityNotePath,
+  sanitizeSegment,
+} from "../../memory/materialize";
 import { enforceMemoryDefense, enforceMemoryDefenseOnTransformed } from "../../util/memory-defense";
 import { filesystemIdentity } from "../../vault/fs-identity";
 import { hardDelete, noteExists, readNote, trashNote, writeNoteAtomic } from "../../vault/notes-io";
@@ -243,8 +248,8 @@ export function buildMemoryLifecycleTools(deps: M5Deps): ToolDefinition[] {
         // could silently overwrite a foreign note sitting at the destination.
         const neighborsToRematerialize: Neighbor[] = [];
         if (e.materialize === 1) {
-          assertNoteOwnership(v.root, oldPath, e.id);
-          if (renaming) assertNoteOwnership(v.root, newPath, e.id);
+          assertNoteRewritable(v.root, oldPath, e.id);
+          if (renaming) assertNoteRewritable(v.root, newPath, e.id);
           if (renaming) {
             // Every OTHER materialized entity with a relation TO this one will have its own note
             // re-materialized below (so its [[link]] follows the new name) — pre-check ownership
@@ -381,7 +386,7 @@ export function buildMemoryLifecycleTools(deps: M5Deps): ToolDefinition[] {
           // Review finding: pre-check BEFORE deleteRelation, not after — the relation used to be
           // removed first and only discovered the ownership refusal when rematerialize ran,
           // leaving the edge gone with nothing to restore it.
-          assertNoteOwnership(v.root, srcPath, src.id);
+          assertNoteRewritable(v.root, srcPath, src.id);
         }
         const now = (ctx.now ?? Date.now)();
         const result = inWriteTransaction(ctx.db, "memory_unlink", () => {

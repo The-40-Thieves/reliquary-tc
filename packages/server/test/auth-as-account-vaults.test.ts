@@ -17,7 +17,10 @@ import {
 afterEach(cleanupFlows);
 
 type Flow = Awaited<ReturnType<typeof makeFlow>>;
-const PERSONAS = { author: { vaults: ["v1", "v2"], scopes: ["read:notes", "write:notes"] } };
+const PERSONAS = {
+  author: { vaults: ["v1", "v2"], scopes: ["read:notes", "write:notes"] },
+  reader: { vaults: ["v1", "v2"], scopes: ["read:*"] },
+};
 const TWO = { personas: PERSONAS, vaults: ["v1", "v2"] };
 const KNOWN = ["v1", "v2"];
 
@@ -215,6 +218,44 @@ describe("a grant that names no vault", () => {
       before: { issues: false, reason: "vault" },
       after: { issues: false, reason: "scopes" },
     });
+  });
+});
+
+describe("a wildcard grant under a scope bound", () => {
+  it("counts a client that holds one scope inside the wildcard: moving the vault stops it, so it needs confirming", async () => {
+    const flow = await makeFlow({ ...TWO, scopesSupported: ["read:notes", "read:*"] });
+    const wide = await issue(flow, { scope: "read:*" }, { persona: "reader", vault: "v1" });
+    flow.db.prepare("UPDATE users SET scopes_allowed = 'read:notes'").run();
+    const only = await exchange(flow, refreshFields(wide.refresh, { scope: "read:notes" }));
+    expect(only.res.status).toBe(200);
+
+    const held = change(flow, ["v2"]);
+    expect(held).toMatchObject({ ok: true, applied: false });
+    expect(effects(held)).toEqual([
+      {
+        effect: "stops",
+        before: { issues: true, vault: "v1" },
+        after: { issues: false, reason: "vault" },
+      },
+    ]);
+    expect(stored(flow)).toBeNull();
+    const next = only.body.refresh_token as string;
+    const still = await exchange(flow, refreshFields(next, { scope: "read:notes" }));
+    expect(still.res.status).toBe(200);
+
+    expect(change(flow, ["v2"], true)).toMatchObject({ ok: true, applied: true });
+    const last = still.body.refresh_token as string;
+    const refused = await exchange(flow, refreshFields(last, { scope: "read:notes" }));
+    expect(refused.body.error).toBe("invalid_grant");
+  });
+
+  it("stays blocked when the scope bound shares nothing with the wildcard", async () => {
+    const flow = await makeFlow({ ...TWO, scopesSupported: ["read:notes", "read:*"] });
+    await issue(flow, { scope: "read:*" }, { persona: "reader", vault: "v1" });
+    flow.db.prepare("UPDATE users SET scopes_allowed = 'write:notes'").run();
+    const moved = change(flow, ["v2"]);
+    expect(moved).toMatchObject({ ok: true, applied: true });
+    expect(effects(moved)[0]?.effect).toBe("blocked");
   });
 });
 

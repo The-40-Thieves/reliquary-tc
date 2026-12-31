@@ -92,4 +92,30 @@ describe("aclFingerprint carries the read-predicate version", () => {
       .digest("hex");
     expect(aclFingerprint(c, ["read:notes"])).not.toBe(legacy);
   });
+
+  // Version 3 rows were built while bookmarks.json and workspaces.json were readable by any tool,
+  // version 4 rows while a renamed config folder was.
+  it("is version 5, so a set built before renamed config folders were denied is unreachable", () => {
+    const at = (predicate: number) =>
+      createHash("sha256")
+        .update(
+          JSON.stringify({
+            predicate,
+            readOnly: false,
+            strictReadDefault: false,
+            caseMatch: { allow: false, rules: false },
+            defaultScopes: [],
+            rules: [],
+            readPaths: null,
+            writePaths: null,
+            deletePaths: null,
+            scopes: ["read:notes"],
+          }),
+          "utf8",
+        )
+        .digest("hex");
+    const now = aclFingerprint(cfg({ caseMatch: { allow: false, rules: false } }), ["read:notes"]);
+    for (const old of [3, 4]) expect(now).not.toBe(at(old));
+    expect(now).toBe(at(5));
+  });
 });

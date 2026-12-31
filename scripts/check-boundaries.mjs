@@ -47,6 +47,8 @@ const MIN_EXPECTED_MODULES = 100;
 const ROOTS = [
   "packages/server/src/cli.ts",
   "packages/server/src/index.ts",
+  // The browser ES module is built independently and must stay free of Node imports.
+  "packages/server/src/browser/index.ts",
   // Required, and not a workaround: server modules import the shared package by its published name
   // (@the-40-thieves/reliquary-tc-shared). tsconfig.dependency-cruiser.json resolves that specifier
   // back to packages/shared/src/index.ts, but it must still be a root or every shared module reads
@@ -82,6 +84,11 @@ const UNREACHABLE_ALLOWLIST = new Map([
   // Refs #1716: auth/board-keys.ts held an entry here until something took the board key store. The
   // board host (boards/start.ts) keeps its keys there and the vault ledger (ledger/chains.ts) signs
   // board anchors with it, so the entry is gone.
+  [
+    "packages/server/src/ledger/board-receipts.ts",
+    "Refs #1720: the reader of a board's receipts lands ahead of the ledger wiring that anchors " +
+      "them; remove this entry when that wiring opens it",
+  ],
 ]);
 
 function run(cmd, args) {

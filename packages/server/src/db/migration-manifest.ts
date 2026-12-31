@@ -161,6 +161,9 @@ export const AUTH_MIGRATION_FILES = [
   // 20261217_906 adds board_holds.envelope: the held envelope's RFC 8785 bytes, shown to the human
   // who decides it. See the migration header.
   "20261217_906_board_hold_envelope.sql",
+  // 20261230_907 adds board_decisions: an append-only record of who decided each held write, how and
+  // when, and when it was used. Copies the decisions board_holds has. See the migration header.
+  "20261230_907_board_decisions.sql",
 ] as const;
 
 /**

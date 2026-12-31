@@ -13,7 +13,7 @@ import type { FolderAcl } from "../acl";
 import { enforcePathAcl } from "../vault/acl-path";
 import { type Frontmatter, parseNote, serializeNote } from "../vault/frontmatter";
 import { extractLinks } from "../vault/links";
-import { noteExists, readNote, writeNoteAtomic } from "../vault/notes-io";
+import { noteExists, readNote, readNoteForEdit, writeNoteAtomic } from "../vault/notes-io";
 import { contentHash, resolveVaultPath } from "../vault/paths";
 import { normalizeObservationKey, type RenderableObservation } from "./entities";
 
@@ -281,6 +281,14 @@ export function assertNoteOwnership(root: string, rel: string, expectedEntityId:
     throw ownershipError(rel, expectedEntityId, owner.ownerId);
 }
 
+/** assertNoteOwnership for a note the operation will REWRITE, not only remove: its preserved
+ *  frontmatter is written back from text, so one that is not UTF-8 is refused too. */
+export function assertNoteRewritable(root: string, rel: string, expectedEntityId: string): void {
+  assertNoteOwnership(root, rel, expectedEntityId);
+  const abs = resolveVaultPath(root, rel);
+  if (noteExists(abs).exists) readNoteForEdit(abs);
+}
+
 /**
  * Write (or rewrite) an entity's materialized note. Reads any existing note first so
  * its unknown frontmatter survives the rewrite; the body is regenerated from SQLite.
@@ -313,6 +321,7 @@ export function materializeEntity(input: MaterializeInput): {
   const owner = readNoteOwner(abs);
   if (owner.exists && owner.ownerId !== input.id)
     throw ownershipError(rel, input.id, owner.ownerId);
+  if (owner.exists) readNoteForEdit(abs);
   const preserved = owner.frontmatter;
   const content = renderEntityNote({ ...input, preserved });
   writeNoteAtomic(abs, content, true);

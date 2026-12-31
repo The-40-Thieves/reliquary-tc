@@ -17,7 +17,7 @@ import type { TraceCarrier } from "../../otel/propagation";
 import type { ClaimedProvenance } from "../../provenance/types";
 import type { TraceRecord } from "../../session-trace";
 import type { RateLimiter } from "../../throttle";
-import type { AclOp } from "../../vault/acl-path";
+import type { PathAclTarget } from "../../vault/acl-path";
 import type { FolderPins } from "../../vault/folder-links";
 import type { NoteWriteGate } from "../../vault/write-gate";
 import type { ClientInfo } from "../client-info";
@@ -315,7 +315,7 @@ export interface ToolDefinition<I = unknown, O = unknown> {
    *  handler would have allowed. `env.root` is the effective vault's root, for a tool whose target
    *  depends on vault config (write_attachment's default folder); absent outside dispatch, so such
    *  an extractor must degrade to the input-only answer. */
-  pathAcl?: (input: I, env?: { root: string }) => ReadonlyArray<{ op: AclOp; path: string }>;
+  pathAcl?: (input: I, env?: { root: string }) => ReadonlyArray<PathAclTarget>;
   /** What a HITL confirmation of this tool is ABOUT, for tools whose targets are not vault paths
    *  named in the input (`pathAcl` covers those). A function returns the fingerprint of the state
    *  the human is approving, or null when there is nothing to bind; `"none"` declares that the

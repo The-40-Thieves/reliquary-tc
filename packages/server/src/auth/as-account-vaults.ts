@@ -4,7 +4,13 @@
 // each live grant of the account, and writes the column in the same transaction as that report.
 import { inWriteTransaction } from "../db/txn";
 import type { Database } from "../db/types";
-import { type AccountBounds, accountBounds, allowedList, applyBounds } from "./as-account";
+import {
+  type AccountBounds,
+  accountBounds,
+  allowedList,
+  applyBounds,
+  reachableScopes,
+} from "./as-account";
 import { splitScope } from "./as-clients";
 
 export interface AccountVaults {
@@ -62,8 +68,9 @@ export function readAccountVaults(db: Database, username: string): AccountVaults
   return { sub: row.sub, username: row.username, vaults: allowedList(row.allowed) ?? null };
 }
 
+/** A grant with a wildcard is judged by every scope inside it: a client may hold only `read:notes` of `read:*`. */
 const issuance = (bounds: AccountBounds, scope: string, vault: string | null): Issuance => {
-  const r = applyBounds(bounds, { scopes: splitScope(scope), vault });
+  const r = applyBounds(bounds, { scopes: reachableScopes(bounds, splitScope(scope)), vault });
   return r.ok ? { issues: true, vault: r.vault } : { issues: false, reason: r.reason };
 };
 

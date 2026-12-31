@@ -45,6 +45,20 @@ describe("derived.liveness", () => {
     expect(r.issues).toBeUndefined();
   });
 
+  it("says when a table still holds rows but its writer is now switched off", async () => {
+    // Rows from before the switch must not read as proof that something still writes them.
+    const r = await run([
+      state({ table: "syntheses", rows: 12, writer: "disabled", lever: "plane.enabled" }),
+      state({ table: "chunks", rows: 900, writer: "enabled" }),
+      state({ table: "chunk_sparse", rows: 0, writer: "disabled" }),
+    ]);
+    expect(r.status).toBe("ok");
+    expect(r.details?.live).toEqual(["syntheses=12", "chunks=900"]);
+    expect(r.details?.writerOff).toEqual(["syntheses (plane.enabled)"]);
+    expect(r.details?.off).toEqual(["chunk_sparse"]);
+    expect(r.issues).toBeUndefined();
+  });
+
   it("an EMPTY table whose writer is ENABLED warns — configured but never wrote", async () => {
     const r = await run([
       state({ table: "chunk_sparse", rows: 4210, writer: "enabled" }),

@@ -17,6 +17,7 @@ import { runAuthAsResetCredentials } from "./auth-as-reset";
 import { runAuthAsReview } from "./auth-as-review";
 import { runAuthAsReviewers } from "./auth-as-reviewers";
 import { runAuthAsReviewersCheck } from "./auth-as-reviewers-check";
+import { runAuthAsScopes } from "./auth-as-scopes";
 import { runAuthAsVaults } from "./auth-as-vaults";
 import { auditAuthEvent } from "./auth-audit";
 
@@ -39,6 +40,8 @@ export async function run_auth(cmd: Cmd<"auth">, io: AuthAsIo = {}): Promise<voi
   if (cmd.sub === "as-review-audit" || cmd.sub === "as-review-status") return runAuthAsReview(cmd);
   if (cmd.sub === "as-vaults-show" || cmd.sub === "as-vaults-set" || cmd.sub === "as-vaults-clear")
     return runAuthAsVaults(cmd);
+  if (cmd.sub === "as-scopes-show" || cmd.sub === "as-scopes-set" || cmd.sub === "as-scopes-clear")
+    return runAuthAsScopes(cmd);
   const cfg = resolveOrUsageExit(cmd.configPath);
   const { registry, close } = await openAuthRegistry(cfg);
   try {

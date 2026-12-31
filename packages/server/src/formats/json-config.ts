@@ -7,7 +7,7 @@
 import { existsSync } from "node:fs";
 import { basename } from "node:path";
 import { err, ReliquaryTcError } from "@the-40-thieves/reliquary-tc-shared";
-import { readNote, writeNoteAtomic } from "../vault/notes-io";
+import { readNote, readNoteForEdit, writeNoteAtomic } from "../vault/notes-io";
 import { contentHash } from "../vault/paths";
 
 export interface JsonFile<T = Record<string, unknown>> {
@@ -29,9 +29,9 @@ export function detectJsonIndent(raw: string): string | number {
 /** readNote, with a refusal made legible: the native safe open reports a hard link or a symlink as an
  *  opaque "safe open refused", and a config file (bookmarks.json, workspaces.json) is one a user may
  *  well have linked on purpose. Say which file, why, and what to do; the code stays `acl_denied`. */
-function readConfigNote(abs: string): { raw: string; hash: string } {
+function readConfigNote(abs: string, forEdit: boolean): { raw: string; hash: string } {
   try {
-    return readNote(abs);
+    return forEdit ? readNoteForEdit(abs) : readNote(abs);
   } catch (e) {
     if (e instanceof ReliquaryTcError && e.code === "acl_denied")
       throw err.aclDenied(
@@ -45,12 +45,17 @@ function readConfigNote(abs: string): { raw: string; hash: string } {
 /**
  * Parse a JSON config file. A missing file returns exists:false with the supplied
  * empty default (so callers can treat "no bookmarks.json yet" as "no bookmarks").
- * Malformed JSON, or a non-object root, throws invalid_input.
+ * Malformed JSON, or a non-object root, throws invalid_input; so does a file that is not UTF-8 when
+ * `forEdit` says the caller will write it back.
  */
-export function readJsonFile<T = Record<string, unknown>>(abs: string, empty: T): JsonFile<T> {
+export function readJsonFile<T = Record<string, unknown>>(
+  abs: string,
+  empty: T,
+  opts: { forEdit?: boolean } = {},
+): JsonFile<T> {
   if (!existsSync(abs))
     return { exists: false, data: empty, indent: "\t", trailingNewline: true, hash: null };
-  const { raw } = readConfigNote(abs);
+  const { raw } = readConfigNote(abs, opts.forEdit === true);
   let data: unknown;
   try {
     data = JSON.parse(raw);

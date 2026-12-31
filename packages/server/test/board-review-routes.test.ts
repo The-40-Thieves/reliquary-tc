@@ -47,7 +47,7 @@ async function composition(scopes: string | null = "admin:board") {
     cookie: `__Host-otc_as=${reviewer.sessionId}`,
     origin: rp.origin,
   };
-  return { ...reviewer, app: handle.app, holds, gate, ref, browser };
+  return { ...reviewer, app: handle.app, cache, holds, gate, ref, browser };
 }
 
 type Fixture = Awaited<ReturnType<typeof composition>>;
@@ -112,8 +112,77 @@ describe("/oauth/review/board", () => {
     expect(await finished.json()).toEqual({ state: "approved" });
 
     expect(listBoardHolds(f.holds, { all: true })[0]?.decidedBy).toBe(f.user.sub);
+    expect(
+      f.cache
+        .prepare("SELECT caller, args_hash, error_code FROM event_log WHERE event_type = ?")
+        .all("board_hold_approved"),
+    ).toEqual([{ caller: f.user.sub, args_hash: f.ref, error_code: envelope.board }]);
     expect(f.gate(envelope)).toEqual({ approval: "allow" });
     expect(f.gate(envelope)).toEqual({ approval: "hold", ref: f.ref });
+  });
+
+  it("pages the list, oldest first, with the number waiting from each sender", async () => {
+    const f = await composition();
+    for (const sender of ["bob", "carol"]) {
+      for (let i = 0; i < 30; i++) f.gate({ ...envelope, sender, message_id: `m${i}` });
+    }
+    const get = async (path: string) => {
+      const res = await f.app.request(`${f.rp.origin}${path}`, { headers: f.browser });
+      return { status: res.status, html: await res.text() };
+    };
+    const refs = (html: string) =>
+      [...html.matchAll(/name="ref" value="([^"]+)"/g)].map((m) => m[1]);
+
+    const first = await get("/oauth/review/board");
+    expect(first.html).toContain(`<li>alice on board ${envelope.board}: 1</li>`);
+    expect(first.html).toContain(`<li>bob on board ${envelope.board}: 30</li>`);
+    expect(first.html).toContain(`<li>carol on board ${envelope.board}: 30</li>`);
+    expect(refs(first.html)).toHaveLength(50);
+    expect(first.html).not.toContain("First page");
+    const next = /<a href="([^"]+)">Next page<\/a>/.exec(first.html)?.[1] ?? "";
+
+    const second = await get(next);
+    expect(second.status).toBe(200);
+    expect(second.html).toContain('<a href="/oauth/review/board">First page</a>');
+    expect(second.html).not.toContain("Next page");
+    expect([...refs(first.html), ...refs(second.html)]).toEqual(
+      listBoardHolds(f.holds).map((h) => h.ref),
+    );
+
+    expect((await get("/oauth/review/board?after=nonsense")).status).toBe(404);
+  });
+
+  it("walks a list of more than eight pages within a minute", async () => {
+    const f = await composition();
+    for (let s = 0; s < 10; s++) {
+      for (let i = 0; i < 50; i++) f.gate({ ...envelope, sender: `s${s}`, message_id: `m${i}` });
+    }
+    const seen: (string | undefined)[] = [];
+    let path: string | undefined = "/oauth/review/board";
+    let pages = 0;
+    while (path !== undefined) {
+      const res: Response = await f.app.request(`${f.rp.origin}${path}`, { headers: f.browser });
+      expect(res.status).toBe(200);
+      const html = await res.text();
+      seen.push(...[...html.matchAll(/name="ref" value="([^"]+)"/g)].map((m) => m[1]));
+      path = /<a href="([^"]+)">Next page<\/a>/.exec(html)?.[1];
+      pages++;
+    }
+    expect(pages).toBe(11);
+    expect(seen).toEqual(listBoardHolds(f.holds).map((h) => h.ref));
+  });
+
+  it("limits an operator's list requests in total, whatever page they ask for", async () => {
+    const f = await composition();
+    const statuses: number[] = [];
+    for (let i = 0; i < 25; i++) {
+      const after = `${i}.${"0".repeat(64)}`;
+      const res = await f.app.request(`${f.rp.origin}/oauth/review/board?after=${after}`, {
+        headers: f.browser,
+      });
+      statuses.push(res.status);
+    }
+    expect(statuses).toEqual([...Array.from({ length: 24 }, () => 200), 429]);
   });
 
   it("refuses an agent's bearer token: no session, 404, nothing decided", async () => {

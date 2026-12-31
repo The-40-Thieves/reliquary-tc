@@ -4,25 +4,28 @@
 import { mkdirSync } from "node:fs";
 import type { ServerConfig } from "@the-40-thieves/reliquary-tc-shared";
 import { version as VERSION } from "../../../package.json";
-import { writeEvent } from "../../audit";
+import { type AuditEvent, writeEvent } from "../../audit";
 import { openConfiguredDatabase } from "../../db/open";
 import { provisionCacheDb } from "../../db/provision";
 import type { Database } from "../../db/types";
 
+/** Records an event of the named type, or a whole event the command made itself. */
 export async function auditAuthEvent(
   cfg: Pick<ServerConfig, "cacheDir" | "db">,
-  event_type: string,
+  type: string | AuditEvent,
   caller: string | null = null,
 ): Promise<void> {
+  const event: AuditEvent =
+    typeof type === "string" ? { ts: Date.now(), caller, status: "ok", event_type: type } : type;
   let cache: Database | undefined;
   try {
     mkdirSync(cfg.cacheDir, { recursive: true, mode: 0o700 });
     cache = await openConfiguredDatabase(cfg, "cache.db");
     provisionCacheDb(cache, { version: VERSION });
-    writeEvent(cache, { ts: Date.now(), tool_name: null, caller, status: "ok", event_type });
+    writeEvent(cache, event);
   } catch (e) {
     process.stderr.write(
-      `auth: ${event_type} done, but the audit event was not recorded: ${e instanceof Error ? e.message : String(e)}\n`,
+      `auth: ${event.event_type} done, but the audit event was not recorded: ${e instanceof Error ? e.message : String(e)}\n`,
     );
   } finally {
     cache?.close?.();

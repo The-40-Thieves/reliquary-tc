@@ -31,7 +31,10 @@ export interface AuthCommand {
     | "as-review-status"
     | "as-vaults-show"
     | "as-vaults-set"
-    | "as-vaults-clear";
+    | "as-vaults-clear"
+    | "as-scopes-show"
+    | "as-scopes-set"
+    | "as-scopes-clear";
   configPath?: string;
   json?: boolean;
   /** `revoke`: the token id to revoke. */
@@ -66,7 +69,9 @@ export interface AuthCommand {
   user?: string;
   /** `as vaults set`: the vault ids the account is limited to. */
   vaults?: string[];
-  /** `as vaults set|clear`: apply even though a live grant stops issuing. */
+  /** `as scopes set`: the scopes the account's grants are limited to. */
+  scopes?: string[];
+  /** `as vaults set|clear`, `as scopes set|clear`: apply even though it changes what a live grant issues. */
   yes?: boolean;
   /** `as set-password`, `as reset-credentials`: read the password from standard input instead of prompting. */
   stdin?: boolean;
@@ -231,18 +236,19 @@ function parseReview(rest: string[]): Parsed {
   };
 }
 
-/** `auth as vaults show|set|clear`: an account's allowed vaults. */
-function parseVaults(rest: string[]): Parsed {
+/** `auth as vaults|scopes show|set|clear`: an account's allowed vaults or allowed scopes. */
+function parseAccountBound(group: "vaults" | "scopes", rest: string[]): Parsed {
   const action = rest[0];
+  const listFlag = `--${group}`;
+  const item = group === "vaults" ? "<id>" : "<scope>";
   const bad = {
     kind: "error" as const,
-    message:
-      "auth as vaults requires show --user <name>, set --user <name> --vaults <id>[,<id>...] [--yes], or clear --user <name> [--yes]",
+    message: `auth as ${group} requires show --user <name>, set --user <name> ${listFlag} ${item}[,${item}...] [--yes], or clear --user <name> [--yes]`,
   };
   if (action !== "show" && action !== "set" && action !== "clear") return bad;
   const scan = scanStrict(
     rest.slice(1),
-    action === "set" ? ["--config", "--user", "--vaults"] : ["--config", "--user"],
+    action === "set" ? ["--config", "--user", listFlag] : ["--config", "--user"],
     action === "show" ? ["--json"] : ["--json", "--yes"],
   );
   const user = scan?.values.get("--user");
@@ -254,21 +260,25 @@ function parseVaults(rest: string[]): Parsed {
     json: scan.seen.has("--json"),
     user,
   };
-  if (action === "show") return { ...base, sub: "as-vaults-show" };
+  if (action === "show") return { ...base, sub: `as-${group}-show` };
   const yes = scan.seen.has("--yes");
-  if (action === "clear") return { ...base, sub: "as-vaults-clear", yes };
-  const vaults = (scan.values.get("--vaults") ?? "")
+  if (action === "clear") return { ...base, sub: `as-${group}-clear`, yes };
+  const list = (scan.values.get(listFlag) ?? "")
     .split(",")
-    .map((id) => id.trim())
+    .map((entry) => entry.trim())
     .filter(Boolean);
-  return vaults.length === 0 ? bad : { ...base, sub: "as-vaults-set", vaults, yes };
+  if (list.length === 0) return bad;
+  return group === "vaults"
+    ? { ...base, sub: "as-vaults-set", vaults: list, yes }
+    : { ...base, sub: "as-scopes-set", scopes: list, yes };
 }
 
 /** `auth as <sub>`: `set-password`, `reset-credentials` and `grants`. */
 function parseAuthAs(rest: string[]): AuthCommand | { kind: "error"; message: string } {
   if (rest[0] === "reviewers") return parseReviewers(rest.slice(1));
   if (rest[0] === "review") return parseReview(rest.slice(1));
-  if (rest[0] === "vaults") return parseVaults(rest.slice(1));
+  if (rest[0] === "vaults" || rest[0] === "scopes")
+    return parseAccountBound(rest[0], rest.slice(1));
   if (rest[0] === "grants" || rest[0] === "clients")
     return parseAuthAsEntries(rest.slice(1), rest[0] === "clients");
   const reset = rest[0] === "reset-credentials";

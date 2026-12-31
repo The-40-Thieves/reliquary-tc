@@ -24,6 +24,8 @@ export function mountHttpReviewBrowser(
   auth: ServerConfig["auth"],
   db: Database,
   secret: string,
+  /** cache.db, whose event_log takes the audit events of board decisions. */
+  auditDb: Database,
   sourceOf: (c: Context) => string | undefined,
   options: PrivateReviewBrowserOptions | undefined,
   requesterOf?: (c: Context) => Promise<(() => ReviewCallerIdentity | undefined) | undefined>,
@@ -55,7 +57,12 @@ export function mountHttpReviewBrowser(
           app,
           browser,
           db,
-          new BoardReviewDecisions(db, options.boardHolds, relyingPartyOf(browser.issuer.href)),
+          new BoardReviewDecisions(
+            db,
+            options.boardHolds,
+            relyingPartyOf(browser.issuer.href),
+            auditDb,
+          ),
           available,
         );
   return {

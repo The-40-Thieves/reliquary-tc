@@ -162,11 +162,19 @@ export function makeTestVault(opts: TestVaultOptions = {}): TestVault {
   // What production hands a caller for this vault: its own ACL when it has one (override block,
   // the implicit `log.md` rule, the immutable raw folder), else the root ACL.
   const acl = overrides.get(id) ?? rootAcl;
+  // Production always resolves the vault's own ACL. Here a vault with nothing of its own leaves the
+  // resolver out, so a test can hand `ctx({ acl })` an ACL of its choosing and have it used.
+  const ownAcl =
+    overrideIds.length > 0 ||
+    wiki !== undefined ||
+    opts.protectSchemaFiles === true ||
+    aclCfg.rules.length > 0 ||
+    [aclCfg.readPaths, aclCfg.writePaths, aclCfg.deletePaths].some((p) => p !== undefined);
   const registry = new ToolRegistry({
     rootResolver: (vid) => vaultRegistry.resolve(vid).root,
     verifyElicit: elicitVerifier,
     folderPins: vaultRegistry.folderPins,
-    ...(overrides.size > 0 ? { aclResolver: (vid: string) => overrides.get(vid) ?? rootAcl } : {}),
+    ...(ownAcl ? { aclResolver: (vid: string) => overrides.get(vid) ?? rootAcl } : {}),
     ...(opts.conventions ? { conventions: conventionsChecker(vaultRegistry) } : {}),
     ...opts.registryOpts,
     ...(opts.maxResponseBytes !== undefined ? { maxResponseBytes: opts.maxResponseBytes } : {}),

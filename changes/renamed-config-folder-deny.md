@@ -1,0 +1,4 @@
+---
+type: Security
+---
+- **A renamed Obsidian config folder is denied like `.obsidian`.** The hard default-deny covered only the names `.obsidian`, `.git` and `.trash`. With a config folder set to another name, such as `.obsidian-work`, a caller with note scopes and no whitelist in the way could read or change its files, including plugin settings that hold API keys. Any top-level dot-folder that holds Obsidian settings or plugins is now denied for every tool and resource, whatever the whitelists say, and so is a folder in the vault that `.obsidian`, `.git`, `.trash` or a renamed config folder links to. The check reads the disk at request time, so it needs no configuration and no restart when a folder is added, and it covers vaults added with `add_vault`. If you use a renamed config folder, update, and consider replacing the keys stored in its plugin settings if untrusted clients could reach the vault. Cached search permissions are rebuilt once after the update.

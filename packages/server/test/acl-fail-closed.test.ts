@@ -18,9 +18,13 @@ describe("THE-268 default-deny + strictReadDefault", () => {
     expect(evaluatePathAcl(acl(), "delete", ".git/config").allowed).toBe(false);
   });
 
-  it("exempts the bookmark/workspace config files", () => {
-    expect(evaluatePathAcl(acl(), "read", ".obsidian/bookmarks.json").allowed).toBe(true);
-    expect(evaluatePathAcl(acl(), "write", ".obsidian/workspaces.json").allowed).toBe(true);
+  it("hard-denies the bookmark/workspace config files unless the tool that owns them asks", () => {
+    const evaluate = (path: string, grant?: "bookmarks" | "workspaces") =>
+      evaluatePathAcl(acl(), "write", path, [], path, grant).allowed;
+    expect(evaluate(".obsidian/bookmarks.json")).toBe(false);
+    expect(evaluate(".obsidian/workspaces.json")).toBe(false);
+    expect(evaluate(".obsidian/bookmarks.json", "bookmarks")).toBe(true);
+    expect(evaluate(".obsidian/workspaces.json", "bookmarks")).toBe(false);
   });
 
   it("does not deny .reliquary-tc (session traces live there)", () => {
