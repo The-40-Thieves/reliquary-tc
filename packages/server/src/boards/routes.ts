@@ -72,6 +72,8 @@ export async function namedBoards(req: Request): Promise<string[]> {
 /**
  * `host` for one request's caller: a send on a board where `mayWrite` is false gets the board's own
  * refusal for a missing edge. Every tool that writes goes through `send`, whatever the call's shape.
+ * `whoami` lists the agent's edges, so there it lists none: it must agree with what `send` decides,
+ * and `complete` is true because that is all of them.
  */
 function guardWrites(
   host: McpOptions["host"],
@@ -84,9 +86,17 @@ function guardWrites(
       if (typeof board !== "string" || mayWrite(board)) return host.send(agent, envelope);
       return { error: "no_edge", message: "this token may only read the board", status: 403 };
     },
-    inbox: (board, agent, limit) => host.inbox(board, agent, limit),
+    inbox: (board, agent, limit, wait) => host.inbox(board, agent, limit, wait),
     ack: (board, agent, epoch, through) => host.ack(board, agent, epoch, through),
     ready: (board, agent, limit) => host.ready(board, agent, limit),
+    getCard: (board, agent, card) => host.getCard(board, agent, card),
+    listCards: (board, agent, query) => host.listCards(board, agent, query),
+    async whoami(board, agent) {
+      const res = await host.whoami(board, agent);
+      // A refusal has no `ok`, and nothing to change.
+      if (mayWrite(board) || typeof res.ok !== "object" || res.ok === null) return res;
+      return { ...res, ok: { ...res.ok, edges: [], complete: true } };
+    },
     moved: (board) => host.moved?.(board),
     ...(host.anyMoved ? { anyMoved: () => host.anyMoved?.() ?? true } : {}),
     ...(host.telemetry ? { telemetry: host.telemetry } : {}),

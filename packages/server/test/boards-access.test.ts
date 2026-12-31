@@ -163,22 +163,17 @@ describe("board roles and edges", () => {
     });
   });
 
-  it("lets writers send to @board and message members, narrowed by board.to; readers get no rows", () => {
-    const rows = boardEdges(board, personas, aclFor);
-    expect(rows).toEqual(
-      expect.arrayContaining([
-        { subject: "codex@cave", action: "send:*", resource: "@board" },
-        { subject: "codex@cave", action: "send:message", resource: "claude@cave" },
-        { subject: "codex@cave", action: "send:message", resource: "watcher@cave" },
-        { subject: "claude@cave", action: "send:*", resource: "@board" },
-        { subject: "claude@cave", action: "send:message", resource: "codex@cave" },
-      ]),
-    );
-    expect(rows).not.toContainEqual(expect.objectContaining({ subject: "watcher@cave" }));
-    expect(rows).not.toContainEqual(
-      expect.objectContaining({ subject: "claude@cave", resource: "watcher@cave" }),
-    );
-    expect(rows.some((r) => r.subject === "far@cave" || r.resource === "far@cave")).toBe(false);
+  it("lets writers use @board, and message and name members, narrowed by board.to; readers get no rows", () => {
+    expect(boardEdges(board, personas, aclFor)).toEqual([
+      { subject: "codex@cave", action: "send:*", resource: "@board" },
+      { subject: "codex@cave", action: "send:message", resource: "claude@cave" },
+      { subject: "codex@cave", action: "send:card.notify", resource: "claude@cave" },
+      { subject: "codex@cave", action: "send:message", resource: "watcher@cave" },
+      { subject: "codex@cave", action: "send:card.notify", resource: "watcher@cave" },
+      { subject: "claude@cave", action: "send:*", resource: "@board" },
+      { subject: "claude@cave", action: "send:message", resource: "codex@cave" },
+      { subject: "claude@cave", action: "send:card.notify", resource: "codex@cave" },
+    ]);
   });
 });
 
@@ -349,19 +344,42 @@ describe("what one token may do over the board MCP endpoint", () => {
   const READ = ["read:notes"];
   const WRITE = ["read:notes", "write:notes"];
 
-  /** Tool calls as one request with a token verified as `id`: the status, each call's refusal code
-   *  (undefined when it was let through) and the kinds that reached the board. */
-  const calling = async (id: Partial<VerifiedIdentity>, ...calls: [string, object][]) => {
+  /** What the board's `whoami` knows of the agent: the edges of a persona that may write. */
+  const WHO = {
+    agent: "codex@cave",
+    board: BOARD,
+    inbox: { cursor: 3, waiting: 1 },
+    edges: [{ action: "send:*", resource: "@board" }],
+    complete: false,
+  };
+
+  /** Tool calls as one request with a token verified as `id`: the status, each call's output, the
+   *  kinds that reached the board, and the reads that did with their arguments. `whoami` is the
+   *  host's answer to that call. */
+  const exchange = async (
+    id: Partial<VerifiedIdentity>,
+    calls: [string, object][],
+    whoami: object = { ok: WHO },
+  ) => {
     const sent: unknown[] = [];
-    const ok = () => Promise.resolve({ ok: {} });
+    const asked: unknown[][] = [];
+    const read =
+      (name: string, answer: object = { ok: {} }) =>
+      (...args: unknown[]) => {
+        asked.push([name, ...args]);
+        return Promise.resolve(answer);
+      };
     const host = {
       send: (_agent: string, envelope: { kind?: unknown }) => {
         sent.push(envelope.kind);
         return Promise.resolve({ ok: { receipt: "{}" } });
       },
-      ready: ok,
-      inbox: ok,
-      ack: ok,
+      ready: read("ready"),
+      inbox: read("inbox"),
+      ack: read("ack"),
+      getCard: read("getCard"),
+      listCards: read("listCards"),
+      whoami: read("whoami", whoami),
     };
     const verified = { caller: "someone", scopes: new Set(), ...id } as VerifiedIdentity;
     const verifier: TokenVerifier = { verify: () => Promise.resolve(verified) };
@@ -389,10 +407,16 @@ describe("what one token may do over the board MCP endpoint", () => {
       }),
     );
     const body = (await res?.json()) as Reply | Reply[];
-    const refused = [body].flat().map((r) => r.result?.structuredContent?.error);
-    return { status: res?.status, refused, sent };
+    const out = [body].flat().map((r) => r.result?.structuredContent);
+    return { status: res?.status, out, sent, asked };
   };
   type Reply = { result?: { structuredContent?: { error?: string } } };
+
+  /** `exchange`, as each call's refusal code (undefined when it was let through). */
+  const calling = async (id: Partial<VerifiedIdentity>, ...calls: [string, object][]) => {
+    const { status, out, sent } = await exchange(id, calls);
+    return { status, refused: out.map((o) => o?.error), sent };
+  };
 
   const card = { board: BOARD, message_id: "m", card_id: "c", generation: 1 };
   const envelope = { board: BOARD, kind: "message" };
@@ -407,6 +431,9 @@ describe("what one token may do over the board MCP endpoint", () => {
     ["ready", { board: BOARD }],
     ["inbox", { board: BOARD }],
     ["ack", { board: BOARD, epoch: "e", through: 0 }],
+    ["get_card", { board: BOARD, card_id: "c" }],
+    ["list_cards", { board: BOARD }],
+    ["whoami", { board: BOARD }],
   ];
 
   it.each(writes)("refuses %s with an AS token narrowed to reading", async (name, args) => {
@@ -422,8 +449,47 @@ describe("what one token may do over the board MCP endpoint", () => {
 
   it("lets a token narrowed to reading read, and refuses only the write in a batch", async () => {
     const got = await calling({ ...as, scopes: new Set(READ) }, ...reads, ["claim", card]);
-    const refused = [undefined, undefined, undefined, "no_edge"];
+    const refused = [...reads.map(() => undefined), "no_edge"];
     expect(got).toEqual({ status: 200, refused, sent: [] });
+  });
+
+  it("hands every read to the board with all its arguments", async () => {
+    const page = { role: "owner", state: "submitted", after: "b", limit: 5 };
+    const { asked } = await exchange({ ...as, scopes: new Set(READ) }, [
+      ["ready", { board: BOARD, limit: 2 }],
+      ["inbox", { board: BOARD, limit: 3, wait_ms: 40, seen: 7 }],
+      ["ack", { board: BOARD, epoch: "e", through: 4 }],
+      ["get_card", { board: BOARD, card_id: "c" }],
+      ["list_cards", { board: BOARD, ...page }],
+      ["whoami", { board: BOARD }],
+    ]);
+    const wait = expect.objectContaining({ ms: 40, seen: 7, signal: expect.any(AbortSignal) });
+    expect(asked).toEqual([
+      ["ready", BOARD, "codex@cave", 2],
+      ["inbox", BOARD, "codex@cave", 3, wait],
+      ["ack", BOARD, "codex@cave", "e", 4],
+      ["getCard", BOARD, "codex@cave", "c"],
+      ["listCards", BOARD, "codex@cave", page],
+      ["whoami", BOARD, "codex@cave"],
+    ]);
+  });
+
+  it("lists no edges in whoami for a token narrowed to reading, and leaves the rest", async () => {
+    const who: [string, object][] = [["whoami", { board: BOARD }]];
+    const reader = await exchange({ ...as, scopes: new Set(READ) }, who);
+    expect(reader.out).toEqual([{ ...WHO, edges: [], complete: true }]);
+    const writer = await exchange({ ...as, scopes: new Set(WRITE) }, who);
+    expect(writer.out).toEqual([WHO]);
+  });
+
+  it("passes on a refusal of whoami as it is", async () => {
+    const limited = { error: "rate_limited", message: "slow down" };
+    const got = await exchange({ ...as, scopes: new Set(READ) }, [["whoami", { board: BOARD }]], {
+      ...limited,
+      status: 429,
+    });
+    expect(got.out).toEqual([expect.objectContaining(limited)]);
+    expect(got.out[0]).not.toHaveProperty("edges");
   });
 
   it("lets every write through for an AS token that kept the write scope", async () => {

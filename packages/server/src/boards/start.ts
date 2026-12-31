@@ -4,8 +4,9 @@
 // config instead.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import type { Tracer } from "@opentelemetry/api";
 import type { Policy } from "@the-40-thieves/caravanserai-core/board";
-import { standalonePolicy } from "@the-40-thieves/caravanserai-standalone/policy";
+import { SENT_KINDS, standalonePolicy } from "@the-40-thieves/caravanserai-standalone/policy";
 import type { ServerConfig } from "@the-40-thieves/reliquary-tc-shared";
 import type { FolderAcl } from "../acl";
 import { boardApprovalGate } from "../auth/board-approvals";
@@ -14,7 +15,7 @@ import { authKeysDir, BOARD_KEY_FILE_PREFIX } from "../auth/registry-markers";
 import { boardsResource } from "../auth/resource-set";
 import type { TokenVerifier } from "../auth/verifier";
 import type { Database } from "../db/types";
-import { type BoardAccess, boardEdges, personaBoardAccess } from "./access";
+import { type BoardAccess, boardEdges, type HostedBoard, personaBoardAccess } from "./access";
 import type { Host } from "./board-package.js";
 import { boardRoutes } from "./routes";
 
@@ -37,6 +38,8 @@ export interface OpenBoardHostOptions {
   access: BoardAccess;
   locator: (board: string) => string;
   keys?: BoardKeyStore;
+  /** Traces board tool calls and writes. Unset: the board package looks for a global one. */
+  tracer?: Tracer | undefined;
   onError?: (error: unknown, during: string) => void;
 }
 
@@ -56,6 +59,7 @@ export async function openBoardHost(o: OpenBoardHostOptions): Promise<StartedBoa
     locator: o.locator,
     onError: (error, context) => o.onError?.(error, `board ${context.board}: ${context.during}`),
     warn: (message, context) => o.onError?.(new Error(message), `board ${context.board}`),
+    ...(o.tracer ? { tracer: o.tracer } : {}),
   });
   const wake = wakeHandler({
     host,
@@ -72,7 +76,9 @@ export async function openBoardHost(o: OpenBoardHostOptions): Promise<StartedBoa
       host,
       access: o.access,
       locator: o.locator,
-      home: homeHandler(host),
+      home: homeHandler(host, {
+        onError: (error, board) => o.onError?.(error, `home ${board}`),
+      }),
       wake: wake.fetch,
       ...(o.onError ? { onError: o.onError } : {}),
     }),
@@ -89,7 +95,24 @@ export interface StartBoardsOptions {
   /** auth.db, where held writes and their decisions live. */
   authDb: Database;
   aclFor: (vault: string) => FolderAcl | undefined;
+  tracer?: Tracer | undefined;
   onError?: (error: unknown, during: string) => void;
+}
+
+/**
+ * Refuse an `approval` entry that is no kind an agent sends: it would hold nothing. The kinds are
+ * the board package's, which the shared config schema does not import.
+ */
+function checkApprovalKinds(hosted: readonly HostedBoard[]): void {
+  const known = new Set<string>(SENT_KINDS);
+  for (const { id, approval } of hosted) {
+    const unknown = approval.filter((kind) => !known.has(kind));
+    if (unknown.length === 0) continue;
+    const named = unknown.map((kind) => JSON.stringify(kind)).join(", ");
+    throw new Error(
+      `board ${id}: approval names ${named}, which no agent sends; the kinds it may hold are ${SENT_KINDS.join(", ")}`,
+    );
+  }
 }
 
 /**
@@ -112,6 +135,7 @@ export async function startBoards(o: StartBoardsOptions): Promise<StartedBoards>
       `boards need an auth.resource with a path (for example https://host/mcp), so board tokens can be bound to {auth.resource}/boards`,
     );
   }
+  checkApprovalKinds(boards.hosted);
   const origin = new URL(resource).origin;
   const hosted = new Map(boards.hosted.map((b) => [b.id, b]));
   const gate = boardApprovalGate(o.authDb, {
@@ -143,6 +167,7 @@ export async function startBoards(o: StartBoardsOptions): Promise<StartedBoards>
     access: personaBoardAccess(o.verifier, o.config.personas, boards.hosted, o.aclFor),
     locator: (board) => `${origin}/boards/${board}`,
     keys: boardKeyStore(keysDir),
+    tracer: o.tracer,
     ...(o.onError ? { onError: o.onError } : {}),
   });
   try {

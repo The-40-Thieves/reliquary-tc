@@ -87,8 +87,9 @@ export function boardRole(
 
 /**
  * The edge rows for one board (design 0004 section 4). A writer may send every card kind to
- * `@board` and may message every other agent on the board, or only those its `board.to` names.
- * A reader gets no rows. Anything no row allows is denied by the standalone evaluator.
+ * `@board`, and may message every other agent on the board and name it on a card (as owner,
+ * reviewer or the target of a handoff), or only those its `board.to` names. A reader gets no rows.
+ * Anything no row allows is denied by the standalone evaluator.
  */
 export function boardEdges(
   board: HostedBoard,
@@ -106,7 +107,10 @@ export function boardEdges(
     rows.push({ subject: agent, action: "send:*", resource: "@board" });
     const reach = persona.board?.to ?? agents;
     for (const other of reach) {
-      if (other !== agent) rows.push({ subject: agent, action: "send:message", resource: other });
+      if (other === agent) continue;
+      // Naming an agent on a card delivers to it, so it needs the same permission as a message.
+      for (const action of ["send:message", "send:card.notify"])
+        rows.push({ subject: agent, action, resource: other });
     }
   }
   return rows;

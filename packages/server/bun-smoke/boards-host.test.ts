@@ -8,10 +8,15 @@
 // another vault.
 
 import { Database } from "bun:sqlite";
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import {
+  InMemorySpanExporter,
+  SimpleSpanProcessor,
+  TracerProvider,
+} from "@opentelemetry/sdk-trace";
 import { runConformance } from "@the-40-thieves/caravanserai-conformance";
 import {
   type BoardHandle,
@@ -31,7 +36,7 @@ import {
   token,
 } from "@the-40-thieves/caravanserai-conformance/policy";
 import type { Policy } from "@the-40-thieves/caravanserai-core/board";
-import { standalonePolicy } from "@the-40-thieves/caravanserai-standalone/policy";
+import { SENT_KINDS, standalonePolicy } from "@the-40-thieves/caravanserai-standalone/policy";
 import { ServerConfigSchema } from "@the-40-thieves/reliquary-tc-shared";
 import { SignJWT } from "jose";
 import { FolderAcl } from "../src/acl";
@@ -235,6 +240,67 @@ describe("conformance: boards mounted in reliquary-tc", () => {
   runConformance(() => driver);
 });
 
+/** What startBoards needs of a server configured to host one board of the vault "team". */
+async function hosting(cacheDir: string, board: { id: string; approval?: string[] }) {
+  const resource = "https://boards.test/mcp";
+  const config = ServerConfigSchema.parse({
+    cacheDir,
+    vaults: [{ id: "team", path: "/tmp/team" }],
+    auth: { mode: "jwt", jwtSecret: "s".repeat(48), resource },
+    boards: { hosted: [{ vault: "team", folder: "coord", ...board }] },
+  });
+  const audience = boardsResource(resource);
+  const verifier = buildJwtVerifier({ ...config.auth, audience, resource: audience });
+  if (verifier === null) throw new Error("no verifier");
+  const authDb = await openDatabase(":memory:");
+  provisionAuthDb(authDb);
+  return { config, verifier, authDb, aclFor: () => undefined };
+}
+
+describe("starting the configured boards", () => {
+  const id = "01J0000000000000000000000D";
+  let cacheDir = "";
+  beforeEach(() => {
+    cacheDir = mkdtempSync(join(tmpdir(), "reliquary-boards-start-"));
+  });
+  afterEach(() => {
+    rmSync(cacheDir, { recursive: true, force: true });
+  });
+
+  // `card.expire` is the board's own and `card.notify` only an edge: neither is ever sent.
+  test.each(["mesage", "card.expire", "card.notify", "*"])(
+    "refuses the approval kind %s, and names the board and the kinds there are",
+    async (kind) => {
+      const options = await hosting(cacheDir, { id, approval: ["message", kind] });
+      const refused = await startBoards(options).then(
+        (started) => started.close().then(() => "started"),
+        String,
+      );
+      expect(refused).toContain(`board ${id}: approval names ${JSON.stringify(kind)},`);
+      expect(refused).toEndWith(SENT_KINDS.join(", "));
+      expect(readdirSync(cacheDir)).toEqual([]);
+    },
+  );
+
+  test("takes every kind an agent sends, and traces with the server's tracer", async () => {
+    const exporter = new InMemorySpanExporter();
+    const provider = new TracerProvider({
+      spanProcessors: [new SimpleSpanProcessor({ exporter })],
+    });
+    const options = await hosting(cacheDir, { id, approval: [...SENT_KINDS] });
+    const started = await startBoards({ ...options, tracer: provider.getTracer("test") });
+    try {
+      expect(started.host.has(id)).toBe(true);
+      const envelope = { v: 1, board: id, message_id: "m", recipient: "@board" };
+      await started.host.send("codex@cave", envelope);
+      expect(exporter.getFinishedSpans().map((s) => s.name)).toContain("caravanserai.board.send");
+    } finally {
+      await started.close();
+      await provider.shutdown();
+    }
+  });
+});
+
 describe("a configured board whose import is not finished", () => {
   const id = "01J0000000000000000000000B";
   const locator = `https://boards.test/boards/${id}`;
@@ -267,18 +333,7 @@ describe("a configured board whose import is not finished", () => {
     const cacheDir = temp();
     const dir = join(cacheDir, "boards");
     const keysDir = authKeysDir(cacheDir);
-    const resource = "https://boards.test/mcp";
-    const config = ServerConfigSchema.parse({
-      cacheDir,
-      vaults: [{ id: "team", path: "/tmp/team" }],
-      auth: { mode: "jwt", jwtSecret: "s".repeat(48), resource },
-      boards: { hosted: [{ id, vault: "team", folder: "coord" }] },
-    });
-    const audience = boardsResource(resource);
-    const verifier = buildJwtVerifier({ ...config.auth, audience, resource: audience });
-    if (verifier === null) throw new Error("no verifier");
-    const authDb = await openDatabase(":memory:");
-    provisionAuthDb(authDb);
+    const options = await hosting(cacheDir, { id });
 
     const fromKeys = join(temp(), "auth-keys");
     const from = await open("a.test", temp(), fromKeys);
@@ -301,10 +356,7 @@ describe("a configured board whose import is not finished", () => {
     const start = () => {
       unfinished.length = 0;
       return startBoards({
-        config,
-        verifier,
-        authDb,
-        aclFor: () => undefined,
+        ...options,
         onError: (error) => {
           if (String(error).includes("import of this board is not finished"))
             unfinished.push(String(error));
@@ -378,6 +430,12 @@ describe("persona access over /boards", () => {
         vaults: ["team", "other"],
         scopes: ["read:notes", "write:notes"],
         agent: "both@cave",
+      },
+      narrow: {
+        vaults: ["team"],
+        scopes: ["read:notes", "write:notes"],
+        agent: "narrow@cave",
+        board: { to: ["codex@cave"] },
       },
     },
     boards: {
@@ -463,23 +521,63 @@ describe("persona access over /boards", () => {
     expect((await ready(await jwt({ scope: "read:notes" }))).status).toBe(401);
   });
 
+  /** The arguments of a `send` that creates card `01J000000000000000000001${n}`. */
+  const create = (n: string, payload: Record<string, unknown> = {}) => ({
+    envelope: {
+      v: 1,
+      board,
+      message_id: `01J000000000000000000000${n}`,
+      recipient: "@board",
+      kind: "card.create",
+      card: { id: `01J000000000000000000001${n}` },
+      payload: { title: n, ...payload },
+    },
+  });
+
+  test("a writer names the agents it may message on a card, and no other", async () => {
+    if (at === undefined) throw new Error("not started");
+    const url = new URL(`${at.origin}${BOARD_MCP_PATH}`);
+    const writer = await mcpAgent(url, await jwt({ persona: "writer" }));
+    const narrow = await mcpAgent(url, await jwt({ persona: "narrow" }));
+    const refused = { error: true, out: { error: "no_edge" } };
+    try {
+      const reviewed = create("1A", { reviewer: "both@cave" });
+      expect(await writer.call("send", reviewed)).toMatchObject({ error: false });
+      const handoff = {
+        ...reviewed.envelope,
+        message_id: "01J0000000000000000000002A",
+        kind: "card.handoff",
+        card: { ...reviewed.envelope.card, generation: 1 },
+        payload: { to: "narrow@cave" },
+      };
+      expect(await writer.call("send", { envelope: handoff })).toMatchObject({ error: false });
+      // `board.to` of the persona "narrow" names codex@cave only.
+      const inside = create("1B", { reviewer: "codex@cave" });
+      expect(await narrow.call("send", inside)).toMatchObject({ error: false });
+      const outside = create("1C", { reviewer: "both@cave" });
+      expect(await narrow.call("send", outside)).toMatchObject(refused);
+      expect(await narrow.call("whoami", { board })).toMatchObject({
+        out: {
+          edges: [
+            { action: "send:*", resource: "@board" },
+            { action: "send:card.notify", resource: "codex@cave" },
+            { action: "send:message", resource: "codex@cave" },
+          ],
+          complete: true,
+        },
+      });
+    } finally {
+      await writer.close();
+      await narrow.close();
+    }
+  });
+
   test("an AS token narrowed to reading reads the board but creates no card", async () => {
     if (at === undefined) throw new Error("not started");
     const url = new URL(`${at.origin}${BOARD_MCP_PATH}`);
     const as = { sub: AS, persona: "writer", vault: "team" };
     const reader = await mcpAgent(url, await jwt({ ...as, scope: "read:notes" }));
     const writer = await mcpAgent(url, await jwt({ ...as, scope: "read:notes write:notes" }));
-    const create = (n: string) => ({
-      envelope: {
-        v: 1,
-        board,
-        message_id: `01J000000000000000000000${n}`,
-        recipient: "@board",
-        kind: "card.create",
-        card: { id: `01J000000000000000000001${n}` },
-        payload: { title: n },
-      },
-    });
     const cards = async () => JSON.stringify((await reader.call("ready", { board })).out);
     try {
       const refused = await reader.call("send", create("0A"));
@@ -488,6 +586,16 @@ describe("persona access over /boards", () => {
       // The same call with the write scope kept is what the refusal took away.
       expect(await writer.call("send", create("0B"))).toMatchObject({ error: false });
       expect(await cards()).toContain("0000010B");
+      // whoami agrees with those two answers, and the other reads are the agent's.
+      const readerIs = await reader.call("whoami", { board });
+      expect(readerIs).toMatchObject({ out: { agent: "codex@cave", edges: [], complete: true } });
+      const writerIs = await writer.call("whoami", { board });
+      const toBoard = { action: "send:*", resource: "@board" };
+      expect(writerIs.out).toMatchObject({ edges: expect.arrayContaining([toBoard]) });
+      const card_id = create("0B").envelope.card.id;
+      const got = await reader.call("get_card", { board, card_id });
+      expect(got).toMatchObject({ error: false, out: { id: card_id } });
+      expect(JSON.stringify((await reader.call("list_cards", { board })).out)).toContain(card_id);
     } finally {
       await reader.close();
       await writer.close();
