@@ -79,6 +79,15 @@ function changed(members: Record<string, unknown>, seed = SEED) {
   return signedReceipt({ ...rest, ...members }, seed);
 }
 
+/** With `last` stored as the last receipt, the reader gives its hash at that seq, and no head. */
+async function refusesLast({ body, hash }: { body: string; hash: string }, why: string) {
+  const { path, writer } = await board();
+  writer.prepare("UPDATE receipts SET body = ?, hash = ? WHERE seq = 3").run(body, hash);
+  const receipts = await reader(path);
+  expect(receipts.recordAt(3)).toEqual({ hash });
+  expect(() => receipts.head(KEY)).toThrow(why);
+}
+
 /** The same members and values, written in the opposite order. */
 const otherOrder = (body: string) =>
   JSON.stringify(Object.fromEntries(Object.entries(JSON.parse(body)).reverse()));
@@ -116,12 +125,7 @@ describe("reading a board's receipts", () => {
     ["another board", { board: OTHER_BOARD }],
     ["another seq", { seq: 2 }],
   ])("gives no head when the last receipt names %s", async (_what, members) => {
-    const { path, writer } = await board();
-    const { body, hash } = changed(members);
-    writer.prepare("UPDATE receipts SET body = ?, hash = ? WHERE seq = 3").run(body, hash);
-    const receipts = await reader(path);
-    expect(receipts.recordAt(3)).toEqual({ hash });
-    expect(() => receipts.head(KEY)).toThrow(NOT_RECORDED);
+    await refusesLast(changed(members), NOT_RECORDED);
   });
 
   const other = randomSeed();
@@ -135,12 +139,8 @@ describe("reading a board's receipts", () => {
       "has the signature of other text",
       { ...changed(carol), body: canonicalJson({ ...carol, sig }) },
     ],
-  ])("gives no head when the last receipt %s", async (_what, { body, hash }) => {
-    const { path, writer } = await board();
-    writer.prepare("UPDATE receipts SET body = ?, hash = ? WHERE seq = 3").run(body, hash);
-    const receipts = await reader(path);
-    expect(receipts.recordAt(3)).toEqual({ hash });
-    expect(() => receipts.head(KEY)).toThrow(NOT_SIGNED);
+  ])("gives no head when the last receipt %s", async (_what, last) => {
+    await refusesLast(last, NOT_SIGNED);
   });
 
   it("takes the newest receipt by number", async () => {
@@ -170,14 +170,10 @@ describe("reading a board's receipts", () => {
     ["is the receipt in another member order", otherOrder(BODIES[2])],
     ["is nested too deeply to read", "[".repeat(200_000) + "]".repeat(200_000)],
   ])("reads a body that %s as changed, not as missing", async (_what, body) => {
-    const { path, writer } = await board();
     // The hash column agrees with the text, so only the text itself can rule out a head.
     const hash = `sha256:${sha256Hex(body)}`;
-    writer.prepare("UPDATE receipts SET body = ?, hash = ? WHERE seq = 3").run(body, hash);
-    const receipts = await reader(path);
     expect(hash).not.toBe(HASHES[2]);
-    expect(receipts.recordAt(3)).toEqual({ hash });
-    expect(() => receipts.head(KEY)).toThrow(NOT_RECORDED);
+    await refusesLast({ body, hash }, NOT_RECORDED);
   });
 
   it("gives no head for a board with no receipts", async () => {
