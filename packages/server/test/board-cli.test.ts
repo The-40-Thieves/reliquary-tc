@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import {
   BOARD_DECISION_TTL_MS,
+  BOARD_HOLD_TTL_MS,
   boardApprovalGate,
   boardEnvelopeRef,
 } from "../src/auth/board-approvals";
@@ -230,16 +231,24 @@ describe("reliquary-tc board", () => {
     );
   });
 
-  it("says that a write whose decision expired unused waits for a new one", async () => {
+  it("says that a decision expired unused, while the write waits for a new one and after", async () => {
     const d = deployment();
     const ref = boardEnvelopeRef(envelope);
-    await withGate(d.cacheDir, (gate) => gate(envelope));
+    await withGate(d.cacheDir, (gate) => {
+      gate(envelope);
+      gate({ ...envelope, message_id: "undecided" });
+    });
     await board({ kind: "board", sub: "approve", ref, configPath: d.configPath });
-    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + BOARD_DECISION_TTL_MS });
+    const decided = Date.now();
+    vi.useFakeTimers({ toFake: ["Date"], now: decided + BOARD_DECISION_TTL_MS });
     try {
       expect(await holds(d.configPath)).toMatch(
-        / {2}pending again: approved \S+Z, expired unused\nwaiting: 1 from alice on board \w+\n$/,
+        / {2}pending again: approved \S+Z, expired unused\n/,
       );
+      vi.setSystemTime(decided + BOARD_HOLD_TTL_MS);
+      const all = await holds(d.configPath, { all: true });
+      expect(all).toMatch(/\(m1\) .+Z {2}approved \S+Z, expired unused\n/);
+      expect(all).toMatch(/\(undecided\) .+Z {2}expired\n/);
     } finally {
       vi.useRealTimers();
     }

@@ -3,7 +3,12 @@
 // commits once. Anything without that operator's session (an agent's bearer token included) gets
 // 404 and decides nothing.
 import { afterEach, describe, expect, it } from "vitest";
-import { boardApprovalGate, decideBoardHold, listBoardHolds } from "../src/auth/board-approvals";
+import {
+  BOARD_DECISION_TTL_MS,
+  boardApprovalGate,
+  decideBoardHold,
+  listBoardHolds,
+} from "../src/auth/board-approvals";
 import { PendingReviewStore } from "../src/auth/review-pending";
 import { provisionAuthDb, provisionCacheDb } from "../src/db/provision";
 import { openMemoryDb } from "./helpers";
@@ -175,6 +180,23 @@ describe("/oauth/review/board", () => {
 
     expect(f.gate(envelope)).toEqual({ approval: "allow" });
     expect(await list()).toContain(`<li>alice on board ${envelope.board}: 1</li>`);
+  });
+
+  it.each([
+    ["allow", "Approved"],
+    ["deny", "Declined"],
+  ] as const)("says that an earlier decision (%s) expired unused", async (decision, word) => {
+    const f = await composition();
+    const t = Date.now() - BOARD_DECISION_TTL_MS;
+    decideBoardHold(f.holds, f.ref, decision, { by: "root", how: "cli", now: () => t });
+    const said = new RegExp(
+      `${word} <time [^>]+>[^<]+</time>, but the sender did not send it again within 24 hours\\. It waits for a new decision\\.`,
+    );
+    expect(await (await inbox(f)).text()).toMatch(said);
+    // It still opens, and can be decided again.
+    const html = await present(f);
+    expect(html).toMatch(said);
+    expect((await decide(f, html, "approve")("options", {})).status).toBe(200);
   });
 
   it("walks a list of more than eight pages within a minute", async () => {

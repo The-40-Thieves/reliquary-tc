@@ -43,18 +43,27 @@ export interface BoardHoldInbox {
   continued: boolean;
 }
 
+const decided = (hold: BoardHold) =>
+  `${hold.decision === "allow" ? "Approved" : "Declined"} ${utcTimeTag(hold.decidedAt ?? 0)}`;
+
+/** Of a hold that waits for a decision: what became of the one it had, if any. */
+const unused = (hold: BoardHold) =>
+  hold.decision === null
+    ? ""
+    : `<p>${decided(hold)}, but the sender did not send it again within 24 hours. It waits for a new decision.</p>`;
+
 function inboxItem({ hold, csrf }: BoardHoldInboxItem): string {
   const held = `Held ${utcTimeTag(hold.heldAt)}.`;
   if (csrf === undefined) {
     const at = hold.decidedAt ?? 0;
     return `<li><p>${summary(hold)}</p>
-<p>${held} ${hold.decision === "allow" ? "Approved" : "Declined"} ${utcTimeTag(at)}. Waits until ${utcTimeTag(at + BOARD_DECISION_TTL_MS)} for the sender to send it again.</p></li>`;
+<p>${held} ${decided(hold)}. Waits until ${utcTimeTag(at + BOARD_DECISION_TTL_MS)} for the sender to send it again.</p></li>`;
   }
   return `<li><form method="post" action="${BOARD_REVIEW_BASE}/present">
 <input type="hidden" name="ref" value="${escapeHtml(hold.ref)}">
 <input type="hidden" name="csrf" value="${escapeHtml(csrf)}">
 <button type="submit">Review ${summary(hold)}</button>
-</form><p>${held}</p></li>`;
+</form><p>${held}</p>${unused(hold)}</li>`;
 }
 
 /** One page of waiting holds, oldest first. Opening one decides nothing. */
@@ -113,7 +122,7 @@ export function renderBoardHoldDecisionPage(
 <dt>Message id</dt><dd>${visibleText(hold.messageId)}</dd>
 <dt>Held</dt><dd>${utcTimeTag(hold.heldAt)}</dd>
 <dt>Reference</dt><dd>${visibleText(hold.ref)}</dd></dl>
-<section><h2 id="envelope">Envelope</h2>
+${unused(hold)}<section><h2 id="envelope">Envelope</h2>
 <p>Backslashes and invisible controls are displayed as escapes. Approval covers exactly these bytes; a changed envelope is held again.</p>
 ${envelopeText(hold)}</section>
 ${decision}`,

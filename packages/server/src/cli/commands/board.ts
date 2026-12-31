@@ -53,8 +53,9 @@ function stateOf(h: BoardHold, now: number): string {
   if (h.consumedAt !== null) return `${decided}, used ${iso(h.consumedAt)}`;
   if (liveDecision(h, now))
     return `${decided}, waits for a retry until ${iso((h.decidedAt ?? 0) + BOARD_DECISION_TTL_MS)}`;
-  if ((h.decidedAt ?? h.heldAt) + BOARD_HOLD_TTL_MS <= now) return "expired";
-  return h.decision === null ? "pending" : `pending again: ${decided}, expired unused`;
+  const expired = (h.decidedAt ?? h.heldAt) + BOARD_HOLD_TTL_MS <= now;
+  if (h.decision === null) return expired ? "expired" : "pending";
+  return `${expired ? "" : "pending again: "}${decided}, expired unused`;
 }
 
 function printHolds(holds: BoardHold[], counts: BoardHoldCount[], now: number): void {
