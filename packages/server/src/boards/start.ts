@@ -18,7 +18,7 @@ import type { TokenVerifier } from "../auth/verifier";
 import type { Database } from "../db/types";
 import { type BoardAccess, boardEdges, type HostedBoard, personaBoardAccess } from "./access";
 import type { Host } from "./board-package.js";
-import { boardsDir } from "./paths";
+import { type BoardsFetch, boardsDir } from "./paths";
 import { boardRoutes } from "./routes";
 import { standingMemberAt } from "./standing";
 
@@ -27,8 +27,7 @@ export const onBun = (): boolean => typeof (globalThis as { Bun?: unknown }).Bun
 
 /** A started board host and the `/boards/*` handlers in front of it. */
 export interface StartedBoards {
-  /** The `/boards/*` fetch handler; `server` is Bun's, for the wake stream's upgrade. Null once upgraded. */
-  fetch: (req: Request, server?: unknown) => Promise<Response | null>;
+  fetch: BoardsFetch;
   /** Bun.serve's `websocket` option, for the wake stream. */
   websocket: unknown;
   /** Answer every inbox call that waits, hold none from here on, and wait until no board request
@@ -88,8 +87,8 @@ export async function openBoardHost(o: OpenBoardHostOptions): Promise<StartedBoa
   /** The requests that run. An upgraded wake stream is none: its request ends with the upgrade. */
   const running = new Set<Promise<unknown>>();
   return {
-    fetch(req, server) {
-      const answer = routes(req, server);
+    fetch(...args) {
+      const answer = routes(...args);
       running.add(answer);
       const over = () => running.delete(answer);
       answer.then(over, over);

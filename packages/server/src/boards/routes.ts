@@ -9,8 +9,9 @@
 import { type A2aOptions, a2aHandler } from "@the-40-thieves/caravanserai-core/a2a";
 import { type McpOptions, mcpHandler } from "@the-40-thieves/caravanserai-core/mcp";
 import { envelopeBoard } from "@the-40-thieves/caravanserai-core/tools";
+import { bearer } from "../transports/http-auth";
 import { type BoardAccess, type BoardCaller, memberAt } from "./access";
-import { BOARD_MCP_PATH } from "./paths";
+import { BOARD_A2A_PATH, BOARD_MCP_PATH, type BoardsFetch, type ReadBody } from "./paths";
 import { standingMemberAt } from "./standing";
 
 /** A fetch handler that answers its own paths and resolves to undefined for any other. */
@@ -68,19 +69,66 @@ function guardWrites(
   };
 }
 
+const notFound = () => Response.json({ error: "not_found" }, { status: 404 });
+
+/** `req` without its body: all the board package needs to refuse a caller. */
+function bodiless(req: Request): Request {
+  const headers = new Headers(req.headers);
+  headers.delete("content-length");
+  return new Request(req.url, { method: req.method, headers, signal: req.signal });
+}
+
+/**
+ * Checks the token of a POST before its body is read, and reads the body only when the token is good.
+ * The board package checks the token too: `authenticate` gives it the first answer, and asks anew
+ * after that.
+ */
+async function admit<T>(
+  req: Request,
+  readBody: ReadBody,
+  check: (token: string) => Promise<T | undefined>,
+): Promise<{ req: Request; authenticate: typeof check } | Response> {
+  const token = req.method === "POST" ? bearer(req.headers.get("authorization") ?? "") : null;
+  if (token === null) return { req: bodiless(req), authenticate: check };
+  const first = check(token);
+  let given = false;
+  const authenticate = (again: string) => {
+    if (given) return check(again);
+    given = true;
+    return first;
+  };
+  // A check that fails is the board package's to answer.
+  const good = await first.then(Boolean, () => false);
+  if (!good) return { req: bodiless(req), authenticate };
+  const read = await readBody(req);
+  return read instanceof Response ? read : { req: read, authenticate };
+}
+
 /** The `/boards/*` fetch handler. Resolves to null once a wake request is upgraded. */
-export function boardRoutes(
-  o: BoardRoutesOptions,
-): (req: Request, server?: unknown) => Promise<Response | null> {
-  const a2a = a2aHandler({
-    host: o.host,
-    locator: o.locator,
-    onError: (error, during) => o.onError?.(error, `a2a ${during}`),
-    authenticate: (token, board) => memberAt(o.access, token, board, "home"),
-  });
-  const mcp = (req: Request, board: string) => {
+export function boardRoutes(o: BoardRoutesOptions): BoardsFetch {
+  const a2aWith = (authenticate: A2aOptions["authenticate"]) =>
+    a2aHandler({
+      host: o.host,
+      locator: o.locator,
+      onError: (error, during) => o.onError?.(error, `a2a ${during}`),
+      authenticate,
+    });
+  const asHome = (token: string, board: string) => memberAt(o.access, token, board, "home");
+  const card = a2aWith(asHome);
+  const a2a = async (req: Request, board: string, readBody: ReadBody) => {
+    const admitted = await admit(req, readBody, (token) => asHome(token, board));
+    return admitted instanceof Response ? admitted : a2aWith(admitted.authenticate)(admitted.req);
+  };
+  const mcp = async (request: Request, board: string, readBody: ReadBody) => {
     // Of this one request. The core checks the token again after an inbox call that waited.
     let who: BoardCaller | undefined;
+    const admitted = await admit(request, readBody, async (token) => {
+      const caller = await standingMemberAt(o.access, token, board, "mcp");
+      who = caller;
+      return caller;
+    });
+    if (admitted instanceof Response) return admitted;
+    const { req, authenticate } = admitted;
     // The mount has applied this server's Origin rule, and the board package has another one.
     const headers = new Headers(req.headers);
     headers.delete("origin");
@@ -89,22 +137,21 @@ export function boardRoutes(
       board,
       ...(o.mcpResource ? { resource: o.mcpResource(board) } : {}),
       onError: (error, during) => o.onError?.(error, `mcp ${during}`),
-      async authenticate(token, on) {
-        const caller = await standingMemberAt(o.access, token, on, "mcp");
-        who = caller;
-        return caller;
-      },
+      authenticate,
     })(new Request(req, { headers }));
   };
-  return async (req, server) => {
-    const board = BOARD_MCP_PATH.exec(new URL(req.url).pathname)?.[1];
-    if (board !== undefined) return mcp(req, board);
+  return async (req, server, readBody = (whole) => Promise.resolve(whole)) => {
+    const { pathname } = new URL(req.url);
+    const onMcp = BOARD_MCP_PATH.exec(pathname)?.[1];
+    if (onMcp !== undefined) return mcp(req, onMcp, readBody);
+    const onA2a = BOARD_A2A_PATH.exec(pathname)?.[1];
+    if (onA2a !== undefined) return (await a2a(req, onA2a, readBody)) ?? notFound();
     const home = await o.home(req);
     if (home !== undefined) return home;
     if (o.wake !== undefined && server !== undefined) {
       const woken = await o.wake(req, server);
       if (woken !== undefined) return woken;
     }
-    return (await a2a(req)) ?? Response.json({ error: "not_found" }, { status: 404 });
+    return (await card(req)) ?? notFound();
   };
 }

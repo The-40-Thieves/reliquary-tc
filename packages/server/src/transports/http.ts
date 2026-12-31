@@ -33,6 +33,7 @@ import {
 import type { AuthRegistry } from "../auth/registry";
 import { httpServerSecret, serverSecret } from "../auth/server-secret";
 import type { TokenVerifier } from "../auth/verifier";
+import type { BoardsFetch } from "../boards/paths";
 import type { Database } from "../db/types";
 import { createStdioElicitCodec, getDefaultElicitTtlSeconds } from "../elicit";
 import { createServerElicitCodec } from "../elicit-request-state";
@@ -151,7 +152,7 @@ export interface HttpAppOptions {
     /** The scopes a board's metadata lists, and the personas that may use it: `boardSignIn`. */
     scopes: (id: string) => readonly string[];
     personasAt: PersonasAt;
-    fetch: (req: Request, server?: unknown) => Promise<Response | null>;
+    fetch: BoardsFetch;
     /** Bun.serve's `websocket` option, for the boards' wake stream. */
     websocket?: unknown;
   };

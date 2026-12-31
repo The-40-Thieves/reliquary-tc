@@ -241,12 +241,9 @@ that is long enough.
 
 ### Request bodies
 
-| Request | Largest body | Time to send it |
-|---|---|---|
-| Without a bearer token | 512 KiB | 10 seconds |
-| With a bearer token | 4 MiB | 30 seconds |
-
-A larger body gets 413, a slower one 408, and the connection is closed.
+The server checks the token first. It answers a request without a good token without reading its
+body. With a good one the body may be up to 4 MiB and may take 30 seconds to arrive. A larger body
+gets 413, a slower one 408, and the connection is closed.
 
 ### Web pages
 
