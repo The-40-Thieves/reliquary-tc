@@ -10,6 +10,7 @@
 import { Database } from "bun:sqlite";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { type AddressInfo, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -40,9 +41,11 @@ import { SENT_KINDS, standalonePolicy } from "@the-40-thieves/caravanserai-stand
 import { ServerConfigSchema } from "@the-40-thieves/reliquary-tc-shared";
 import { SignJWT } from "jose";
 import { FolderAcl } from "../src/acl";
+import { claimOperator } from "../src/auth/as-operator-store";
 import { BOARD_KEY_FILE_PREFIX, boardKeyStore } from "../src/auth/board-keys";
 import { buildBoardsVerifier } from "../src/auth/jwt-boot";
 import { ensureKeysDir } from "../src/auth/key-files";
+import { openOauthDb } from "../src/auth/oauth-db";
 import { authKeysDir } from "../src/auth/registry-markers";
 import { allBoardResources, boardResources } from "../src/auth/resource-set";
 import type { TokenVerifier } from "../src/auth/verifier";
@@ -51,6 +54,8 @@ import { openBoardHost, type StartedBoards, startBoards } from "../src/boards/st
 import { openDatabase } from "../src/db/open";
 import { provisionAuthDb, provisionCacheDb } from "../src/db/provision";
 import { ToolRegistry } from "../src/mcp/registry";
+import { MetricsRecorder } from "../src/metrics/registry";
+import { type TransportsWiring, wireTransports } from "../src/runtime/transport-wiring";
 import { type HttpHandle, startHttp } from "../src/transports/http";
 
 /** A reliquary-tc HTTP server with a board host mounted at /boards. */
@@ -258,6 +263,16 @@ async function hosting(cacheDir: string, board: { id: string; approval?: string[
   return { config, verifier, authDb, aclFor: () => undefined };
 }
 
+/** A port nothing listens on: the config takes no port 0. */
+const freePort = () =>
+  new Promise<number>((done, fail) => {
+    const probe = createServer().once("error", fail);
+    probe.listen(0, "127.0.0.1", () => {
+      const { port } = probe.address() as AddressInfo;
+      probe.close(() => done(port));
+    });
+  });
+
 describe("starting the configured boards", () => {
   const id = "01J0000000000000000000000D";
   let cacheDir = "";
@@ -298,6 +313,111 @@ describe("starting the configured boards", () => {
     } finally {
       await started.close();
       await provider.shutdown();
+    }
+  });
+});
+
+describe("a server booted from a config with a board", () => {
+  const id = "01J0000000000000000000000E";
+  const origin = "https://boards.test";
+  const { home: atHome, mcp } = boardResources(`${origin}/mcp`, id);
+  let root = "";
+  let wiring: TransportsWiring | undefined;
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), "reliquary-boards-boot-"));
+  });
+  afterEach(async () => {
+    await wiring?.close();
+    wiring = undefined;
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  /** Boot through `wireTransports` as `serve` does, with `auth`; the server's local origin. */
+  const boot = async (auth: Record<string, unknown>) => {
+    const config = ServerConfigSchema.parse({
+      cacheDir: root,
+      vaults: [{ id: "team", path: root }],
+      auth: { mode: "jwt", resource: `${origin}/mcp`, ...auth },
+      transports: {
+        stdio: false,
+        http: { enabled: true, host: "127.0.0.1", port: await freePort() },
+      },
+      boards: { hosted: [{ id, vault: "team", folder: "coord" }] },
+    });
+    if (config.auth.as?.enabled) {
+      // Claimed, or it answers no authorize request. Nobody signs in here, so any hash will do.
+      const { db, close } = await openOauthDb(config);
+      claimOperator(db, { username: "operator", passwordHash: "none", now: Date.now() });
+      close();
+    }
+    const db = await openDatabase(":memory:");
+    provisionCacheDb(db);
+    wiring = await wireTransports({
+      config,
+      version: "0.0.0-test",
+      registry: new ToolRegistry({ rootResolver: () => undefined }),
+      vaultRegistry: {},
+      db,
+      firstVaultId: "team",
+      acl: new FolderAcl({ readOnly: false, defaultScopes: [], rules: [] }),
+      jobQueue: {},
+      metrics: new MetricsRecorder(),
+    } as unknown as Parameters<typeof wireTransports>[0]);
+    return `http://127.0.0.1:${config.transports.http.port}`;
+  };
+  const withAs = {
+    as: {
+      enabled: true,
+      issuer: origin,
+      clients: [{ clientId: "c1", name: "C", redirectUris: ["https://app.test/cb"] }],
+    },
+  };
+
+  test("its authorization server issues for the board, and its MCP endpoint names its metadata", async () => {
+    const at = await boot(withAs);
+    /** Where authorize sends a request for `resource`: on to sign in, or back with an error. */
+    const asked = async (resource: string) => {
+      const query = new URLSearchParams({
+        client_id: "c1",
+        redirect_uri: "https://app.test/cb",
+        response_type: "code",
+        code_challenge: "c".repeat(43),
+        code_challenge_method: "S256",
+        scope: "read:notes",
+        resource,
+      });
+      const res = await fetch(`${at}/oauth/authorize?${query}`, { redirect: "manual" });
+      const to = new URL(res.headers.get("location") ?? "", at);
+      return to.searchParams.get("error") ?? to.pathname;
+    };
+    expect(await asked(mcp)).toBe("/oauth/login");
+    expect(await asked(atHome)).toBe("/oauth/login");
+    const unknown = boardResources(origin, "01J0000000000000000000000F").mcp;
+    expect(await asked(unknown)).toBe("invalid_target");
+
+    const res = await fetch(`${at}/boards/${id}/mcp`, { method: "POST", body: "{}" });
+    expect(res.status).toBe(401);
+    expect(res.headers.get("www-authenticate")).toContain(
+      `resource_metadata="${origin}/.well-known/oauth-protected-resource/boards/${id}/mcp"`,
+    );
+  });
+
+  test.each([
+    ["an authorization server", withAs],
+    ["a key set", { jwks: { keys: [] } }],
+  ])("with only %s, a shared-secret token is a bad token", async (_what, auth) => {
+    const at = await boot(auth);
+    const bearer = await new SignJWT({ aud: atHome, sub: "someone", persona: "writer" })
+      .setProtectedHeader({ alg: "HS256" })
+      .setExpirationTime("5m")
+      .sign(new TextEncoder().encode("s".repeat(48)));
+    for (const endpoint of ["mcp", "a2a", "partyline/wake/codex@cave?v=1"]) {
+      const res = await fetch(`${at}/boards/${id}/${endpoint}`, {
+        method: endpoint.startsWith("partyline") ? "GET" : "POST",
+        headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" },
+        ...(endpoint.startsWith("partyline") ? {} : { body: "{}" }),
+      });
+      expect([endpoint, res.status]).toEqual([endpoint, 401]);
     }
   });
 });
