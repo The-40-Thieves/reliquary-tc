@@ -1,6 +1,6 @@
 // Routes for held coordination board writes on the review pages:
 //
-//   GET  /oauth/review/board                          holds awaiting a decision (admin:board only)
+//   GET  /oauth/review/board[?after=<hold>]           holds awaiting a decision (admin:board only)
 //   POST /oauth/review/board/present                  one hold, its envelope and decision controls
 //   POST /oauth/review/board/{approve|decline}/{options|finish}   the passkey decision
 //
@@ -10,6 +10,7 @@
 // nothing and decides nothing.
 import type { Context, Hono } from "hono";
 import type { AsBrowser } from "../auth/as-session";
+import type { BoardHold } from "../auth/board-approvals";
 import type { BoardReviewDecisions } from "../auth/board-review";
 import {
   BOARD_REVIEW_BASE,
@@ -28,6 +29,18 @@ const CSRF = /^[A-Za-z0-9_-]{43}$/;
 /** How long a presented page offers its decision controls. */
 const PAGE_MS = 10 * 60_000;
 const FORM = /^application\/x-www-form-urlencoded(?:\s*;|$)/i;
+
+/** Where a page of the list starts: the time and hash of the last hold before it. */
+const CURSOR = /^(\d{1,15})\.([0-9a-f]{64})$/;
+type Cursor = Pick<BoardHold, "heldAt" | "ref">;
+
+const pageAfter = ({ heldAt, ref }: Cursor) =>
+  `${BOARD_REVIEW_BASE}?after=${heldAt}.${ref.slice("sha256:".length)}`;
+
+function parseCursor(value: string): Cursor | undefined {
+  const [, heldAt, hash] = CURSOR.exec(value) ?? [];
+  return hash === undefined ? undefined : { heldAt: Number(heldAt), ref: `sha256:${hash}` };
+}
 
 const presentPurpose = (ref: string) => `board-present:${ref}`;
 
@@ -61,12 +74,21 @@ export function mountBoardReviewRoutes(
     withHeaders(c, REVIEW_RESPONSE_HEADERS);
     try {
       const session = available(c) && browser.claimed() ? browser.sessionOf(c) : undefined;
-      const holds = session ? decisions.pending(session, browser.now()) : undefined;
-      if (!session || !holds) return missing(c);
-      const release = navigation.acquire(session.sub, `board-inbox:${session.sub}`, browser.now());
+      const start = c.req.query("after");
+      const after = start === undefined ? undefined : parseCursor(start);
+      if (start !== undefined && !after) return missing(c);
+      const listed = session ? decisions.pending(session, browser.now(), after) : undefined;
+      if (!session || !listed) return missing(c);
+      // Each page has its own allowance, so the operator's total bounds a walk through the list.
+      const release = navigation.acquire(
+        session.sub,
+        `board-inbox:${session.sub}:${start ?? ""}`,
+        browser.now(),
+      );
       if (!release) return c.text("Review temporarily unavailable", 429);
       try {
-        const items = holds.map((hold) => ({
+        const last = listed.more ? listed.holds.at(-1) : undefined;
+        const items = listed.holds.map((hold) => ({
           hold,
           csrf: browser.formToken(c, presentPurpose(hold.ref), session),
         }));
@@ -74,7 +96,14 @@ export function mountBoardReviewRoutes(
           "content-security-policy",
           "default-src 'none'; style-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
         );
-        return c.html(renderBoardHoldInbox(items));
+        return c.html(
+          renderBoardHoldInbox({
+            items,
+            senders: listed.senders,
+            continued: after !== undefined,
+            ...(last ? { next: pageAfter(last) } : {}),
+          }),
+        );
       } finally {
         release();
       }

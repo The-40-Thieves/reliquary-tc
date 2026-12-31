@@ -10,12 +10,22 @@
 // A ceremony is bound to one hold, one choice and one session. The passkey's signature counter is
 // spent in oauth.db before the decision is applied, so one assertion decides at most once; if the
 // hold was decided meanwhile (by the CLI or another page), the decision is refused.
+import { writeEvent } from "../audit";
 import { inWriteTransaction } from "../db/txn";
 import type { Database } from "../db/types";
 import { allowedList } from "./as-account";
 import type { SessionGuard } from "./as-operator-store";
 import type { RelyingParty } from "./as-passkey";
-import { type BoardHold, decideBoardHold, listBoardHolds } from "./board-approvals";
+import {
+  type BoardHold,
+  type BoardHoldCount,
+  boardDecisionEvent,
+  countBoardHolds,
+  type DecidedBoardHold,
+  decideBoardHold,
+  listBoardHolds,
+  openBoardHold,
+} from "./board-approvals";
 import {
   boundSessionOf,
   type ReviewChallenge,
@@ -32,8 +42,19 @@ import { createReviewPasskeyOptions } from "./review-passkey-options";
 export const BOARD_REVIEW_SCOPE = "admin:board";
 /** How long a ceremony may take, from options to finish. */
 const CEREMONY_MS = 120_000;
+/** Holds on one page of the list. */
+const PAGE_SIZE = 50;
 
 type Choice = "approve" | "decline";
+
+/** One page of open holds, oldest first. */
+export interface BoardHoldPage {
+  holds: BoardHold[];
+  /** Whether holds follow this page. */
+  more: boolean;
+  /** Open holds per sender, over every page. */
+  senders: BoardHoldCount[];
+}
 
 /** True when a scope bound lists `admin:board` by name. No bound (unbounded) does not grant it. */
 export const boundAllowsBoardReview = (scopes: readonly string[] | null | undefined): boolean =>
@@ -54,17 +75,34 @@ export class BoardReviewDecisions {
     private readonly oauthDb: Database,
     private readonly holdsDb: Database,
     private readonly rp: RelyingParty,
+    /** cache.db, whose event_log takes the audit event of each decision. */
+    private readonly auditDb: Database,
   ) {}
 
-  /** Holds awaiting a decision, for an operator who may decide them; otherwise undefined. */
-  pending(session: Readonly<SessionGuard>, now: number): BoardHold[] | undefined {
+  /** Holds awaiting a decision, for an operator who may decide them; otherwise undefined. The page
+   *  starts after the hold `after`. */
+  pending(
+    session: Readonly<SessionGuard>,
+    now: number,
+    after?: Pick<BoardHold, "heldAt" | "ref">,
+  ): BoardHoldPage | undefined {
     if (!mayDecideBoardHolds(this.oauthDb, session.sub)) return undefined;
-    return listBoardHolds(this.holdsDb, { now });
+    const holds = listBoardHolds(this.holdsDb, {
+      now,
+      limit: PAGE_SIZE + 1,
+      ...(after ? { after } : {}),
+    });
+    return {
+      holds: holds.slice(0, PAGE_SIZE),
+      more: holds.length > PAGE_SIZE,
+      senders: countBoardHolds(this.holdsDb, now),
+    };
   }
 
   /** One hold awaiting a decision, for an operator who may decide it. */
   held(ref: string, session: Readonly<SessionGuard>, now: number): BoardHold | undefined {
-    return this.pending(session, now)?.find((hold) => hold.ref === ref);
+    if (!mayDecideBoardHolds(this.oauthDb, session.sub)) return undefined;
+    return openBoardHold(this.holdsDb, ref, now);
   }
 
   /** Passkey options for deciding `ref`. No decision is recorded here. */
@@ -137,13 +175,26 @@ export class BoardReviewDecisions {
         advanceReviewCredentialCounter(this.oauthDb, verified, challenge.session, at),
       );
       if (!spent) return false;
-      decideBoardHold(this.holdsDb, ref, choice === "approve" ? "allow" : "deny", {
+      const decided = decideBoardHold(this.holdsDb, ref, choice === "approve" ? "allow" : "deny", {
         by: session.sub,
+        how: "browser",
         now,
       });
+      this.#audit(decided);
       return true;
     } catch {
       return false;
+    }
+  }
+
+  /** The decision is already recorded in auth.db, so a failure here is reported, not returned. */
+  #audit(decided: DecidedBoardHold): void {
+    try {
+      writeEvent(this.auditDb, boardDecisionEvent(decided));
+    } catch (e) {
+      process.stderr.write(
+        `board review: ${decided.ref} was decided, but the audit event was not recorded: ${e instanceof Error ? e.message : String(e)}\n`,
+      );
     }
   }
 

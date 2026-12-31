@@ -334,7 +334,13 @@ Usage:
   reliquary-tc board holds [path] [--all] [--json]
                                           List coordination board writes held for a human decision
                                           (--all: decided and used ones too). Each line starts with
-                                          the reference to approve or deny.
+                                          the reference to approve or deny. A sender may have 50
+                                          writes waiting on a board, for a decision or for the retry
+                                          that uses it; one undecided for 30 days is dropped.
+  reliquary-tc board decisions [path] [--json]
+                                          List every decision on held board writes, oldest first: who
+                                          made it, when, from the command or the review page, and
+                                          when it was used.
   reliquary-tc board approve|deny <ref> [--config <path>]
                                           Decide one held board write. The sender's next identical
                                           retry, within 24 hours, commits (approve) or is refused
