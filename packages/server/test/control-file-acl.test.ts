@@ -6,6 +6,7 @@ import { join } from "node:path";
 import type { ToolResult } from "@the-40-thieves/reliquary-tc-shared";
 import { afterEach, describe, expect, it } from "vitest";
 import { issueElicitToken } from "../src/elicit";
+import { LEDGER_PATH } from "../src/ledger/line";
 import type { CallerContext } from "../src/mcp/registry";
 import { canReadResourceUri } from "../src/mcp/resources";
 import { registerM3Tools } from "../src/tools/m3";
@@ -18,6 +19,7 @@ const WORKSPACES = ".obsidian/workspaces.json";
 const FILES: Record<string, string> = {
   [BOOKMARKS]: JSON.stringify({ items: [{ type: "file", path: "a.md", title: "Private title" }] }),
   [WORKSPACES]: JSON.stringify({ workspaces: { main: { id: "m" } }, active: "main" }),
+  [LEDGER_PATH]: '{"v":1}\n',
   "a.md": "# A\n",
   "pic.png": "png",
 };
@@ -68,7 +70,10 @@ function genericCalls(path: string): Array<[string, Record<string, unknown>]> {
     ["read_notes", { paths: [path] }],
     ["write_note", { path, content: "{}", mode: "overwrite" }],
     ["append_note", { path, content: "x" }],
-    ["patch_note", { path, operation: "replace_text", old_string: FILES[path], new_string: "x" }],
+    [
+      "patch_note",
+      { path, operation: "replace_text", old_string: FILES[path] ?? "x", new_string: "x" },
+    ],
     ["update_frontmatter", { path, operation: "set", key: "a", value: 1 }],
     ["delete_note", { path }],
     ["delete_note", { path, permanent: true }],
@@ -129,6 +134,26 @@ describe.each(ACLS)("generic tools and the control files, %s", (_label, acl) => 
       canReadResourceUri(v.vaultRegistry, v.ctx(), "reliquary-tc://test/a.md", aclFor),
     ).not.toBeNull();
   });
+});
+
+describe.each(ACLS)("the tools and the vault's ledger, %s", (_label, acl) => {
+  const READS = ["read_note", "read_notes", "copy_note", "get_attachment"];
+  const writes = (path: string) =>
+    genericCalls(path).filter(([tool, args]) => !READS.includes(tool) || args.to === path);
+
+  it.each([LEDGER_PATH, LEDGER_PATH.toUpperCase()])(
+    "refuse every call that changes %s and allow reading the ledger",
+    async (path) => {
+      v = open({ acl });
+      const got: string[] = [];
+      for (const [tool, args] of writes(path)) {
+        got.push(`${tool} ${outcome(await confirmed(tool, args))}`);
+      }
+      expect(got).toEqual(writes(path).map(([tool]) => `${tool} acl_denied`));
+      expect(v.read(LEDGER_PATH)).toBe(FILES[LEDGER_PATH]);
+      expect(outcome(await confirmed("read_note", { path: LEDGER_PATH }))).toBe("ALLOWED");
+    },
+  );
 });
 
 describe("other ways to reach a control file", () => {

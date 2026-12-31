@@ -1,11 +1,6 @@
 // The chains a vault's ledger anchors. A chain gives its current head, the hash it holds at a seq
 // (so the verifier can check an old anchor), and signs and checks anchors with its own key.
-import {
-  type BoardKeyStore,
-  boardKeyId,
-  signWithBoardSeed,
-  verifyBoardSignature,
-} from "../auth/board-keys";
+import { boardKeyId, signWithBoardSeed, verifyBoardSignature } from "../auth/board-keys";
 import type { Database } from "../db/types";
 import type { KeyResolver, ProvenanceSigner } from "../provenance/signer";
 import { verifyMessage } from "../provenance/signer";
@@ -104,39 +99,38 @@ export interface BoardReceipts {
   recordAt(seq: number): ChainRecord;
 }
 
-export const NO_BOARD_KEY = "this server holds no signing key for the board";
+/** The most signatures `lastAnchor` checks, as the server does nothing else meanwhile. */
+export const MAX_ANCHOR_CHECKS = 100;
 
-/** A hosted board's receipt chain, anchored with the board's own key. An anchor verifies only
+/** A hosted board's receipt chain, anchored with `seed`, the board's own key. An anchor verifies only
  *  under the key the board holds now: a board key never changes (design 0004, section 5). */
 export function boardChain(o: {
   board: string;
-  keys: BoardKeyStore;
+  seed: Uint8Array;
   receipts: BoardReceipts;
 }): LedgerChain {
-  const verify: LedgerChain["verify"] = (kid, message, sig) => {
-    const seed = o.keys.load(o.board);
-    return (
-      seed !== undefined && kid === boardKeyId(seed) && verifyBoardSignature(kid, message, sig)
-    );
-  };
+  const key = boardKeyId(o.seed);
+  const verify: LedgerChain["verify"] = (kid, message, sig) =>
+    kid === key && verifyBoardSignature(kid, message, sig);
   return {
     chain: `board:${o.board}`,
     // The highest one the board's key signed, wherever it is in the file; no other line counts.
     // Looked for from the highest down, so that usually one signature is checked.
     lastAnchor(anchors) {
       if (anchors.length === 0) return undefined;
-      const last = [...anchors]
-        .sort((a, b) => b.head_seq - a.head_seq)
+      const own = anchors.filter((a) => a.kid === key).sort((a, b) => b.head_seq - a.head_seq);
+      const last = own
+        .slice(0, MAX_ANCHOR_CHECKS)
         .find((a) => verify(a.kid, ledgerMessage(a), a.sig));
-      if (last === undefined) {
-        throw new Error("none of its anchors in the ledger is signed with the board's key");
-      }
-      return headOf(last);
+      if (last !== undefined) return headOf(last);
+      throw new Error(
+        own.length > MAX_ANCHOR_CHECKS
+          ? `the ${MAX_ANCHOR_CHECKS} highest of its anchors in the ledger are not signed with the board's key, and no more are checked`
+          : "none of its anchors in the ledger is signed with the board's key",
+      );
     },
     head(last) {
-      const seed = o.keys.load(o.board);
-      if (seed === undefined) throw new Error(NO_BOARD_KEY);
-      const head = o.receipts.head(boardKeyId(seed));
+      const head = o.receipts.head(key);
       if (last !== undefined) {
         const record = o.receipts.recordAt(last.seq);
         if (record === "missing") {
@@ -149,10 +143,7 @@ export function boardChain(o: {
       return head;
     },
     recordAt: (seq) => o.receipts.recordAt(seq),
-    sign(message) {
-      const seed = o.keys.load(o.board);
-      return seed ? { kid: boardKeyId(seed), sig: signWithBoardSeed(seed, message) } : undefined;
-    },
+    sign: (message) => ({ kid: key, sig: signWithBoardSeed(o.seed, message) }),
     verify,
   };
 }

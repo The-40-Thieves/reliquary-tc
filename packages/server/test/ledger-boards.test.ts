@@ -7,6 +7,7 @@ import { ServerConfigSchema } from "@the-40-thieves/reliquary-tc-shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { run_ledger } from "../src/cli/commands/ledger";
 import { type Anchorer, type LedgerGit, readLedger } from "../src/ledger/anchor";
+import { MAX_ANCHOR_CHECKS } from "../src/ledger/chains";
 import { inspectLedger } from "../src/ledger/inspect";
 import { formatLine, LEDGER_PATH, type LedgerLine, parseLedger } from "../src/ledger/line";
 import { type LedgerDeps, startLedger } from "../src/ledger/wiring";
@@ -245,6 +246,22 @@ describe("anchoring the hosted boards", () => {
     expect(s.logs).toEqual([
       notAnchored(A, "it no longer holds receipt 3, which the ledger anchored"),
     ]);
+  });
+
+  it("checks the signatures of a limited number of lines, and only of those that name its key", async () => {
+    const s = await hosting();
+    await s.anchorer.anchor();
+    for (let i = 0; i <= MAX_ANCHOR_CHECKS; i++) s.copyAnchor({ head_seq: 900 + i, kid: "nobody" });
+    for (let i = 1; i < MAX_ANCHOR_CHECKS; i++) s.copyAnchor({ head_seq: 900 + i });
+    await s.a.append();
+    await s.anchorer.anchor();
+    expect(s.anchors().at(-1)).toBe(`board:${A}@3`);
+    s.copyAnchor({ head_seq: 900 });
+    await s.a.append();
+    await s.anchorer.anchor();
+    expect(s.anchors()).not.toContain(`board:${A}@4`);
+    const why = `the ${MAX_ANCHOR_CHECKS} highest of its anchors in the ledger are not signed with the board's key, and no more are checked`;
+    expect(s.logs).toEqual([notAnchored(A, why)]);
   });
 
   it("reports a board none of whose anchors its key signed, and does not start anew", async () => {

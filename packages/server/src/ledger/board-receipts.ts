@@ -14,7 +14,7 @@ import { openDatabase } from "../db/open";
 import { canonicalJson } from "../hash";
 import { sha256Hex } from "../provenance/store";
 import { errorMessage } from "../util/errors";
-import { type BoardReceipts, boardChain, NO_BOARD_KEY, type OpenedChains } from "./chains";
+import { type BoardReceipts, boardChain, type OpenedChains } from "./chains";
 
 /** What a receipt's signature covers before the receipt's own canonical text. */
 const RECEIPT_DOMAIN = "caravanserai/1 receipt\n";
@@ -108,12 +108,13 @@ export async function openBoardChains(
   for (const { id: board, vault } of config.boards?.hosted ?? []) {
     if (vault !== vaultId) continue;
     try {
-      if (keys.load(board) === undefined) throw new Error(NO_BOARD_KEY);
+      const seed = keys.load(board);
+      if (seed === undefined) throw new Error("this server holds no signing key for the board");
       const path = join(boardsDir(config), `${board}.sqlite`);
       const receipts = await openBoardReceipts(path);
       if (receipts === undefined) throw new Error(`its database ${path} does not exist`);
       files.push(receipts);
-      chains.push(boardChain({ board, keys, receipts }));
+      chains.push(boardChain({ board, seed, receipts }));
     } catch (e) {
       unreadable.push({ chain: `board:${board}`, why: errorMessage(e) });
     }

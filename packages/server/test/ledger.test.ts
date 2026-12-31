@@ -6,12 +6,7 @@ import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ServerConfigSchema } from "@the-40-thieves/reliquary-tc-shared";
 import { afterEach, describe, expect, it } from "vitest";
-import {
-  type BoardKeyStore,
-  boardKeyId,
-  signWithBoardSeed,
-  verifyBoardSignature,
-} from "../src/auth/board-keys";
+import { boardKeyId, signWithBoardSeed, verifyBoardSignature } from "../src/auth/board-keys";
 import { Anchorer, type LedgerGit, type LedgerVault, readLedger } from "../src/ledger/anchor";
 import {
   boardChain,
@@ -39,16 +34,6 @@ const tempRoot = () => {
   temps.push(d);
   return d;
 };
-
-/** An in-memory board key store holding one seed per board. */
-function memoryKeys(seeds: Record<string, Uint8Array> = {}): BoardKeyStore {
-  const map = new Map(Object.entries(seeds));
-  return {
-    create: (b, s) => void map.set(b, s),
-    load: (b) => map.get(b),
-    remove: (b) => void map.delete(b),
-  };
-}
 
 /** A board's receipt chain as a plain list of hashes, seq 1 first. */
 function receipts(hashes: string[]) {
@@ -89,9 +74,8 @@ function fakeGit(staged: string[] = []) {
 function setup(opts: { git?: LedgerGit | string; chains?: LedgerChain[]; leader?: boolean } = {}) {
   const root = tempRoot();
   const seed = new Uint8Array(randomBytes(32));
-  const keys = memoryKeys({ [BOARD]: seed });
   const chain = receipts([hash(1), hash(2)]);
-  const board = boardChain({ board: BOARD, keys, receipts: chain });
+  const board = boardChain({ board: BOARD, seed, receipts: chain });
   const g = fakeGit();
   const logs: string[] = [];
   const vault: LedgerVault = {
@@ -112,7 +96,7 @@ function setup(opts: { git?: LedgerGit | string; chains?: LedgerChain[]; leader?
     ...(opts.leader === undefined ? {} : { isLeader: () => opts.leader as boolean }),
   });
   const ledger = () => parseLedger(readLedger(root));
-  return { root, keys, chain, board, g, logs, anchorer, ledger };
+  return { root, chain, board, g, logs, anchorer, ledger };
 }
 
 describe("anchoring chain heads", () => {
@@ -230,13 +214,13 @@ describe("anchoring chain heads", () => {
   });
 
   it("does not anchor a chain whose key it does not hold", async () => {
-    const s = setup();
-    s.keys.remove(BOARD);
+    const locked = { ...setup().board, sign: () => undefined };
+    const s = setup({ chains: [locked] });
     await s.anchorer.anchor();
     await s.anchorer.anchor();
     expect(readLedger(s.root)).toBe("");
     expect(s.logs).toHaveLength(1);
-    expect(s.logs[0]).toContain("no signing key");
+    expect(s.logs[0]).toContain("no signing key is available");
   });
 
   it.each([
@@ -481,7 +465,7 @@ describe("verifying a ledger", () => {
     const s = await anchored();
     const other = boardChain({
       board: BOARD,
-      keys: memoryKeys({ [BOARD]: new Uint8Array(randomBytes(32)) }),
+      seed: new Uint8Array(randomBytes(32)),
       receipts: s.chain,
     });
     const report = checkWith(s, anchorOf(other, 4, hash(4)));
