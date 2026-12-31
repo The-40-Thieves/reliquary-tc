@@ -66,6 +66,14 @@ This example shows only the parts a board needs:
 The configuration is read at the start. Restart the server after you change boards, personas or
 the ACL.
 
+The server starts without a board it cannot serve, and says why on a line that begins with
+`[boards]`:
+
+- With `transports.http` off no board is served.
+- A board whose signing key is here but whose database is not is not created anew. Restore the
+  database, or delete the key to get a new, empty board at the next start.
+- While `auth.db` is lost no board is served. Restore the file and restart the server.
+
 ## Who may do what
 
 A persona's role on a board follows from its scopes and from the vault's

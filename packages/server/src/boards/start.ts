@@ -2,7 +2,6 @@
 // wake stream and home record need Bun (bun:sqlite, Bun's WebSocket upgrade), so ./board-package.js
 // is loaded only when `boards` is configured: a Node server never loads it, and refuses a `boards`
 // config instead.
-import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Tracer } from "@opentelemetry/api";
 import type { Policy } from "@the-40-thieves/caravanserai-core/board";
@@ -11,6 +10,7 @@ import type { ServerConfig } from "@the-40-thieves/reliquary-tc-shared";
 import type { FolderAcl } from "../acl";
 import { boardApprovalGate } from "../auth/board-approvals";
 import { type BoardKeyStore, boardKeyStore, hostKeyStore } from "../auth/board-keys";
+import { existsNoFollow } from "../auth/key-files";
 import { isPrmConfigured } from "../auth/protected-resource";
 import { authKeysDir, BOARD_KEY_FILE_PREFIX } from "../auth/registry-markers";
 import { boardResources } from "../auth/resource-set";
@@ -149,7 +149,8 @@ function checkApprovalKinds(hosted: readonly HostedBoard[]): void {
  * Start the boards `config.boards` hosts: personas and folder ACLs decide edges, holds wait in
  * auth.db for a human, seeds stay in the registry's key directory. A configured board this host
  * does not have yet is created with its configured id, unless an import of it was prepared here and
- * has not finished: a new board under its id would have another key, and the import would be refused.
+ * has not finished, or its key is here without its database: a new board under its id would have
+ * another key. Such a board is reported, and the others start.
  */
 export async function startBoards(o: StartBoardsOptions): Promise<StartedBoards> {
   const boards = o.config.boards;
@@ -177,16 +178,24 @@ export async function startBoards(o: StartBoardsOptions): Promise<StartedBoards>
   };
   const dir = boardsDir(o.config);
   const keysDir = authKeysDir(o.config.cacheDir);
+  const keyFile = (id: string) => join(keysDir, `${BOARD_KEY_FILE_PREFIX}${id}.key`);
   /** The files of an import of `id` that is not finished; none when there is no such import. The
    *  board package keeps `.import` from prepareImport() until the import commits, and `.importing`
    *  after a crash that left the board's whole key, until that key is taken by an import or gone. */
   const unfinished = (id: string): string[] => {
-    // eslint-disable-next-line security/detect-non-literal-fs-filename -- the operator's directories joined with a config-checked ULID.
-    const left = (file: string) => existsSync(file);
     const secret = join(dir, `${id}.import`);
-    const begun = left(join(dir, `${id}.importing`));
-    if (!begun && !left(secret)) return [];
-    return [secret, join(keysDir, `${BOARD_KEY_FILE_PREFIX}${id}.key`)].filter(left);
+    const begun = existsNoFollow(join(dir, `${id}.importing`));
+    if (!begun && !existsNoFollow(secret)) return [];
+    return [secret, keyFile(id)].filter(existsNoFollow);
+  };
+  /** Why `id`, which this host does not have, is not created. Undefined when it can be. */
+  const hindrance = (id: string): string | undefined => {
+    const files = unfinished(id);
+    if (files.length > 0)
+      return `the import of this board is not finished, so it is not served: repeat the import, or delete ${files.join(" and ")} to have a new board created at the next start`;
+    const key = keyFile(id);
+    if (!existsNoFollow(key)) return undefined;
+    return `its key ${key} is here but its database ${join(dir, `${id}.sqlite`)} is not, so it is not served: restore the database, or delete the key to have a new board created at the next start`;
   };
   const started = await openBoardHost({
     dir,
@@ -210,12 +219,9 @@ export async function startBoards(o: StartBoardsOptions): Promise<StartedBoards>
   try {
     for (const { id } of boards.hosted) {
       if (started.host.has(id)) continue;
-      const files = unfinished(id);
-      if (files.length === 0) await started.host.create(id);
-      else {
-        const problem = `the import of this board is not finished, so it is not served: repeat the import, or delete ${files.join(" and ")} to have a new board created at the next start`;
-        o.onError?.(new Error(problem), `board ${id}`);
-      }
+      const problem = hindrance(id);
+      if (problem === undefined) await started.host.create(id);
+      else o.onError?.(new Error(problem), `board ${id}`);
     }
   } catch (e) {
     await started.close();

@@ -8,7 +8,16 @@
 // another vault.
 
 import { Database } from "bun:sqlite";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  spyOn,
+  test,
+} from "bun:test";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -44,7 +53,7 @@ import { hashPassword } from "../src/auth/as-password";
 import { BOARD_KEY_FILE_PREFIX, boardKeyStore } from "../src/auth/board-keys";
 import { buildBoardsVerifier } from "../src/auth/jwt-boot";
 import { ensureKeysDir } from "../src/auth/key-files";
-import { authKeysDir } from "../src/auth/registry-markers";
+import { authKeysDir, registryMarkerPath } from "../src/auth/registry-markers";
 import { allBoardResources, boardResources } from "../src/auth/resource-set";
 import type { TokenVerifier } from "../src/auth/verifier";
 import { type BoardAccess, boardEdges, personaBoardAccess } from "../src/boards/access";
@@ -207,15 +216,16 @@ describe("conformance: boards mounted in reliquary-tc", () => {
 });
 
 /** What startBoards needs of a server configured to host one board of the vault "team". */
-async function hosting(cacheDir: string, board: { id: string; approval?: string[] }) {
+async function hosting(cacheDir: string, ...boards: { id: string; approval?: string[] }[]) {
   const resource = "https://boards.test/mcp";
   const config = ServerConfigSchema.parse({
     cacheDir,
     vaults: [{ id: "team", path: "/tmp/team" }],
     auth: { mode: "jwt", jwtSecret: "s".repeat(48), resource },
-    boards: { hosted: [{ vault: "team", folder: "coord", ...board }] },
+    boards: { hosted: boards.map((board) => ({ vault: "team", folder: "coord", ...board })) },
   });
-  const verifier = buildBoardsVerifier(config.auth, allBoardResources(resource, [board.id]));
+  const ids = boards.map((board) => board.id);
+  const verifier = buildBoardsVerifier(config.auth, allBoardResources(resource, ids));
   if (verifier === null) throw new Error("no verifier");
   const authDb = await openDatabase(":memory:");
   provisionAuthDb(authDb);
@@ -266,6 +276,46 @@ describe("starting the configured boards", () => {
   });
 });
 
+describe("a configured board whose database is gone", () => {
+  const id = "01J0000000000000000000000D";
+  const other = "01J0000000000000000000000G";
+  let cacheDir = "";
+  beforeEach(() => {
+    cacheDir = mkdtempSync(join(tmpdir(), "reliquary-boards-gone-"));
+  });
+  afterEach(() => {
+    rmSync(cacheDir, { recursive: true, force: true });
+  });
+
+  /** Starts a server for both boards and closes it: the ones it had, and what it reported. */
+  const start = async () => {
+    const errors: string[] = [];
+    const options = await hosting(cacheDir, { id }, { id: other });
+    const onError = (error: unknown, during: string) => errors.push(`${during}: ${String(error)}`);
+    const started = await startBoards({ ...options, onError });
+    const served = started.host.boards();
+    await started.close();
+    return { served, errors };
+  };
+
+  test("is reported with its key and database, and the other boards start", async () => {
+    expect(await start()).toEqual({ served: [id, other], errors: [] });
+    const db = join(cacheDir, "boards", `${id}.sqlite`);
+    for (const suffix of ["", "-wal", "-shm"]) rmSync(db + suffix, { force: true });
+    const key = join(authKeysDir(cacheDir), `${BOARD_KEY_FILE_PREFIX}${id}.key`);
+    const seed = readFileSync(key, "utf8");
+    const { served, errors } = await start();
+    expect(served).toEqual([other]);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toStartWith(`board ${id}: `);
+    for (const named of [key, db]) expect(errors[0]).toContain(named);
+    expect(readFileSync(key, "utf8")).toBe(seed);
+    // As the report says: without the key a new board is created.
+    rmSync(key);
+    expect(await start()).toEqual({ served: [id, other], errors: [] });
+  });
+});
+
 describe("a server booted from a config with a board", () => {
   const id = "01J0000000000000000000000E";
   const { home: atHome, mcp } = boardResources(`${origin}/mcp`, id);
@@ -285,13 +335,15 @@ describe("a server booted from a config with a board", () => {
 
   /** Boot through `wireTransports` as `serve` does, with `auth`; the server's local origin. `password`
    *  is the operator's hash: without one nobody can sign in. */
-  const boot = async (auth: Record<string, unknown>, password = "none") => {
+  const boot = async (auth: Record<string, unknown>, password = "none", http = true) => {
+    const transports = await httpOnly();
+    transports.http.enabled = http;
     const config = ServerConfigSchema.parse({
       cacheDir: root,
       vaults: [{ id: "team", path: root }],
       auth: { mode: "jwt", resource: `${origin}/mcp`, ...auth },
       acl: { rules: [{ glob: "coord/**", scopes: ["read:coord"] }] },
-      transports: await httpOnly(),
+      transports,
       personas: {
         writer: { vaults: ["team"], scopes: SCOPES, agent: "codex@cave" },
         unruled: { vaults: ["team"], scopes: SCOPES.slice(0, 2), agent: "other@cave" },
@@ -330,6 +382,46 @@ describe("a server booted from a config with a board", () => {
     expect(res.headers.get("www-authenticate")).toContain(
       `resource_metadata="${origin}/.well-known/oauth-protected-resource/boards/${id}/mcp"`,
     );
+  });
+
+  /** What `boot` writes to stderr about the boards. */
+  const reports = async (...args: Parameters<typeof boot>) => {
+    const lines: string[] = [];
+    const written = spyOn(process.stderr, "write").mockImplementation((line) => {
+      lines.push(String(line));
+      return true;
+    });
+    try {
+      const at = await boot(...args);
+      return { at, lines: lines.filter((line) => line.startsWith("[boards]")) };
+    } finally {
+      written.mockRestore();
+    }
+  };
+
+  test("it says that it serves no board with HTTP off", async () => {
+    const { lines } = await reports({ jwtSecret: "s".repeat(48) }, undefined, false);
+    expect(lines).toEqual([
+      "[boards] transports.http is off, so the configured boards are not served\n",
+    ]);
+    expect(readdirSync(root)).not.toContain("boards");
+  });
+
+  test("it serves no board and makes no new auth.db while that file is lost", async () => {
+    const auth = { jwtSecret: "s".repeat(48) };
+    const status = async (at: string) =>
+      (await fetch(`${at}/boards/${id}/.well-known/agent-card.json`)).status;
+    const first = await reports(auth);
+    expect([await status(first.at), first.lines]).toEqual([200, []]);
+    await wiring?.close();
+    // What the first recorded token leaves, which tells a lost auth.db from one that never was.
+    writeFileSync(registryMarkerPath(authKeysDir(root), "tokens"), "");
+    for (const suffix of ["", "-wal", "-shm"])
+      rmSync(join(root, "auth.db") + suffix, { force: true });
+    const { at, lines } = await reports(auth);
+    expect(lines).toEqual([expect.stringContaining("until auth.db is restored")]);
+    expect(await status(at)).toBe(404);
+    expect(readdirSync(root)).not.toContain("auth.db");
   });
 
   test("a refused token at a board is counted with those of /mcp", async () => {

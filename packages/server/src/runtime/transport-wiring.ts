@@ -325,7 +325,11 @@ export async function wireTransports(deps: TransportWiringDeps): Promise<Transpo
       });
       process.stderr.write(`auth: jwt ${jwksModeLine(jwks)}\n`);
     }
-    if (config.boards !== undefined && config.transports.http.enabled) {
+    if (config.boards !== undefined && !config.transports.http.enabled) {
+      process.stderr.write(
+        "[boards] transports.http is off, so the configured boards are not served\n",
+      );
+    } else if (config.boards !== undefined) {
       // A board checks its tokens itself, so a refusal is reported from here as `/mcp` reports one.
       boards = await openBoards(config, authRegistry, oauthDb?.db, deps.registry, (detail) =>
         reportAuthRejection(detail, { metrics: deps.metrics }),

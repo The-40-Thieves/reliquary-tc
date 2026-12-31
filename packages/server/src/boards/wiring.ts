@@ -26,14 +26,18 @@ export interface OpenedBoards {
   close(): Promise<void>;
 }
 
-/** Start `config.boards`. Throws, naming what is missing, when the deployment cannot host them. */
+/**
+ * Start `config.boards`. Throws, naming what is missing, when the deployment cannot host them.
+ * Undefined, with a line on stderr, while the auth registry is lost: opening auth.db here would make
+ * a new file where the operator has one to restore.
+ */
 export async function openBoards(
   config: ServerConfig,
   authRegistry: AuthRegistry | undefined,
   oauthDb: Database | undefined,
   registry: Pick<ToolRegistry, "aclFor">,
   onRefused?: (detail: AuthRejectionDetail) => void,
-): Promise<OpenedBoards> {
+): Promise<OpenedBoards | undefined> {
   const resource = config.auth.resource;
   if (resource === undefined) {
     throw new Error("boards need auth.resource, so board tokens can be bound to a board's address");
@@ -44,6 +48,12 @@ export async function openBoards(
   const addresses = allBoardResources(resource, ids);
   const verifier = buildBoardsVerifier(config.auth, addresses, authRegistry, oauthDb);
   if (verifier === null) throw new Error("boards need auth.mode 'jwt' with a signing key");
+  if (authRegistry?.health().state === "lost") {
+    process.stderr.write(
+      "[boards] the configured boards are not served until auth.db is restored and the server is restarted\n",
+    );
+    return undefined;
+  }
   const authDb = await openConfiguredDatabase(config, "auth.db", { ownerOnly: true });
   try {
     provisionAuthDb(authDb, { version: VERSION });
