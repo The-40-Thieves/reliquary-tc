@@ -123,8 +123,8 @@ export class Anchorer {
     return this.closed;
   }
 
-  /** Give up on the rounds running and queued: from here on none signs, stages, commits or logs,
-   *  however late the git bridge answers. For a close that nobody waits for any more. */
+  /** Give up on the rounds running and queued: from here on none signs, logs or asks for a stage or
+   *  commit, however late the git bridge answers. A request already sent may still be carried out. */
   abandon(): void {
     this.abandoned = true;
   }

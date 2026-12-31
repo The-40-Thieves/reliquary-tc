@@ -6,6 +6,7 @@ import { ServerConfigSchema } from "@the-40-thieves/reliquary-tc-shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { openAuthRegistry } from "../src/auth/registry-open";
 import { generateSigningKey } from "../src/auth/signing-keys";
+import { withReadOnlyAcl } from "../src/cli/commands/rerun";
 import { provisionCacheDb } from "../src/db/provision";
 import { type LedgerGit, type LedgerStatus, readLedger } from "../src/ledger/anchor";
 import { inspectLedger } from "../src/ledger/inspect";
@@ -15,6 +16,7 @@ import { MetricsRecorder } from "../src/metrics/registry";
 import { buildServerRuntime, type ServerRuntime } from "../src/runtime/server-runtime";
 import { closeLedgerWithin } from "../src/runtime/shutdown-phase";
 import { wireTransports } from "../src/runtime/transport-wiring";
+import { Scheduler } from "../src/scheduler/scheduler";
 import { openMemoryDb } from "./helpers";
 import { stallTimeout } from "./stall-timeouts";
 import { makeTempDir, rmTemp } from "./tmp";
@@ -78,9 +80,11 @@ vi.mock("../src/ledger/git", () => ({ bridgeLedgerGit: () => seen.git }));
 
 const dirs: string[] = [];
 const runtimes: ServerRuntime[] = [];
+const dbs: ReturnType<typeof openMemoryDb>[] = [];
 afterEach(async () => {
   vi.restoreAllMocks();
   for (const r of runtimes.splice(0)) await r.close("test");
+  for (const db of dbs.splice(0)) db.close();
   for (const d of dirs.splice(0)) {
     try {
       rmTemp(d);
@@ -97,6 +101,12 @@ const tmp = (prefix: string): string => {
   const d = makeTempDir(prefix);
   dirs.push(d);
   return d;
+};
+
+const memoryDb = () => {
+  const db = openMemoryDb();
+  dbs.push(db);
+  return db;
 };
 
 /** Keeps stderr out of the test output, and returns the lines written to it. */
@@ -138,7 +148,7 @@ const wire = (config: Config) =>
     version: "t",
     registry: {},
     vaultRegistry: {},
-    db: openMemoryDb(),
+    db: memoryDb(),
     firstVaultId: "main",
     acl: {},
     jobQueue: {},
@@ -148,7 +158,7 @@ const wire = (config: Config) =>
 /** A git bridge that answers at once and records each call. */
 const answeringGit: LedgerGit = {
   status: async () => {
-    seen.events.push("anchor");
+    seen.events.push("status");
     return { staged: [], changed: [], stagedOutside: 0 };
   },
   stage: async (p) => void seen.events.push(`stage ${p}`),
@@ -172,7 +182,7 @@ async function boot(ledger: boolean) {
 }
 
 async function write(runtime: ServerRuntime, path: string) {
-  const db = openMemoryDb();
+  const db = memoryDb();
   provisionCacheDb(db);
   const ctx: CallerContext = {
     caller: "ledger-shutdown-test",
@@ -254,11 +264,12 @@ describe("the last anchor of a stopping server", { timeout: stallTimeout(30_000)
 
     await runtime.close("test");
     expect(ledgerLines(vaultDir)).toMatchObject([{ chain: "provenance:main", head_seq: 1 }]);
-    const order = seen.events.filter((e, i) => seen.events.indexOf(e) === i);
-    expect(order).toEqual([
+    expect(seen.events).toEqual([
       "http",
       "metrics",
-      "anchor",
+      // Asked twice: for lines an earlier process left, and again right before the stage.
+      "status",
+      "status",
       `stage ${LEDGER_PATH}`,
       "commit reliquary-tc: anchor provenance:main@1",
       "oauth.db",
@@ -282,7 +293,68 @@ describe("the last anchor of a stopping server", { timeout: stallTimeout(30_000)
     await runtime.start();
     seen.events.length = 0;
     await runtime.close("test");
-    expect(seen.events.filter((e) => e === "stdio" || e === "anchor")).toEqual(["stdio", "anchor"]);
+    expect(seen.events.filter((e) => e !== "http" && e !== "metrics").slice(0, 2)).toEqual([
+      "stdio",
+      "status",
+    ]);
+  });
+
+  it("stops the scheduler before it waits for the last anchor", async () => {
+    captureStderr();
+    seen.git = answeringGit;
+    const { runtime } = await boot(true);
+    const stop = vi.spyOn(Scheduler.prototype, "stop");
+    seen.git = {
+      ...answeringGit,
+      status: async () => {
+        seen.events.push(`stop calls: ${stop.mock.calls.length}`);
+        return { staged: [], changed: [], stagedOutside: 0 };
+      },
+    };
+    await runtime.close("test");
+    expect(seen.events).toContain("stop calls: 1");
+  });
+
+  it("makes a stop signal wait for a close that the end of stdin began", async () => {
+    captureStderr();
+    let answer: () => void = () => {};
+    const answered = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    const { vaultDir, runtime } = await boot(true);
+    seen.git = {
+      ...answeringGit,
+      status: async () => {
+        await answered;
+        return { staged: [], changed: [], stagedOutside: 0 };
+      },
+    };
+    await write(runtime, "late.md");
+    const first = runtime.close("transport:stdio-eof");
+    setTimeout(answer, 50);
+    // The signal handler exits the process as soon as this settles.
+    await runtime.close("signal:SIGTERM");
+    expect(ledgerLines(vaultDir)).toHaveLength(1);
+    expect(seen.events.at(-1)).toBe("registry");
+    await first;
+  });
+
+  it("anchors nothing when an observe-mode rerun closes its runtime over the real vault", async () => {
+    captureStderr();
+    seen.git = answeringGit;
+    const { config, vaultDir, runtime } = await boot(false);
+    await write(runtime, "pending.md");
+    await runtime.close("test");
+    seen.events.length = 0;
+    const observed = withReadOnlyAcl({
+      ...config,
+      ledger: { vaults: ["main"], intervalMinutes: 1440 },
+    });
+    const rerun = await buildServerRuntime(observed, join(vaultDir, "config.json"));
+    runtimes.push(rerun);
+    await rerun.close("rerun complete");
+    expect(readLedger(vaultDir)).toBe("");
+    expect(seen.events).toEqual(["http", "metrics", "oauth.db", "registry"]);
   });
 
   it("waits 5 seconds for a silent git bridge, and does nothing more when it answers later", async () => {

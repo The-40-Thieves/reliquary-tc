@@ -602,7 +602,7 @@ export async function buildServerRuntime(
     taskRuns,
   } = requireBoot(postCore, "postCore");
 
-  let closed = false;
+  let closing: Promise<void> | undefined;
   let stdioServing: StdioServing | undefined;
   let cancelBootWarmup = (): void => {};
   let stopMemoryHistory: (() => void) | undefined;
@@ -657,22 +657,22 @@ export async function buildServerRuntime(
     }
   };
 
-  const close = async (reason: string): Promise<void> => {
-    // Idempotent: a second SIGTERM, or a test calling close() after start() already tore things
-    // down, must not re-run (and re-race) the drain below.
-    if (closed) return;
-    closed = true;
+  // One shutdown for every caller: a stop signal during a stdin-end close must wait for it, not exit.
+  const close = (reason: string): Promise<void> => (closing ??= shutDown(reason));
+  const shutDown = async (reason: string): Promise<void> => {
     cancelBootWarmup(); // a shutdown during boot must not launch the reconcile afterwards
     indexResources.embedderWarmup.cancel();
     fts.cancel();
     process.stderr.write(`reliquary-tc: shutting down (${reason})\n`);
-    await endRequests({ stdioServing, transports, ledger, deadlineMs: SHUTDOWN_DRAIN_MS }); // F3
+    // Background work is told to stop before the ledger's wait; the drains below join it.
     // GH #995: abort the boot reconcile — left running it embeds with no deadline; both
     // flush() and embed-batches.ts's worker loop check this signal between sub-batches.
     bootReconcileAbort.abort();
     // THE-649: stop watching BEFORE draining. A late filesystem event would otherwise enqueue new
     // coordinator work while indexCoordinator.idle() below is waiting for the queue to empty.
     stopVaultWatch();
+    void scheduler.stop();
+    await endRequests({ stdioServing, transports, ledger, deadlineMs: SHUTDOWN_DRAIN_MS }); // F3
     // F3: JOIN the reconcile BEFORE draining below (was the other way round) — see shutdown-phase.ts.
     await joinReconcileOrExit(runReconcile.currentRun(), SHUTDOWN_DRAIN_MS);
     // THE-462/THE-457/GH #995/F3: scheduler/index/job drain race one deadline, same exit-then-throw.

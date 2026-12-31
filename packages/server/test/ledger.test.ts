@@ -255,7 +255,7 @@ describe("anchoring chain heads", () => {
   }
 
   /** A git bridge whose `nth` call of `op` waits until the test settles it. */
-  function heldGit(g: ReturnType<typeof fakeGit>, op: "status" | "stage", nth: number) {
+  function heldGit(g: ReturnType<typeof fakeGit>, op: "status" | "stage" | "commit", nth: number) {
     const reached = deferred();
     const held = deferred();
     let count = 0;
@@ -273,7 +273,10 @@ describe("anchoring chain heads", () => {
         await hold("stage");
         return g.git.stage(p);
       },
-      commit: g.git.commit,
+      commit: async (m) => {
+        await hold("commit");
+        return g.git.commit(m);
+      },
     };
     return { git, reached: reached.promise, held };
   }
@@ -281,7 +284,15 @@ describe("anchoring chain heads", () => {
   it.each([
     ["signs nothing after the first status", "status", 1, 0, []],
     ["stages nothing after the second status", "status", 2, 1, []],
+    // What the bridge was already asked for still happens: the stage here, the commit below.
     ["commits nothing after the stage", "stage", 1, 1, [`stage ${LEDGER_PATH}`]],
+    [
+      "asks for nothing after the commit",
+      "commit",
+      1,
+      1,
+      [`stage ${LEDGER_PATH}`, `commit reliquary-tc: anchor board:${BOARD}@2`],
+    ],
   ] as const)("once abandoned, %s", async (_what, op, nth, anchors, calls) => {
     const g = fakeGit();
     const h = heldGit(g, op, nth);

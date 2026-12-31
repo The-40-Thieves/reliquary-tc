@@ -387,6 +387,37 @@ describe("Scheduler (THE-462)", () => {
     }
   });
 
+  // Shutdown stops the ticks early and joins the runs later, so the second call must still wait.
+  it("a second stop() waits for a run the first one left in flight", async () => {
+    vi.useFakeTimers();
+    try {
+      let finish: () => void = () => {};
+      const sched = new Scheduler({ shutdownDeadlineMs: 5000 });
+      sched.register({
+        name: "slow",
+        intervalMs: 1000,
+        run: () =>
+          new Promise<void>((resolve) => {
+            finish = resolve;
+          }),
+      });
+      sched.start();
+      await vi.advanceTimersByTimeAsync(1000);
+      const first = sched.stop();
+      let joined = false;
+      const second = sched.stop().then(() => {
+        joined = true;
+      });
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(joined).toBe(false);
+      finish();
+      await Promise.all([first, second]);
+      expect(joined).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("higher priority runs first when several jobs are due at once", async () => {
     vi.useFakeTimers();
     try {
