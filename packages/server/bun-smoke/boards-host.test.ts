@@ -10,7 +10,6 @@
 import { Database } from "bun:sqlite";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { type AddressInfo, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -41,23 +40,29 @@ import { SENT_KINDS, standalonePolicy } from "@the-40-thieves/caravanserai-stand
 import { ServerConfigSchema } from "@the-40-thieves/reliquary-tc-shared";
 import { SignJWT } from "jose";
 import { FolderAcl } from "../src/acl";
-import { claimOperator } from "../src/auth/as-operator-store";
 import { hashPassword } from "../src/auth/as-password";
 import { BOARD_KEY_FILE_PREFIX, boardKeyStore } from "../src/auth/board-keys";
 import { buildBoardsVerifier } from "../src/auth/jwt-boot";
 import { ensureKeysDir } from "../src/auth/key-files";
-import { openOauthDb } from "../src/auth/oauth-db";
 import { authKeysDir } from "../src/auth/registry-markers";
 import { allBoardResources, boardResources } from "../src/auth/resource-set";
 import type { TokenVerifier } from "../src/auth/verifier";
 import { type BoardAccess, boardEdges, personaBoardAccess } from "../src/boards/access";
 import { openBoardHost, startBoards } from "../src/boards/start";
 import { openDatabase } from "../src/db/open";
-import { provisionAuthDb, provisionCacheDb } from "../src/db/provision";
-import { ToolRegistry } from "../src/mcp/registry";
-import { MetricsRecorder } from "../src/metrics/registry";
-import { type TransportsWiring, wireTransports } from "../src/runtime/transport-wiring";
-import { get, Jar, PASSWORD, post, submit } from "../test/as-operator-harness";
+import { provisionAuthDb } from "../src/db/provision";
+import type { TransportsWiring } from "../src/runtime/transport-wiring";
+import { Jar, PASSWORD } from "../test/as-operator-harness";
+import {
+  askConsent,
+  boot as bootServer,
+  browserAt,
+  CLIENT,
+  claim,
+  httpOnly,
+  ORIGIN as origin,
+  withAs,
+} from "./boards-boot";
 import { type Home, home, mcpAt } from "./boards-home";
 
 /** Looked up through a Map, so a token such as "__proto__" names no agent. */
@@ -216,16 +221,6 @@ async function hosting(cacheDir: string, board: { id: string; approval?: string[
   return { config, verifier, authDb, aclFor: () => undefined };
 }
 
-/** A port nothing listens on: the config takes no port 0. */
-const freePort = () =>
-  new Promise<number>((done, fail) => {
-    const probe = createServer().once("error", fail);
-    probe.listen(0, "127.0.0.1", () => {
-      const { port } = probe.address() as AddressInfo;
-      probe.close(() => done(port));
-    });
-  });
-
 describe("starting the configured boards", () => {
   const id = "01J0000000000000000000000D";
   let cacheDir = "";
@@ -272,15 +267,9 @@ describe("starting the configured boards", () => {
 
 describe("a server booted from a config with a board", () => {
   const id = "01J0000000000000000000000E";
-  const origin = "https://boards.test";
   const { home: atHome, mcp } = boardResources(`${origin}/mcp`, id);
   /** To read, to send, and what the vault's rule for the board's folder asks for. */
   const SCOPES = ["read:notes", "write:notes", "read:coord"];
-  const ruled = new FolderAcl({
-    readOnly: false,
-    defaultScopes: [],
-    rules: [{ glob: "coord/**", scopes: ["read:coord"] }],
-  });
   let root = "";
   let wiring: TransportsWiring | undefined;
   beforeEach(() => {
@@ -299,52 +288,26 @@ describe("a server booted from a config with a board", () => {
       cacheDir: root,
       vaults: [{ id: "team", path: root }],
       auth: { mode: "jwt", resource: `${origin}/mcp`, ...auth },
-      transports: {
-        stdio: false,
-        http: { enabled: true, host: "127.0.0.1", port: await freePort() },
-      },
+      acl: { rules: [{ glob: "coord/**", scopes: ["read:coord"] }] },
+      transports: await httpOnly(),
       personas: {
         writer: { vaults: ["team"], scopes: SCOPES, agent: "codex@cave" },
         unruled: { vaults: ["team"], scopes: SCOPES.slice(0, 2), agent: "other@cave" },
       },
       boards: { hosted: [{ id, vault: "team", folder: "coord" }] },
     });
-    if (config.auth.as?.enabled) {
-      // Claimed, or it answers no authorize request.
-      const { db, close } = await openOauthDb(config);
-      claimOperator(db, { username: "operator", passwordHash: password, now: Date.now() });
-      close();
-    }
-    const db = await openDatabase(":memory:");
-    provisionCacheDb(db);
-    wiring = await wireTransports({
-      config,
-      version: "0.0.0-test",
-      registry: new ToolRegistry({ rootResolver: () => undefined, aclResolver: () => ruled }),
-      vaultRegistry: {},
-      db,
-      firstVaultId: "team",
-      acl: new FolderAcl({ readOnly: false, defaultScopes: [], rules: [] }),
-      jobQueue: {},
-      metrics: new MetricsRecorder(),
-    } as unknown as Parameters<typeof wireTransports>[0]);
-    return `http://127.0.0.1:${config.transports.http.port}`;
-  };
-  const client = { client_id: "c1", redirect_uri: "https://app.test/cb" };
-  const withAs = {
-    as: {
-      enabled: true,
-      issuer: origin,
-      clients: [{ clientId: "c1", name: "C", redirectUris: [client.redirect_uri] }],
-    },
+    if (config.auth.as?.enabled) await claim(config, password);
+    const booted = await bootServer(config);
+    wiring = booted.wiring;
+    return booted.at;
   };
 
   test("its authorization server issues for the board, and its MCP endpoint names its metadata", async () => {
-    const at = await boot(withAs);
+    const at = await boot({ as: withAs });
     /** Where authorize sends a request for `resource`: on to sign in, or back with an error. */
     const asked = async (resource: string) => {
       const query = new URLSearchParams({
-        ...client,
+        ...CLIENT,
         response_type: "code",
         code_challenge: "c".repeat(43),
         code_challenge_method: "S256",
@@ -368,16 +331,9 @@ describe("a server booted from a config with a board", () => {
   });
 
   test("a client that knows only the MCP address signs in there and uses the board", async () => {
-    const at = await boot(withAs, await hashPassword(PASSWORD));
-    /** The server by its public address, over the socket. */
-    const request = (url: string | URL, init?: RequestInit) =>
-      fetch(String(url).replace(origin, at), { ...init, redirect: "manual" });
-    /** What the sign-in helpers need of it. */
-    const browser = {
-      app: { request },
-      issuer: origin,
-      url: (path: string) => origin + path,
-    } as unknown as Parameters<typeof get>[0];
+    const at = await boot({ as: withAs }, await hashPassword(PASSWORD));
+    const browser = browserAt(at);
+    const { request } = browser.app;
 
     const refused = await request(mcp, { method: "POST", body: "{}" });
     const named = /resource_metadata="([^"]+)"/.exec(refused.headers.get("www-authenticate") ?? "");
@@ -394,40 +350,16 @@ describe("a server booted from a config with a board", () => {
     expect(await (await request(`${wellKnown}/${id}`)).json()).toMatchObject({ resource: atHome });
     expect((await request(`${wellKnown}/01J0000000000000000000000F`)).status).toBe(404);
 
-    const verifier = "v".repeat(43);
-    const bound = { ...client, resource: document.resource };
-    const query = new URLSearchParams({
-      ...bound,
-      response_type: "code",
-      code_challenge: new Bun.CryptoHasher("sha256").update(verifier).digest("base64url"),
-      code_challenge_method: "S256",
-      scope: document.scopes_supported.join(" "),
-    });
-    const jar = new Jar();
-    const { res } = await get(browser, `/oauth/authorize?${query}`, jar);
-    const handle = new URL(res.headers.get("location") ?? "", at).searchParams.get("request") ?? "";
-    const operator = { username: "operator", password: PASSWORD, request: handle };
-    await submit(browser, `/oauth/login?request=${handle}`, operator, jar);
-    const page = await get(browser, `/oauth/consent?request=${handle}`, jar);
-    expect(page.text).toContain('<option value="writer"');
-    expect(page.text).not.toContain('<option value="unruled"');
-    const approve = async (persona: string) => {
-      const form = { csrf: page.csrf, request: handle, shown: SCOPES.join(" "), persona };
-      return (await post(browser, "/oauth/consent", { ...form, decision: "approve" }, jar)).res;
-    };
-    expect((await approve("unruled")).status).toBe(400);
-    const back = new URL((await approve("writer")).headers.get("location") ?? "");
-    const code = back.searchParams.get("code") ?? "";
-    const exchanged = await request(`${origin}/oauth/token`, {
-      method: "POST",
-      body: new URLSearchParams({
-        ...bound,
-        grant_type: "authorization_code",
-        code,
-        code_verifier: verifier,
-      }),
-    });
-    const { access_token } = (await exchanged.json()) as { access_token: string };
+    const asked = await askConsent(
+      browser,
+      new Jar(),
+      document.resource,
+      document.scopes_supported,
+    );
+    expect(asked.page.text).toContain('<option value="writer"');
+    expect(asked.page.text).not.toContain('<option value="unruled"');
+    expect((await asked.approve("unruled")).status).toBe(400);
+    const access_token = await asked.redeem(await asked.approve("writer"));
 
     const agent = await mcpAgent(new URL(`${at}/boards/${id}/mcp`), access_token);
     try {
@@ -439,7 +371,7 @@ describe("a server booted from a config with a board", () => {
   });
 
   test.each([
-    ["an authorization server", withAs],
+    ["an authorization server", { as: withAs }],
     ["a key set", { jwks: { keys: [] } }],
   ])("with only %s, a shared-secret token is a bad token", async (_what, auth) => {
     const at = await boot(auth);

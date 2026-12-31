@@ -26,8 +26,9 @@ import {
   post,
   tokenFields,
 } from "./as-flow-harness";
+import { postJson } from "./passkey-browser";
 import { makeTempDir, rmTemp } from "./tmp";
-import { VirtualAuthenticator } from "./webauthn-authenticator";
+import type { VirtualAuthenticator } from "./webauthn-authenticator";
 
 const ISSUER = "https://review.example.invalid";
 const RESOURCE = `${ISSUER}/mcp`;
@@ -247,45 +248,6 @@ export async function tokenFor(browser: Flow, jar: Jar, clientId: string, scope:
   return String(body.access_token);
 }
 
-async function postJson(browser: Flow, jar: Jar, path: string, extra: object, body: unknown) {
-  const res = await browser.app.request(browser.url(path), {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      origin: ISSUER,
-      cookie: jar.header(),
-      ...extra,
-    },
-    body: JSON.stringify(body),
-  });
-  const text = await res.text();
-  expect(res.status, `${path}: ${text}`).toBe(200);
-  return JSON.parse(text) as unknown;
-}
-
-/** One attribute of the element with this id, found by plain search of the page. */
-function attributeOf(html: string, id: string, attribute: string): string {
-  const start = html.indexOf(`id="${id}"`);
-  const tag = start < 0 ? "" : html.slice(start, html.indexOf(">", start));
-  const marker = `${attribute}="`;
-  const at = tag.indexOf(marker);
-  if (at < 0) return "";
-  const from = at + marker.length;
-  return tag.slice(from, tag.indexOf('"', from));
-}
-
-/** The signed-in operator enrols a passkey on the account page, as a browser would. */
-export async function enrolPasskey(browser: Flow, jar: Jar) {
-  const authenticator = new VirtualAuthenticator(ISSUER, new URL(ISSUER).hostname);
-  const page = await get(browser, "/oauth/account", jar);
-  const csrf = attributeOf(page.text, "passkey", "data-csrf");
-  const token = { "x-csrf-token": csrf };
-  const options = await postJson(browser, jar, "/oauth/passkey/register/options", token, {});
-  const response = authenticator.register(options as Parameters<typeof authenticator.register>[0]);
-  await postJson(browser, jar, "/oauth/passkey/register/verify", token, { response });
-  return authenticator;
-}
-
 async function oauthRows<T>(site: Site, sql: string): Promise<T[]> {
   const opened = await openOauthDb(resolveServeConfig(site.configPath));
   try {
@@ -431,4 +393,5 @@ export async function approveInBrowser(
 export const noteText = (site: Site, path: string): string =>
   readFileSync(join(site.root, path), "utf8");
 
+export { enrolPasskey } from "./passkey-browser";
 export { Jar };

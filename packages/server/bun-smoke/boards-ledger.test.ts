@@ -3,7 +3,6 @@
 // lives in Obsidian. The board host needs Bun, so this runs here and not in vitest.
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
-import { type AddressInfo, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mcpAgent } from "@the-40-thieves/caravanserai-conformance/driver";
@@ -17,6 +16,7 @@ import * as ledgerGit from "../src/ledger/git";
 import { inspectLedger } from "../src/ledger/inspect";
 import { parseLedger } from "../src/ledger/line";
 import { buildServerRuntime } from "../src/runtime/server-runtime";
+import { freePort } from "./boards-boot";
 
 const BOARD = "01J0000000000000000000000G";
 const SECRET = "s".repeat(48);
@@ -38,16 +38,6 @@ afterEach(() => {
   bridge?.mockRestore();
   rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
-
-/** A port nothing listens on: the config takes no port 0. */
-const freePort = () =>
-  new Promise<number>((done, fail) => {
-    const probe = createServer().once("error", fail);
-    probe.listen(0, "127.0.0.1", () => {
-      const { port } = probe.address() as AddressInfo;
-      probe.close(() => done(port));
-    });
-  });
 
 /** A server that hosts BOARD for the vault "team" and anchors that vault. */
 async function serverConfig() {
