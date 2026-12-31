@@ -34,7 +34,8 @@ export function resolvePersona(
   requestedVault: string | undefined,
   personas: PersonasConfig | undefined,
 ): PersonaResolutionResult {
-  const cfg = personas?.[personaName];
+  // Own names only: "constructor" is on every object.
+  const cfg = personas && Object.hasOwn(personas, personaName) ? personas[personaName] : undefined;
   if (!cfg) return { ok: false, reason: "unknown_persona" };
   const vaultId = requestedVault ?? cfg.vaults[0];
   if (vaultId === undefined || !cfg.vaults.includes(vaultId)) {
