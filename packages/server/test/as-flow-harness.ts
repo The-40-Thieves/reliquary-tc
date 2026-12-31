@@ -198,7 +198,7 @@ export async function makeFlow(
       auth,
       db: cacheDb,
       authRegistry: registry,
-      verifier: buildJwtVerifier(auth, registry, db) ?? undefined,
+      verifier: buildJwtVerifier(auth, registry, db, boards) ?? undefined,
       vaultId: opts.defaultVault ?? vaultDefs[0]?.id ?? "v1",
       acl: new FolderAcl({ readOnly: false, defaultScopes: [], rules: [] }),
       enableDnsRebindingProtection: false,

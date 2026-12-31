@@ -14,7 +14,7 @@ import { decodeJwt, errors } from "jose";
 import type { FolderAcl } from "../acl";
 import { AuthRejection, type AuthRejectionReason } from "../auth/jwt";
 import { narrowToTokenScopes, type PersonasAt, resolvePersona } from "../auth/persona";
-import { boardResources, namesABoard } from "../auth/resource-set";
+import { allowedResources, boardResources, namesABoard } from "../auth/resource-set";
 import type { TokenVerifier } from "../auth/verifier";
 import type { AuthRejectionDetail } from "../transports/http-auth";
 import { evaluatePathAcl, pathScopesRequired, pathScopesSatisfied } from "../vault/acl-path";
@@ -167,6 +167,9 @@ export function boardSignIn(
       return [[home, b] as const, [mcp, b] as const];
     }),
   );
+  /** Whether an address is a board's that is not configured. */
+  const gone = (address: string) =>
+    namesABoard(resource, address) && !allowedResources(resource).includes(address);
   return {
     scopes(id) {
       const board = boards.get(id);
@@ -176,7 +179,7 @@ export function boardSignIn(
     personasAt(address, scopes) {
       const board = byAddress.get(address);
       // A board that is not configured has no personas; the vault endpoint is not ours to decide.
-      if (board === undefined) return namesABoard(resource, address) ? {} : undefined;
+      if (board === undefined) return gone(address) ? {} : undefined;
       const token = new Set(scopes);
       const fits = (p: Persona) =>
         boardRole(p, board, aclFor, narrowToTokenScopes(new Set(p.scopes), token)) !== "none";

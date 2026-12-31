@@ -10,7 +10,7 @@ import {
   verifierAudience,
 } from "./protected-resource";
 import type { AuthRegistry } from "./registry";
-import { allowedResources, namesABoard } from "./resource-set";
+import { namesABoard, vaultAudiences } from "./resource-set";
 import { createTokenVerifier, type TokenVerifier, type TokenVerifierOptions } from "./verifier";
 
 /** The missing-audience deprecation line, once per call. `buildJwtVerifier` emits it; so does a boot
@@ -31,10 +31,11 @@ function refusingBoardTokens(
   verifier: TokenVerifier,
   resource: string | undefined,
   audience: string | string[] | undefined,
+  boards: readonly string[],
 ): TokenVerifier {
   if (resource === undefined) return verifier;
   const ofBoard = (a: string) => namesABoard(resource, a);
-  const own = [audience ?? allowedResources(resource)].flat().filter((a) => !ofBoard(a));
+  const own = vaultAudiences(resource, audience, boards);
   return {
     verify: async (token) => {
       const verified = await verifier.verify(token);
@@ -56,11 +57,14 @@ function refusingBoardTokens(
  *
  * THE-297: `jwksFile` loads ONCE here (file/inline only), so rotation is multiple kid'd keys in the
  * set, or a restart after replacing the file.
+ *
+ * `boards` are the ids of the hosted boards, whose addresses are no audience of this endpoint.
  */
 export function buildJwtVerifier(
   auth: ServerConfig["auth"],
   registry?: AuthRegistry,
   oauthDb?: Database,
+  boards: readonly string[] = [],
 ): TokenVerifier | null {
   // THE-456: bind the token audience. An explicit auth.audience wins; otherwise, when PRM is
   // configured or a JWKS verifies the tokens, default it to the canonical `resource` URI (RFC 9728
@@ -70,7 +74,7 @@ export function buildJwtVerifier(
   const audience = verifierAudience(auth);
   warnJwksWithoutAudience(auth);
   const verifier = verifierFor(auth, { audience }, registry, oauthDb);
-  return verifier && refusingBoardTokens(verifier, auth.resource, audience);
+  return verifier && refusingBoardTokens(verifier, auth.resource, audience, boards);
 }
 
 /**

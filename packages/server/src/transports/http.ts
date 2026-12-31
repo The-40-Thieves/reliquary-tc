@@ -445,7 +445,7 @@ export function createHttpApp(opts: HttpAppOptions): HttpApp {
   // construction from `buildJwtVerifier`, so there is a single recipe either way. null in "none"
   // mode or jwt-without-key-source.
   const verifier: TokenVerifier | null =
-    opts.verifier ?? buildJwtVerifier(opts.auth, opts.authRegistry, opts.oauthDb);
+    opts.verifier ?? buildJwtVerifier(opts.auth, opts.authRegistry, opts.oauthDb, opts.boards?.ids);
   const reviewIdentity = createReviewIdentitySource(opts);
 
   // MCP 2025-11-25 / RFC 9728 Protected Resource Metadata (THE-278). Public, non-secret discovery,

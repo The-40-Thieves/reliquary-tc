@@ -19,6 +19,7 @@ import {
   type BoardEndpoint,
   boardEdges,
   boardRole,
+  boardSignIn,
   type HostedBoard,
   memberAt,
   personaBoardAccess,
@@ -161,6 +162,19 @@ describe("boards config", () => {
     },
   );
 
+  it.each([HOME, MCP, `${MCP}?x=1`, MCP.replace("boards.test", "BOARDS.test:443")])(
+    "refuses a board at the vault endpoint's own address, auth.resource %s",
+    (resource) => {
+      const [message, ...more] = issues(config({}, { resource }));
+      expect(message).toMatch(new RegExp(`auth\\.resource.*address of the board ${BOARD}`));
+      expect(more).toEqual([]);
+      // Fine for another board, and without boards.
+      const other = { hosted: [{ id: OTHER, vault: "team", folder: "coord" }] };
+      for (const boards of [other, undefined])
+        expect(issues(config({ boards }, { resource }))).toEqual([]);
+    },
+  );
+
   it("refuses two personas speaking as one agent, and an agent id outside the grammar", () => {
     const shared = {
       ...personas,
@@ -282,8 +296,15 @@ describe("board roles and edges", () => {
 
 describe("a board token at the vault endpoint", () => {
   /** What the verifier `/mcp` uses makes of a token for `aud`: its persona, or the refusal. */
-  const atVault = async (aud: string | string[] | null, auth: Record<string, unknown> = {}) => {
-    const verifier = buildJwtVerifier(ServerConfigSchema.parse(config({}, auth)).auth);
+  const atVault = async (
+    aud: string | string[] | null,
+    auth: Record<string, unknown> = {},
+    hosted = [BOARD],
+  ) => {
+    const boards =
+      hosted.length > 0 ? { hosted: hosted.map((id) => hostedBoard(id, "team")) } : undefined;
+    const parsed = ServerConfigSchema.parse(config({ boards }, auth));
+    const verifier = buildJwtVerifier(parsed.auth, undefined, undefined, hosted);
     try {
       return (await verifier?.verify(await token({ persona: "writer" }, aud)))?.persona;
     } catch (e) {
@@ -301,14 +322,43 @@ describe("a board token at the vault endpoint", () => {
       expect(await atVault([url, "https://elsewhere.test/mcp"])).toBe("audience_mismatch");
     });
 
-    it("is refused when auth.audience lists that address", async () => {
-      expect(await atVault(url, { audience: [R, url] })).toBe("audience_mismatch");
-    });
-
     it("is accepted when it names the vault endpoint as well", async () => {
       expect(await atVault([R, url])).toBe("writer");
       expect(await atVault(["reliquary", url], { audience: "reliquary" })).toBe("writer");
     });
+  });
+
+  it.each([HOME, MCP])("is refused when auth.audience lists its address %s", async (url) => {
+    expect(await atVault(url, { audience: [R, url] })).toBe("audience_mismatch");
+    expect(await atVault(url, { audience: url })).toBe("audience_mismatch");
+  });
+
+  // The address of a board that is not hosted here, or of none.
+  describe.each([HOME, MCP])("whose own address is %s", (own) => {
+    it.each([
+      ["with another board", [OTHER]],
+      ["without boards", []],
+    ])("does not refuse its own tokens, %s", async (_what, hosted) => {
+      const external = { authorizationServers: ["https://as.test"] };
+      for (const auth of [
+        { resource: own },
+        { resource: own, ...external },
+        { audience: own },
+        { audience: [R, own] },
+      ]) {
+        expect(await atVault(own, auth, hosted), JSON.stringify(auth)).toBe("writer");
+      }
+      const board = HOME.replace(BOARD, OTHER);
+      expect(await atVault(board, { resource: own }, hosted)).toBe("audience_mismatch");
+    });
+  });
+
+  it.each([HOME, MCP])("leaves sign-in to a vault endpoint at %s to the vault", (own) => {
+    const elsewhere = [hostedBoard(OTHER, "team")];
+    const { personasAt } = boardSignIn(own, personas, elsewhere, aclFor);
+    expect(personasAt(own, ["*"])).toBeUndefined();
+    const gone = HOME.replace(BOARD, "01J0000000000000000000000C");
+    expect(personasAt(gone, ["*"])).toEqual({});
   });
 
   it("changes nothing for tokens that name no board", async () => {

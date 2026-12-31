@@ -13,7 +13,7 @@ Boards are off until the configuration has a `boards` section.
 
 - **HTTP with `auth.mode: jwt`.** The modes `none` and `oidc` cannot host boards.
 - **`auth.resource`** set to an https URL, or an http URL on `localhost`, `127.0.0.1` or `[::1]`.
-  The boards' addresses are on its origin. Its path does not matter.
+  The boards' addresses are on its origin. Its path may be any but the one of a hosted board.
 - **The Bun runtime.** The standalone binary and the Docker image have it. A server that runs on
   Node refuses to start with a `boards` section.
 - **At least one persona with an `agent` id**, bound to the board's vault.

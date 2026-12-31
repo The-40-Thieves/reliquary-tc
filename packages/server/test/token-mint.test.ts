@@ -474,6 +474,24 @@ describe("token mint --persona, from the command line to the verifier", () => {
     expect(decodeJwt((await mint(own.configPath, "--persona", "writer")).out).aud).toBe(resource);
   });
 
+  it.each([
+    ["the form of a board's address", MCP],
+    ["the form of a board's home", HOME],
+  ])("mints a persona token for a vault endpoint whose address has %s", async (_what, resource) => {
+    const other = { hosted: [{ id: OTHER, vault: "team", folder: "coord" }] };
+    for (const boards of [other, undefined]) {
+      const { configPath } = deploy({ auth: { ...auth, resource }, boards });
+      for (const more of [[], ["--aud", resource]]) {
+        const { out: token } = await mint(configPath, "--persona", "writer", ...more);
+        expect(decodeJwt(token).aud).toBe(resource);
+        expect(await verifies(configPath, token)).toMatchObject({ mcp: true });
+      }
+    }
+    const listed = deploy({ auth: { ...auth, audience: [R, resource] }, boards: undefined });
+    const { out: token } = await mint(listed.configPath, "--persona", "writer");
+    expect(decodeJwt(token).aud).toEqual([R, resource]);
+  });
+
   it("checks a board's address that a persona token takes from auth.audience", async () => {
     const one = deploy({ auth: { ...auth, audience: HOME } });
     await expect(mint(one.configPath, "--persona", "noAgent")).rejects.toThrow(/no role on/);
@@ -518,7 +536,14 @@ describe("token mint --persona, from the command line to the verifier", () => {
         board: await good(
           buildBoardsVerifier(config.auth, allBoardResources(R, [BOARD]), registry),
         ),
-        mcp: await good(buildJwtVerifier(config.auth, registry)),
+        mcp: await good(
+          buildJwtVerifier(
+            config.auth,
+            registry,
+            undefined,
+            config.boards?.hosted.map((b) => b.id),
+          ),
+        ),
       };
     } finally {
       close();

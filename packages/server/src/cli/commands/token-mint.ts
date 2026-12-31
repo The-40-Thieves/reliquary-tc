@@ -28,10 +28,10 @@ import { type AuthRegistry, summarizeScopes } from "../../auth/registry";
 import { openAuthRegistry } from "../../auth/registry-open";
 import { isReservedPrincipal } from "../../auth/reserved-principals";
 import {
-  allowedResources,
   boardResources,
   namesABoard,
   resemblesABoard,
+  vaultAudiences,
 } from "../../auth/resource-set";
 import { importSigningKey, isAsymmetricAlg } from "../../auth/signing-keys";
 import { applyEnvOverlays } from "../../config/load";
@@ -202,16 +202,18 @@ async function checkPersona(
   const resource = cfg.auth.resource;
   const aud = persona === undefined ? cmd.aud : minted;
   if (resource === undefined || aud === undefined) return;
+  const boards = cfg.boards?.hosted.map((b) => b.id) ?? [];
+  const own = vaultAudiences(resource, cfg.auth.audience, boards);
   if (Array.isArray(aud)) {
-    if (!aud.some((a) => namesABoard(resource, a))) return;
+    if (aud.every((a) => own.includes(a))) return;
     throw new CliError(
       "auth.audience lists a board's address, and a persona token is for one board or for the vault " +
         "endpoint. Choose the audience with --aud",
     );
   }
-  // An address that is almost a board's is a mistake, unless it is the vault endpoint's own.
-  const own = [cfg.auth.audience ?? allowedResources(resource)].flat();
-  const almost = persona !== undefined && !own.includes(aud) && resemblesABoard(resource, aud);
+  if (own.includes(aud)) return;
+  // An address that is almost a board's is a mistake.
+  const almost = persona !== undefined && resemblesABoard(resource, aud);
   if (almost || namesABoard(resource, aud)) await checkBoardUse(cfg, { ...cmd, aud }, resource);
 }
 

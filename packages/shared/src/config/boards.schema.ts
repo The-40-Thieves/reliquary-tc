@@ -106,10 +106,16 @@ function hasBoardOrigin(resource: string): boolean {
   }
 }
 
+/** The path of `resource`; undefined when that is no URL, which its own check has said. */
+function pathOf(resource: string | undefined): string | undefined {
+  return resource === undefined ? undefined : URL.parse(resource)?.pathname;
+}
+
 /**
  * Cross-section checks for `boards`: board tokens are bound to the board's addresses on the origin
  * of `auth.resource` and verified as `/mcp` tokens are, so boards need `auth.mode: jwt` with
- * `auth.resource`, on an origin a board can have; each board names a configured vault; ids are unique.
+ * `auth.resource`, on an origin a board can have; no board has the address of the vault endpoint; each
+ * board names a configured vault; ids are unique.
  */
 export function refineBoards(cfg: BoardsContext, ctx: z.RefinementCtx): void {
   if (cfg.boards === undefined) return;
@@ -127,6 +133,7 @@ export function refineBoards(cfg: BoardsContext, ctx: z.RefinementCtx): void {
       message: `boards need auth.resource to be an https URL, or an http URL on localhost, 127.0.0.1 or [::1]: the boards' addresses are on its origin. It is "${cfg.auth.resource}".`,
     });
   }
+  const own = pathOf(cfg.auth.resource);
   const vaults = new Set(cfg.vaults.map((v) => v.id));
   const seen = new Set<string>();
   cfg.boards.hosted.forEach((board, i) => {
@@ -135,6 +142,13 @@ export function refineBoards(cfg: BoardsContext, ctx: z.RefinementCtx): void {
         code: z.ZodIssueCode.custom,
         path: ["boards", "hosted", i, "vault"],
         message: `boards.hosted[${i}].vault "${board.vault}" is not a configured vault id.`,
+      });
+    }
+    if (own === `/boards/${board.id}` || own === `/boards/${board.id}/mcp`) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["auth", "resource"],
+        message: `auth.resource "${cfg.auth.resource}" is an address of the board ${board.id} (boards.hosted[${i}]): the vault endpoint needs one of its own, such as {origin}/mcp.`,
       });
     }
     if (seen.has(board.id)) {

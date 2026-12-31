@@ -304,7 +304,12 @@ export async function wireTransports(deps: TransportWiringDeps): Promise<Transpo
     const verifier: TokenVerifier | undefined =
       oidcVerifier ??
       (listensForBearers
-        ? (buildJwtVerifier(config.auth, authRegistry, oauthDb?.db) ?? undefined)
+        ? (buildJwtVerifier(
+            config.auth,
+            authRegistry,
+            oauthDb?.db,
+            config.boards?.hosted.map((b) => b.id),
+          ) ?? undefined)
         : undefined);
     // buildJwtVerifier says it when it runs; a stdio-only boot never builds one, but the config is
     // the same and the operator should hear it.

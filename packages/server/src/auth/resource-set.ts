@@ -73,17 +73,36 @@ export function allBoardResources(resource: string, ids: readonly string[]): str
   });
 }
 
-const BOARD_PATH = /^\/boards\/[0-9A-HJKMNP-TV-Z]{26}(\/mcp)?$/;
+const BOARD_PATH = /^\/boards\/([0-9A-HJKMNP-TV-Z]{26})(?:\/mcp)?$/;
 
-/** True when `audience` has the form of a board address on the origin of `resource`. The board need
- *  not be configured, so a token of a board that was removed is still told from a vault token. */
-export function namesABoard(resource: string, audience: string): boolean {
+/** The id in `audience` when that has the form of a board address on the origin of `resource`. */
+function boardIn(resource: string, audience: string): string | undefined {
   try {
     const u = new URL(audience);
-    return u.origin === new URL(resource).origin && BOARD_PATH.test(u.pathname);
+    return u.origin === new URL(resource).origin ? BOARD_PATH.exec(u.pathname)?.[1] : undefined;
   } catch {
-    return false;
+    return undefined;
   }
+}
+
+/** True when `audience` has the form of a board address on the origin of `resource`. The board need
+ *  not be configured, so a token of a board that was removed is still told from a vault token. The
+ *  vault endpoint's own address can have that form too: ask `vaultAudiences` first. */
+export function namesABoard(resource: string, audience: string): boolean {
+  return boardIn(resource, audience) !== undefined;
+}
+
+/** The audiences of the vault endpoint: `audience` when one is set, else the names of `resource`,
+ *  without the addresses of the boards hosted here (`boards`, their ids). */
+export function vaultAudiences(
+  resource: string,
+  audience: string | string[] | undefined,
+  boards: readonly string[],
+): string[] {
+  return [audience ?? allowedResources(resource)].flat().filter((a) => {
+    const id = boardIn(resource, a);
+    return id === undefined || !boards.includes(id);
+  });
 }
 
 const unescaped = (text: string): string =>
