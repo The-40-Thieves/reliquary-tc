@@ -150,11 +150,26 @@ describe("ledger verify", () => {
     expect(inspection.ok).toBe(false);
   });
 
-  it("leaves the ledger out of a sandbox replay's config", async () => {
+  it("leaves the ledger and the boards out of a sandbox replay's config", async () => {
     const d = await anchoredDeployment();
-    const cfg = { ...d.cfg, ledger: { vaults: ["team"], intervalMinutes: 15 } };
+    const cfg = {
+      ...d.cfg,
+      ledger: { vaults: ["team"], intervalMinutes: 15 },
+      boards: {
+        hosted: [
+          {
+            id: "01J0000000000000000000000A",
+            vault: "team",
+            folder: "coord",
+            approval: [],
+            peers: [],
+          },
+        ],
+      },
+    };
     const sandbox = sandboxRuntimeConfig(cfg, "team", { root: "/s", cacheDir: "/c" });
     expect(sandbox).not.toHaveProperty("ledger");
+    expect(sandbox).not.toHaveProperty("boards");
   });
 
   it("passes an intact ledger and fails once the anchored record is rewritten", async () => {

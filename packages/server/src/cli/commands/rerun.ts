@@ -33,10 +33,12 @@ import { type Cmd, resolveOrUsageExit } from "../shared";
  * while the run reported a clean observe-mode pass.
  *
  * The ledger goes too: closing the runtime writes and commits a last anchor, which no ACL gates.
+ * So do the boards: starting their host writes to their stores, and a running server holds those.
  */
 export function withReadOnlyAcl(cfg: ServerConfig): ServerConfig {
   const kept = { ...cfg };
   delete kept.ledger;
+  delete kept.boards;
   return {
     ...kept,
     acl: { ...cfg.acl, readOnly: true },
