@@ -78,7 +78,7 @@ export async function openNodeSqlite(
     const open = openReadonlyWithFallback(
       path,
       () => openDb({ readOnly: true }),
-      () => openDb(),
+      opts.noWritableFallback ? undefined : () => openDb(),
       {
         configure: (d) => {
           for (const p of readonlyConnectionPragmas(busyTimeoutMs)) d.exec(`PRAGMA ${p}`);

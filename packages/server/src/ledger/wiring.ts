@@ -3,7 +3,8 @@
 // host is mounted.
 //
 // Started after the transports, which hand the provenance recorder its signing key, and pushed as
-// the last boot layer, so it closes first: its final anchor still has the bridges and cache.db.
+// the last boot layer, so after a failed boot it closes first: its final anchor still has the bridges
+// and cache.db. A running server closes the returned anchorer itself, from the transports' close.
 import type { Database } from "../db/types";
 import type { ProvenanceRecorder } from "../provenance/recorder";
 import type { M4Deps } from "../tools/m4/shared";

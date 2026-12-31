@@ -61,7 +61,7 @@ import type { RuntimeCoreDeps } from "./runtime-core-types";
 import { wireRuntimeCore } from "./runtime-core-wiring";
 import { schedulerVaults, wireScheduler } from "./scheduler-wiring";
 import { makeSandboxRerun } from "./session-rerun-sandbox";
-import { joinReconcileOrExit, raceShutdownPhaseOrExit } from "./shutdown-phase";
+import { endRequests, joinReconcileOrExit, raceShutdownPhaseOrExit } from "./shutdown-phase";
 import { closeStdioOpened, stdioContext } from "./stdio-context";
 import { type StdioServing, startStdioServing } from "./stdio-wiring";
 import { wireStoresBehindBootstrapBarrier } from "./stores";
@@ -258,6 +258,7 @@ export async function buildServerRuntime(
   let gatewayConfigured = false;
   const bootReconcileAbort = new AbortController(); // GH #995: shared with the leader election's onPromote
   let leaderElection!: Awaited<ReturnType<typeof startVaultLeaderElection>>; // GH #995: hoisted for close()
+  let ledger: ReturnType<typeof startLedger>; // hoisted for close() too
 
   try {
     leaderElection = await startVaultLeaderElection({
@@ -503,7 +504,8 @@ export async function buildServerRuntime(
     });
     httpConstructSeconds = transports.httpConstructSeconds;
     postCoreLayers.push({ name: "transports", close: () => transports.close() });
-    startLedger(config, { db, vaultRegistry, bridges, governance, leaderElection }, postCoreLayers);
+    const ledgerDeps = { db, vaultRegistry, bridges, governance, leaderElection };
+    ledger = startLedger(config, ledgerDeps, postCoreLayers);
 
     // THE-458 item 6: re-sync the search index with the vault, both at boot (fire-and-forget, see
     // start() below) and on the scheduler.
@@ -600,7 +602,7 @@ export async function buildServerRuntime(
     taskRuns,
   } = requireBoot(postCore, "postCore");
 
-  let closed = false;
+  let closing: Promise<void> | undefined;
   let stdioServing: StdioServing | undefined;
   let cancelBootWarmup = (): void => {};
   let stopMemoryHistory: (() => void) | undefined;
@@ -655,23 +657,22 @@ export async function buildServerRuntime(
     }
   };
 
-  const close = async (reason: string): Promise<void> => {
-    // Idempotent: a second SIGTERM, or a test calling close() after start() already tore things
-    // down, must not re-run (and re-race) the drain below.
-    if (closed) return;
-    closed = true;
+  // One shutdown for every caller: a stop signal during a stdin-end close must wait for it, not exit.
+  const close = (reason: string): Promise<void> => (closing ??= shutDown(reason));
+  const shutDown = async (reason: string): Promise<void> => {
     cancelBootWarmup(); // a shutdown during boot must not launch the reconcile afterwards
     indexResources.embedderWarmup.cancel();
     fts.cancel();
     process.stderr.write(`reliquary-tc: shutting down (${reason})\n`);
-    await transports.close().catch(() => {}); // F3: no more requests FIRST (was LAST, after release)
-    await stdioServing?.close().catch(() => {}); // stdio ends with the runtime; a no-op after EOF
+    // Background work is told to stop before the ledger's wait; the drains below join it.
     // GH #995: abort the boot reconcile — left running it embeds with no deadline; both
     // flush() and embed-batches.ts's worker loop check this signal between sub-batches.
     bootReconcileAbort.abort();
     // THE-649: stop watching BEFORE draining. A late filesystem event would otherwise enqueue new
     // coordinator work while indexCoordinator.idle() below is waiting for the queue to empty.
     stopVaultWatch();
+    void scheduler.stop();
+    await endRequests({ stdioServing, transports, ledger, deadlineMs: SHUTDOWN_DRAIN_MS }); // F3
     // F3: JOIN the reconcile BEFORE draining below (was the other way round) — see shutdown-phase.ts.
     await joinReconcileOrExit(runReconcile.currentRun(), SHUTDOWN_DRAIN_MS);
     // THE-462/THE-457/GH #995/F3: scheduler/index/job drain race one deadline, same exit-then-throw.
@@ -681,8 +682,7 @@ export async function buildServerRuntime(
     stopMemoryHistory?.();
     await leaderElection.close(); // F3: release the lock LAST, once every writer above has stopped
     morgiana.emit(defaultVaultId, "tc.server.shutdown");
-    // Every opened resource below gets a best-effort, independently-guarded close — one failing
-    // must not skip the rest.
+    // Each close below is best-effort and guarded on its own: one failing must not skip the rest.
     try {
       await otel.shutdown();
     } catch {

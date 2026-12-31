@@ -211,9 +211,9 @@ export class Scheduler {
     this.arm();
   }
 
-  /** Clear the timer, abort the in-flight run(s), await settle under the bounded deadline. */
+  /** Clear the timer, abort the in-flight run(s), await settle under the bounded deadline. A later
+   *  call waits again for what still runs, so shutdown can stop the ticks early and join later. */
   async stop(): Promise<void> {
-    if (this.stopped) return;
     this.stopped = true;
     if (this.timer) {
       clearTimeout(this.timer);

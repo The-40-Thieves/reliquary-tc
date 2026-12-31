@@ -468,6 +468,16 @@ describe("THE-645 item 3 — withReadOnlyAcl", () => {
     expect(out.vaults[0]?.acl).toBeUndefined();
   });
 
+  it("drops the ledger: closing the runtime would anchor and commit in the real vault", () => {
+    const cfg = {
+      acl: { readOnly: false, defaultScopes: [], rules: [] },
+      vaults: [{ id: "a", root: "/tmp/a" }],
+      ledger: { vaults: ["a"], intervalMinutes: 60 },
+    } as never;
+    expect(withReadOnlyAcl(cfg)).not.toHaveProperty("ledger");
+    expect(cfg).toHaveProperty("ledger");
+  });
+
   it("does not mutate the input config", () => {
     const cfg = {
       acl: { readOnly: false, defaultScopes: [], rules: [] },

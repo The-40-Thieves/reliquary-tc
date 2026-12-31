@@ -148,7 +148,7 @@ function annotated(e: unknown, detail: string): unknown {
 export function openReadonlyWithFallback<T>(
   path: string,
   nativeOpen: () => T,
-  fallbackOpen: () => T,
+  fallbackOpen: (() => T) | undefined,
   handle: { configure: (db: T) => void; probe: (db: T) => void; close: (db: T) => void },
 ): { db: T; readonlyMode: "native" | "fallback" } {
   const sidecarsBefore = sidecarState(path);
@@ -175,12 +175,15 @@ export function openReadonlyWithFallback<T>(
     }
   };
   let nativeFailure: unknown;
-  if (!forceReadonlyOpenFallback()) {
+  if (fallbackOpen === undefined || !forceReadonlyOpenFallback()) {
     try {
       return { db: ready(nativeOpen(), forcedThrow), readonlyMode: "native" };
     } catch (e) {
-      const refusal = readonlyFallbackRefusal(path);
-      if (refusal !== undefined) {
+      const refusal =
+        fallbackOpen === undefined
+          ? "the caller allows no writable open"
+          : readonlyFallbackRefusal(path);
+      if (fallbackOpen === undefined || refusal !== undefined) {
         throw annotated(
           e,
           `readonly open failed (${errorFacts(e)}); fallback refused because ${refusal}`,

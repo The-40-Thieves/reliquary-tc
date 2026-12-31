@@ -96,6 +96,14 @@ Whether the raw config file explicitly set `plane.enabled` (vs. absent and defau
 
 After `wireRuntimeCore` succeeds, `postCoreLayers` starts with stores, OTEL, and governance. Leader election, the vault watcher, and transports are appended only after each finishes construction. A later failure attempts cleanup in reverse order: transports (if built), watcher, leader election, governance, OTEL, then stores. For example, the metrics endpoint's non-loopback-bind refusal occurs inside `wireTransports`, so the transports entry is absent but all earlier owners still unwind. `indexResources` contributes no cleanup of its own and is not repeated here.
 
+## `close()`: last ledger anchor
+
+`close()` first tells the reconcile, the vault watcher and the scheduler to stop, so none of them starts new work during the wait below; the drains after it join what still runs. Every caller gets the same shutdown promise, so a stop signal that follows the end of stdin waits for the anchor too.
+
+With a `ledger` section, `close()` closes the anchorer from the `beforeKeysClose` step of `transports.close()`: after stdio and the listeners have closed, so no new request moves a head, and before `oauth.db` and the auth registry close, because the anchor is signed with a registry key. The wait is capped by `SHUTDOWN_DRAIN_MS`, since the anchor goes through a git bridge in another process that may not answer. Running out of time writes one `[ledger]` line and shutdown goes on. The anchorer is then told to give up (`Anchorer.abandon()`): it checks after each answer of the bridge, so one that comes late leads to no further signature, request or log line. A stage or commit request already sent cannot be taken back: the companion may still finish it after this process has gone, so its outcome is unknown here. The next server writes an anchor that was left out and commits a line that was written but not staged. If the bridge had already staged the ledger, the commit waits until someone commits or unstages it, because a server never commits a ledger it did not stage itself.
+
+The anchor comes before the drains because the keys close with the transports, and because a drain that runs out of time exits the process. A job that writes during a drain is anchored by the next server. An observe-mode `rerun` builds its runtime without the `ledger` section, so closing it anchors nothing in the real vault.
+
 ## `close()` — job-runner drain (`#14`)
 
 No explicit contradiction drain happens here any more — durable jobs survive the process exiting mid-lease (`claim()`'s lease-expiry reclaim picks them up), so nothing is LOST by skipping a final drain. One bounded best-effort pass (`jobRunner.drainOnce`, bounded by `SHUTDOWN_DRAIN_MS`) still gives a live worker a chance to clear the queue before exit rather than always waiting out the lease.
