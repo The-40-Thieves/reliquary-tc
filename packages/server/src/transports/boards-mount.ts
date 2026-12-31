@@ -1,10 +1,19 @@
 // Coordination boards (caravanserai design 0004 section 2): MCP, A2A, the Agent Card, the home
 // record and the wake stream under /boards, never sharing /mcp. The board package checks tokens
-// itself (bound to the boards' own addresses); this edge adds the Host guard and the body cap /mcp has.
+// itself (bound to the boards' own addresses); this edge adds the Host guard /mcp has, and bounds on
+// the request body.
 import type { Hono } from "hono";
 import { readBoundedBody } from "./bounded-body";
 import { isHostAllowed } from "./host-guard";
-import { AUTHENTICATED_BODY_BOUNDS } from "./mcp-body";
+import { bearer } from "./http-auth";
+import { AUTHENTICATED_BODY_BOUNDS, type McpBodyBounds } from "./mcp-body";
+
+/** A POST with no bearer token, which is told that it needs one, or where a moved board went. As much
+ *  as the board package itself reads of it: room for a `send` of the largest envelope. */
+const TOKENLESS_BODY_BOUNDS: McpBodyBounds = {
+  maxBytes: Math.min(512 * 1024, AUTHENTICATED_BODY_BOUNDS.maxBytes),
+  deadlineMs: 10_000,
+};
 
 export interface BoardsMountOptions {
   /** The `/boards/*` handler (boards/start.ts). Null once it upgraded the request. */
@@ -13,6 +22,19 @@ export interface BoardsMountOptions {
   enableDnsRebindingProtection?: boolean | undefined;
   /** Extra Host header values accepted beyond loopback. */
   allowedHosts?: string[] | undefined;
+}
+
+/** The answer to a body that was not read whole. It closes the connection, as the rest may still come. */
+function refusedBody(status: 400 | 408 | 413, limit: number): Response {
+  const body =
+    status === 413
+      ? {
+          error: "too_large",
+          message: `the request body is over ${limit} bytes`,
+          details: { limit },
+        }
+      : { error: "bad_request", message: "the request body did not arrive in full" };
+  return Response.json(body, { status, headers: { Connection: "close" } });
 }
 
 export function mountBoards(app: Hono, o: BoardsMountOptions): void {
@@ -25,9 +47,10 @@ export function mountBoards(app: Hono, o: BoardsMountOptions): void {
     }
     let req = c.req.raw;
     if (req.method === "POST") {
-      const body = await readBoundedBody(req, AUTHENTICATED_BODY_BOUNDS);
-      if (!body.ok)
-        return c.json({ error: "bad_request", message: "request body refused" }, body.status);
+      const token = bearer(c.req.header("authorization"));
+      const bounds = token === null ? TOKENLESS_BODY_BOUNDS : AUTHENTICATED_BODY_BOUNDS;
+      const body = await readBoundedBody(req, bounds);
+      if (!body.ok) return refusedBody(body.status, bounds.maxBytes);
       req = new Request(req.url, { method: "POST", headers: req.headers, body: body.bytes });
     }
     // Null: the wake stream upgraded the socket, and Bun ignores what is returned after that.
