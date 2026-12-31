@@ -244,6 +244,95 @@ describe("anchoring chain heads", () => {
     expect(s.g.calls).toHaveLength(2);
   });
 
+  function deferred() {
+    let resolve: () => void = () => {};
+    let reject: (e: Error) => void = () => {};
+    const promise = new Promise<void>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    return { promise, resolve, reject };
+  }
+
+  /** A git bridge whose `nth` call of `op` waits until the test settles it. */
+  function heldGit(g: ReturnType<typeof fakeGit>, op: "status" | "stage", nth: number) {
+    const reached = deferred();
+    const held = deferred();
+    let count = 0;
+    const hold = async (name: string) => {
+      if (name !== op || ++count !== nth) return;
+      reached.resolve();
+      await held.promise;
+    };
+    const git: LedgerGit = {
+      status: async () => {
+        await hold("status");
+        return g.git.status();
+      },
+      stage: async (p) => {
+        await hold("stage");
+        return g.git.stage(p);
+      },
+      commit: g.git.commit,
+    };
+    return { git, reached: reached.promise, held };
+  }
+
+  it.each([
+    ["signs nothing after the first status", "status", 1, 0, []],
+    ["stages nothing after the second status", "status", 2, 1, []],
+    ["commits nothing after the stage", "stage", 1, 1, [`stage ${LEDGER_PATH}`]],
+  ] as const)("once abandoned, %s", async (_what, op, nth, anchors, calls) => {
+    const g = fakeGit();
+    const h = heldGit(g, op, nth);
+    const s = setup({ git: h.git });
+    // A round of the timer is still running when close() asks for the last one.
+    const rounds = [s.anchorer.anchor(), s.anchorer.close()];
+    await h.reached;
+    s.anchorer.abandon();
+    h.held.resolve();
+    await Promise.all(rounds);
+    expect(s.ledger().lines).toHaveLength(anchors);
+    expect(g.calls).toEqual(calls);
+    expect(s.logs).toEqual([]);
+  });
+
+  it("once abandoned, goes on to no other vault", async () => {
+    const h = heldGit(fakeGit(), "status", 1);
+    const asked: string[] = [];
+    const vault = (id: string, git: LedgerGit | string): LedgerVault => ({
+      id,
+      root: tempRoot(),
+      chains: () => [],
+      git: () => {
+        asked.push(id);
+        return git;
+      },
+    });
+    const anchorer = new Anchorer({
+      vaults: [vault("first", h.git), vault("second", "no bridge")],
+      intervalMs: 3_600_000,
+      log: () => {},
+    });
+    const closing = anchorer.close();
+    await h.reached;
+    anchorer.abandon();
+    h.held.resolve();
+    await closing;
+    expect(asked).toEqual(["first"]);
+  });
+
+  it("logs no failure of a round that was abandoned", async () => {
+    const h = heldGit(fakeGit(), "status", 1);
+    const s = setup({ git: h.git });
+    const closing = s.anchorer.close();
+    await h.reached;
+    s.anchorer.abandon();
+    h.held.reject(new Error("the bridge timed out"));
+    await closing;
+    expect(s.logs).toEqual([]);
+  });
+
   it("anchors only on the leader", async () => {
     const s = setup({ leader: false });
     await s.anchorer.anchor();

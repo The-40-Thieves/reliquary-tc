@@ -87,8 +87,10 @@ export interface TransportsWiring {
   ) => ReturnType<typeof prepareWriteNoteReview>;
   /** Idempotent: closes whichever of HTTP/metrics were actually opened; a no-op transport
    *  contributes nothing. Safe to call more than once (each handle's own close() is awaited only
-   *  the first time — see server-runtime.ts's close(), which guards the whole shutdown sequence). */
-  close(): Promise<void>;
+   *  the first time — see server-runtime.ts's close(), which guards the whole shutdown sequence).
+   *  `beforeKeysClose` runs once the listeners have closed and before oauth.db and the auth registry
+   *  do: the last moment a signing key is available, for work that needs requests to have ended. */
+  close(o?: { beforeKeysClose?: () => Promise<void> }): Promise<void>;
 }
 
 /**
@@ -198,7 +200,7 @@ export async function wireTransports(deps: TransportWiringDeps): Promise<Transpo
   }
 
   let closing: Promise<void> | undefined;
-  const close = () =>
+  const close: TransportsWiring["close"] = (o) =>
     (closing ??= (async () => {
       deps.managedReviewAdmission?.unbind();
       managedReviews?.close();
@@ -209,9 +211,13 @@ export async function wireTransports(deps: TransportWiringDeps): Promise<Transpo
           await metricsHandle?.close();
         } finally {
           try {
-            oauthDb?.close();
+            await o?.beforeKeysClose?.();
           } finally {
-            opened?.close();
+            try {
+              oauthDb?.close();
+            } finally {
+              opened?.close();
+            }
           }
         }
       }

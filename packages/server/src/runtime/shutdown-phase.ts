@@ -127,6 +127,50 @@ export async function joinInFlightReconcile(
   ]);
 }
 
+/** The parts of the ledger's anchorer that shutdown uses. */
+interface ClosingLedger {
+  close(): Promise<void>;
+  abandon(): void;
+}
+
+/**
+ * Closes the vault ledger, which writes its last anchor, and waits at most `deadlineMs` for it: the
+ * anchor goes through a git bridge in another process, which may not answer. Unlike the drains here,
+ * running out of time does not exit: the ledger is told to give up, so an answer that comes later
+ * writes and commits nothing after the keys have closed. The next server that starts writes an
+ * anchor left out and commits one written but not staged. One already staged waits, as any staged
+ * ledger that server did not stage itself, until it is committed or unstaged by hand.
+ */
+export async function closeLedgerWithin(
+  ledger: ClosingLedger | undefined,
+  deadlineMs: number,
+): Promise<void> {
+  if ((await joinInFlightReconcile(ledger?.close(), deadlineMs)) === "timeout") {
+    ledger?.abandon();
+    process.stderr.write(
+      `[ledger] the last anchor did not finish within ${deadlineMs} ms; shutting down without waiting for it\n`,
+    );
+  }
+}
+
+/**
+ * The first step of close() (F3: no more requests FIRST, before the drains and the lock release):
+ * ends stdio, a no-op after EOF, and then the listeners. The ledger's last anchor needs final heads,
+ * so it follows both, and a signing key, so the auth registry closes after it.
+ */
+export async function endRequests(opts: {
+  stdioServing: { close(): Promise<void> } | undefined;
+  transports: { close(o: { beforeKeysClose: () => Promise<void> }): Promise<void> };
+  ledger: ClosingLedger | undefined;
+  deadlineMs: number;
+}): Promise<void> {
+  const { stdioServing, transports, ledger, deadlineMs } = opts;
+  await stdioServing?.close().catch(() => {});
+  await transports
+    .close({ beforeKeysClose: () => closeLedgerWithin(ledger, deadlineMs) })
+    .catch(() => {});
+}
+
 /**
  * server-runtime.ts's close()-path wrapper around `joinInFlightReconcile` above — extracted
  * alongside it (same reason: server-runtime.ts's own 700-line noExcessiveLinesPerFile ceiling)

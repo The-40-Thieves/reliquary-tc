@@ -96,6 +96,7 @@ export class Anchorer {
   private readonly recovered = new Set<string>();
   private readonly said = new Set<string>();
   private closed: Promise<void> | undefined;
+  private abandoned = false;
 
   constructor(private readonly o: AnchorerOptions) {}
 
@@ -122,6 +123,12 @@ export class Anchorer {
     return this.closed;
   }
 
+  /** Give up on the rounds running and queued: from here on none signs, stages, commits or logs,
+   *  however late the git bridge answers. For a close that nobody waits for any more. */
+  abandon(): void {
+    this.abandoned = true;
+  }
+
   private once(key: string, message: string): void {
     if (this.said.has(key)) return;
     this.said.add(key);
@@ -131,9 +138,11 @@ export class Anchorer {
   private async round(): Promise<void> {
     if (this.o.isLeader !== undefined && !this.o.isLeader()) return;
     for (const v of this.o.vaults) {
+      if (this.abandoned) return;
       try {
         await this.anchorVault(v);
       } catch (e) {
+        if (this.abandoned) return;
         this.once(`${v.id}:error:${describe(e)}`, `[ledger] vault ${v.id}: ${describe(e)}`);
       }
     }
@@ -205,11 +214,14 @@ export class Anchorer {
       return;
     }
     await this.recover(v, git);
+    if (this.abandoned) return;
     const written = this.appendMovedHeads(v);
     const labels = [...(this.uncommitted.get(v.id) ?? []), ...written];
     if (labels.length === 0) return;
     this.uncommitted.set(v.id, labels);
-    const waiting = this.waitingOn(v.id, await git.status());
+    const status = await git.status();
+    if (this.abandoned) return;
+    const waiting = this.waitingOn(v.id, status);
     if (waiting !== undefined) {
       this.once(
         `${v.id}:staged:${waiting.key}`,
@@ -219,6 +231,7 @@ export class Anchorer {
     }
     this.stagedHere.add(v.id);
     await git.stage(LEDGER_PATH);
+    if (this.abandoned) return;
     await git.commit(`reliquary-tc: anchor ${labels.join(", ")}`);
     this.stagedHere.delete(v.id);
     this.uncommitted.delete(v.id);

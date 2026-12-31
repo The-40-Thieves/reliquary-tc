@@ -14,8 +14,9 @@ import { logShutdownError } from "./shutdown-phase";
 // (this ticket's own bug was exactly that: a pass nothing here awaited or could cancel) would
 // otherwise leave the process needing SIGKILL again. This is last-resort insurance, armed the
 // moment a signal is actually being handled, generous enough that it never fires on a normal
-// bounded close (SHUTDOWN_DRAIN_MS + the scheduler's own deadline is 10s in the worst case today).
-const HARD_EXIT_MS = 15_000;
+// bounded close (the last ledger anchor, the reconcile join and the drain wait SHUTDOWN_DRAIN_MS
+// each, 15s in the worst case today).
+const HARD_EXIT_MS = 20_000;
 
 /**
  * Register SIGTERM/SIGINT to run `runtime.close(<signal reason>)` then exit 0. Returns a disposer
