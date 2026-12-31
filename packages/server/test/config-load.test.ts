@@ -1,6 +1,7 @@
 import { writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   applyEnvOverlays,
   finalizeConfig,
@@ -520,6 +521,28 @@ describe("deployment env overlays (applyEnvOverlays / finalizeConfig)", () => {
     ).transports.http.allowedHosts as string[];
     expect(isHostAllowed("umbrel.local:8765", allowed)).toBe(true);
     expect(isHostAllowed("evil.example:8765", allowed)).toBe(false);
+  });
+});
+
+describe("boards.dir", () => {
+  const boardsAt = (boardsDir: string) => {
+    const hosted = [{ id: "01J0000000000000000000000A", vault: "v1", folder: "coord" }];
+    const config = writeConfig({
+      vaults: [{ id: "v1", path: "/tmp/v1" }],
+      auth: { mode: "jwt", jwtSecret: "s".repeat(40), resource: "https://boards.test/mcp" },
+      boards: { hosted, dir: boardsDir },
+    });
+    return loadConfig(config).boards?.dir;
+  };
+
+  it("is taken from the home directory when it is relative, wherever the server starts", () => {
+    const cwd = vi.spyOn(process, "cwd").mockReturnValue(dir);
+    expect(boardsAt("stores/boards")).toBe(join(homedir(), "stores", "boards"));
+    cwd.mockRestore();
+  });
+
+  it("is kept when it is absolute", () => {
+    expect(boardsAt(join(dir, "boards"))).toBe(join(dir, "boards"));
   });
 });
 

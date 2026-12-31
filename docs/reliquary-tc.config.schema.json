@@ -2465,7 +2465,7 @@
       "type": "object",
       "properties": {
         "dir": {
-          "description": "Directory holding the boards' stores. Default: `{cacheDir}/boards`.",
+          "description": "Directory holding the boards' stores. A relative path is taken from the home directory, as for `cacheDir`. Default: `{cacheDir}/boards`.",
           "type": "string",
           "minLength": 1
         },

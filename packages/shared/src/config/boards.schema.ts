@@ -68,7 +68,9 @@ export const BoardsConfigSchema = z
       .string()
       .min(1)
       .optional()
-      .describe("Directory holding the boards' stores. Default: `{cacheDir}/boards`."),
+      .describe(
+        "Directory holding the boards' stores. A relative path is taken from the home directory, as for `cacheDir`. Default: `{cacheDir}/boards`.",
+      ),
     hosted: z
       .array(HostedBoardSchema)
       .min(1)

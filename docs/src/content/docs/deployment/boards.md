@@ -61,7 +61,7 @@ This example shows only the parts a board needs:
 | `boards.hosted[].folder` | The folder in that vault that the board stands for. The board writes no notes into it. |
 | `boards.hosted[].approval` | Kinds of writes that wait for a human decision. Empty by default. |
 | `boards.hosted[].peers` | Which other machines may speak for which agents. Empty by default: no machine may. |
-| `boards.dir` | Where the boards' databases are kept. Default `{cacheDir}/boards`. |
+| `boards.dir` | Where the boards' databases are kept. A relative path is taken from the home directory, as for `cacheDir`. Default `{cacheDir}/boards`. |
 
 The configuration is read at the start. Restart the server after you change boards, personas or
 the ACL.
