@@ -40,7 +40,13 @@ export type PathAclDecision =
   | { allowed: true; deniedBy: null; matchedGlob: string | null }
   | {
       allowed: false;
-      deniedBy: "read_only" | "read_paths" | "write_paths" | "delete_paths" | "schema_file";
+      deniedBy:
+        | "read_only"
+        | "read_paths"
+        | "write_paths"
+        | "delete_paths"
+        | "schema_file"
+        | "ledger_file";
       matchedGlob: string | null;
       /** Set when the path is under an immutable folder (a vault's raw sources), so the caller can
        *  say so instead of blaming a whitelist. */
@@ -64,6 +70,13 @@ export function evaluatePathAcl(
   controlFile?: ControlFile,
 ): PathAclDecision {
   const decision = whitelistDecision(acl, op, path, controlFile);
+  // The server's ledger, under either name and also without an ACL. The read-only switch is named first.
+  if (
+    op !== "read" &&
+    decision.deniedBy !== "read_only" &&
+    (isLedgerPlace(path) || isLedgerPlace(normalizeVaultPath(written)))
+  )
+    return { allowed: false, deniedBy: "ledger_file", matchedGlob: null };
   if (decision.allowed && schemaLayerRefused(acl, op, written, path, grantedScopes))
     return { allowed: false, deniedBy: "schema_file", matchedGlob: decision.matchedGlob };
   return decision;
@@ -125,7 +138,6 @@ function whitelistDecision(
       matchedGlob: null,
     };
   if (op !== "read") {
-    if (isLedgerPlace(path)) return { allowed: false, deniedBy: `${op}_paths`, matchedGlob: null };
     const immutable = acl.immutableGlobFor(path);
     if (immutable !== null)
       return {
@@ -235,6 +247,12 @@ export function enforcePathAcl(
   if (!decision.allowed) {
     if (decision.immutable) immutableDenied();
     if (decision.deniedBy === "schema_file") schemaDenied();
+    if (decision.deniedBy === "ledger_file")
+      throw err.aclDenied(`the vault's ledger is kept for the server; ${op} denied`, {
+        path: redactedPath,
+        op,
+        reason: "ledger_file",
+      });
     if (decision.deniedBy === "read_only")
       throw err.readOnlyMode(`vault is read-only; ${op} denied`, { path: redactedPath, op });
     throw err.aclDenied(`path is outside the ${op} whitelist`, { path: redactedPath, op });
