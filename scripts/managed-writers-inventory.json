@@ -226,6 +226,14 @@
       "note": "Creates the cache directory before opening oauth.db. The auth command is allowed in a marked runtime."
     },
     {
+      "file": "packages/server/src/cli/commands/auth-as-scopes.ts",
+      "function": "runAuthAsScopes",
+      "call": "fs.mkdirSync",
+      "count": 1,
+      "class": "private-state",
+      "note": "Creates the cache directory before opening oauth.db. The auth command is allowed in a marked runtime."
+    },
+    {
       "file": "packages/server/src/cli/commands/auth-as-vaults.ts",
       "function": "runAuthAsVaults",
       "call": "fs.mkdirSync",

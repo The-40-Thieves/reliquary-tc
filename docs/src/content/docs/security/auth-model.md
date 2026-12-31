@@ -671,6 +671,13 @@ The bundled server is off until you enable it. Set these in the config (every ke
   another vault. A grant that stops gets `invalid_grant` at its next code exchange and every refresh and is asked for consent again; a grant that
   names no vault issues for the one allowed vault, or is refused while several are allowed. Access tokens already
   issued are not revoked and work until they expire (revoke the grant to end them at once).
+  `reliquary-tc auth as scopes show|set|clear --user <name>` does the same for `scopes_allowed`. `set --scopes
+  <scope>[,<scope>...]` takes full scopes (`read:notes`), whole families (`write:*`) and `*`. The list is an upper bound
+  on every grant of the account and adds nothing to one, so a short list can stop clients that hold other scopes: the
+  command prints what each live grant would lose or regain and needs `--yes` when that changes what it issues. Where the
+  list holds only a part of a grant's wildcard (`read:notes` of `read:*`), that part is issued only where the sign-in or
+  the refresh names it. An account may decide held board writes in the browser only while the list names `admin:board`;
+  `'*,admin:board'` allows that and limits no grant. All three commands print whether the account may.
   `POST /oauth/revoke` (RFC 7009) revokes a refresh token's family or an access token's `jti`, and answers an empty
   200 for anything else. On the host, `reliquary-tc auth as grants list [--all]` shows what has been granted and
   `auth as grants revoke <id>` kills a grant's refresh tokens and live access tokens at once.
