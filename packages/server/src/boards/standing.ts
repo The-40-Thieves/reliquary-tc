@@ -1,6 +1,7 @@
 // Whether a caller that keeps a connection open, a wake stream or an inbox call that waits, may still
-// keep it. Neither a revocation nor a changed folder ACL is announced to this process, so the token
-// and member checks are repeated, for as long as somebody listens.
+// keep it. A revocation is not announced to this process, so the check is repeated for as long as
+// somebody listens, and a token that expired meanwhile fails it too. Personas and folder ACLs do not
+// change while the server runs.
 import type { TokenStanding } from "@the-40-thieves/caravanserai-core/mcp";
 import { type BoardAccess, type BoardCaller, type BoardEndpoint, memberAt } from "./access";
 

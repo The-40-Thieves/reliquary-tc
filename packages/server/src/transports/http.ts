@@ -465,8 +465,7 @@ export function createHttpApp(opts: HttpAppOptions): HttpApp {
       const doc = buildProtectedResourceMetadata(opts.auth, surface);
       app.get(path, (c) => c.json(doc));
     }
-    // Two documents per hosted board, one for each of its addresses. Built per request: the vault's
-    // folder rules, which decide the scopes, can be reloaded.
+    // Two documents per hosted board, one for each of its addresses.
     const { boards } = opts;
     for (const { id, resource, path } of boardMetadataPaths(opts.auth, boards?.ids ?? [])) {
       app.get(path, (c) => {
