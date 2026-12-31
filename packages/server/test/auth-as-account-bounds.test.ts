@@ -11,6 +11,7 @@ import {
   consentPage,
   consentPost,
   exchange,
+  get,
   handleOf,
   Jar,
   loginFor,
@@ -448,7 +449,7 @@ describe("bounds that change while the consent page is open", () => {
     narrow(flow, "scopes_allowed", "write:notes");
     const asked = await approve(opened);
     expect(asked.res.status).toBe(303);
-    expect(asked.res.headers.get("location")).toBe(`/oauth/consent?request=${handle}`);
+    expect(asked.res.headers.get("location")).toBe(`/oauth/consent?request=${handle}&ask=1`);
     expect(granted(flow)).toEqual([]);
 
     const fresh = await consentPage(flow, jar, handle);
@@ -478,9 +479,34 @@ describe("bounds that change while the consent page is open", () => {
         },
         jar,
       );
-      expect(asked.res.headers.get("location")).toBe(`/oauth/consent?request=${handle}`);
+      expect(asked.res.headers.get("location")).toBe(`/oauth/consent?request=${handle}&ask=1`);
       expect(granted(flow)).toEqual([]);
       expect(rows(flow, "SELECT 1 FROM auth_codes")).toHaveLength(0);
     },
   );
+
+  it("asking again shows a page even where a remembered sign-in is silent", async () => {
+    const flow = await makeFlow(SILENT);
+    await remember(flow);
+    narrow(flow, "scopes_allowed", "read:notes");
+    const { jar, page } = await again(flow);
+    expect(page.seen.res.status).toBe(200);
+    narrow(flow, "scopes_allowed", null);
+    const form = { request: page.request, decision: "approve" };
+    const asked = await post(flow, "/oauth/consent", { ...form, csrf: page.csrf }, jar);
+    const codes = () => rows(flow, "SELECT 1 FROM auth_codes");
+
+    const shown = await get(flow, asked.res.headers.get("location") ?? "", jar);
+    expect(shown.res.status).toBe(200);
+    expect(shown.text).toContain("Create and change notes");
+    expect(codes()).toHaveLength(1);
+    const done = await post(
+      flow,
+      "/oauth/consent",
+      { ...form, csrf: shown.csrf, remembered: "1" },
+      jar,
+    );
+    expect(codeOf(done.res.headers.get("location"))).not.toBe("");
+    expect(codes()).toHaveLength(2);
+  });
 });
