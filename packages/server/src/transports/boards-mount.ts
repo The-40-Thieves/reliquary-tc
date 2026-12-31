@@ -1,7 +1,8 @@
 // Coordination boards (caravanserai design 0004 section 2): MCP, A2A, the Agent Card, the home
 // record and the wake stream under /boards, never sharing /mcp. The board package checks tokens
 // itself (bound to the boards' own addresses); this edge adds the Host and Origin guard /mcp has,
-// and /mcp's bounds on the body of a caller whose token is good. No other body is read.
+// and /mcp's bounds on the body of a caller whose token is good. No other body is used here: the
+// listener discards what comes of it (closeIfBodyUnread in serve.ts), so that the client gets the answer.
 import type { Hono } from "hono";
 import type { BoardsFetch } from "../boards/paths";
 import { readBoundedBody } from "./bounded-body";

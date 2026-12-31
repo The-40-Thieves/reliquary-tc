@@ -291,9 +291,10 @@ that is long enough.
 
 ### Request bodies
 
-The server checks the token first. It answers a request without a good token without reading its
-body. With a good one the body may be up to 4 MiB and may take 30 seconds to arrive. A larger body
-gets 413, a slower one 408, and the connection is closed.
+The server checks the token first. It refuses a request without a good token without using its body.
+So that the client gets the answer, the server first discards what still arrives of that body, up to
+4 MiB and for at most a quarter of a second. With a good token the body may be up to 4 MiB and may
+take 30 seconds to arrive. A larger body gets 413, a slower one 408, and the connection is closed.
 
 ### Web pages
 
