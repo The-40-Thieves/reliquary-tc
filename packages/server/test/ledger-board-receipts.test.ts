@@ -1,14 +1,20 @@
 // The read-only reader over a hosted board's database, on a file made here with the board engine's
 // receipts table. The receipts and their hashes are the `chain` vector of the caravanserai spec
 // (spec/vectors/receipts.json): each hash is the `prev` the board signed into the next receipt.
+import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { openDatabase } from "../src/db/open";
-import type { Database } from "../src/db/types";
+import { boardKeyId } from "../src/auth/board-keys";
 import { canonicalJson } from "../src/hash";
 import { openBoardReceipts } from "../src/ledger/board-receipts";
 import { sha256Hex } from "../src/provenance/store";
+import {
+  insertReceipt as insert,
+  newBoardDb,
+  randomSeed,
+  signedReceipt,
+} from "./board-receipts-fixture";
 import { makeTempDir, rmTemp } from "./tmp";
 
 const BOARD = "01JF3Q2Z8X5V7W9Y0A1B2C3D4E";
@@ -24,6 +30,12 @@ const HASHES = [
   "sha256:c39a2c24906c952f4379e44a33debb52e4abd3ee9143924e9f3b0b1c410f6b08",
 ] as const;
 
+/** The seed that signed the vector: the SHA-256 of its label (spec/vectors/README.md), public on purpose. */
+const SEED = new Uint8Array(createHash("sha256").update("caravanserai/1 test key board").digest());
+const KEY = boardKeyId(SEED);
+const NOT_RECORDED = "its last receipt is not the one the board recorded";
+const NOT_SIGNED = "its last receipt is not signed with the board's key";
+
 const dirs: string[] = [];
 const open: { close?(): void }[] = [];
 afterEach(() => {
@@ -38,17 +50,11 @@ function boardFile(): string {
   return join(dir, `${BOARD}.sqlite`);
 }
 
-const insert = (db: Database, seq: number, hash: string, body: string) =>
-  db.prepare("INSERT INTO receipts (seq, hash, body) VALUES (?, ?, ?)").run(seq, hash, body);
-
 /** A board database holding the first `count` receipts, with the connection that wrote it open. */
 async function board(count: number = BODIES.length) {
   const path = boardFile();
-  const writer = await openDatabase(path);
+  const writer = await newBoardDb(path);
   open.push(writer);
-  writer.exec(
-    "CREATE TABLE receipts (seq INTEGER PRIMARY KEY, hash TEXT NOT NULL, body TEXT NOT NULL)",
-  );
   for (let i = 0; i < count; i++) insert(writer, i + 1, HASHES[i] as string, BODIES[i] as string);
   return { path, writer };
 }
@@ -67,13 +73,10 @@ function closeNow(receipts: { close(): void }): void {
   receipts.close();
 }
 
-/** The last receipt with some members changed, and a hash column that agrees with the change. */
-function changed(members: Record<string, unknown>): { body: string; hash: string } {
-  const { sig, ...rest } = { ...JSON.parse(BODIES[2]), ...members };
-  return {
-    body: canonicalJson({ ...rest, sig }),
-    hash: `sha256:${sha256Hex(canonicalJson(rest))}`,
-  };
+/** The last receipt with some members changed, signed again, and its hash. */
+function changed(members: Record<string, unknown>, seed = SEED) {
+  const { sig: _sig, ...rest } = JSON.parse(BODIES[2]);
+  return signedReceipt({ ...rest, ...members }, seed);
 }
 
 /** The same members and values, written in the opposite order. */
@@ -84,7 +87,7 @@ describe("reading a board's receipts", () => {
   it("gives the head and the hash at each seq as the board computed them", async () => {
     const { path } = await board();
     const receipts = await reader(path);
-    expect(receipts.head()).toEqual({ seq: 3, hash: HASHES[2] });
+    expect(receipts.head(KEY)).toEqual({ seq: 3, hash: HASHES[2] });
     expect([1, 2, 3].map((seq) => receipts.recordAt(seq))).toEqual(
       HASHES.map((hash) => ({ hash })),
     );
@@ -98,7 +101,7 @@ describe("reading a board's receipts", () => {
     const receipts = await reader(path);
     expect(hash).not.toBe(HASHES[2]);
     expect(receipts.recordAt(3)).toEqual({ hash });
-    expect(receipts.head()).toBeUndefined();
+    expect(() => receipts.head(KEY)).toThrow(NOT_RECORDED);
   });
 
   it("does not take the hash column's word", async () => {
@@ -106,7 +109,7 @@ describe("reading a board's receipts", () => {
     writer.prepare("UPDATE receipts SET hash = ? WHERE seq = 3").run(HASHES[0]);
     const receipts = await reader(path);
     expect(receipts.recordAt(3)).toEqual({ hash: HASHES[2] });
-    expect(receipts.head()).toBeUndefined();
+    expect(() => receipts.head(KEY)).toThrow(NOT_RECORDED);
   });
 
   it.each([
@@ -118,14 +121,33 @@ describe("reading a board's receipts", () => {
     writer.prepare("UPDATE receipts SET body = ?, hash = ? WHERE seq = 3").run(body, hash);
     const receipts = await reader(path);
     expect(receipts.recordAt(3)).toEqual({ hash });
-    expect(receipts.head()).toBeUndefined();
+    expect(() => receipts.head(KEY)).toThrow(NOT_RECORDED);
+  });
+
+  const other = randomSeed();
+  const { sig, ...unsigned } = JSON.parse(BODIES[2]);
+  const carol = { ...unsigned, sender: "carol" };
+  it.each([
+    ["is signed with another key", changed({}, other)],
+    ["names the other key that signed it", changed({ key: boardKeyId(other) }, other)],
+    ["has no signature", { ...changed({}), body: canonicalJson(unsigned) }],
+    [
+      "has the signature of other text",
+      { ...changed(carol), body: canonicalJson({ ...carol, sig }) },
+    ],
+  ])("gives no head when the last receipt %s", async (_what, { body, hash }) => {
+    const { path, writer } = await board();
+    writer.prepare("UPDATE receipts SET body = ?, hash = ? WHERE seq = 3").run(body, hash);
+    const receipts = await reader(path);
+    expect(receipts.recordAt(3)).toEqual({ hash });
+    expect(() => receipts.head(KEY)).toThrow(NOT_SIGNED);
   });
 
   it("takes the newest receipt by number", async () => {
     const { path, writer } = await board();
     const { body, hash } = changed({ seq: 10 });
     insert(writer, 10, hash, body);
-    expect((await reader(path)).head()).toEqual({ seq: 10, hash });
+    expect((await reader(path)).head(KEY)).toEqual({ seq: 10, hash });
   });
 
   it.each([
@@ -137,7 +159,8 @@ describe("reading a board's receipts", () => {
     const { body, hash } = changed({ seq });
     // As text: node:sqlite does not bind a number past the safe integers as an integer.
     writer.exec(`INSERT INTO receipts (seq, hash, body) VALUES (${seq}, '${hash}', '${body}')`);
-    expect((await reader(path)).head()).toBeUndefined();
+    const receipts = await reader(path);
+    expect(() => receipts.head(KEY)).toThrow(NOT_RECORDED);
   });
 
   it.each([
@@ -154,13 +177,13 @@ describe("reading a board's receipts", () => {
     const receipts = await reader(path);
     expect(hash).not.toBe(HASHES[2]);
     expect(receipts.recordAt(3)).toEqual({ hash });
-    expect(receipts.head()).toBeUndefined();
+    expect(() => receipts.head(KEY)).toThrow(NOT_RECORDED);
   });
 
   it("gives no head for a board with no receipts", async () => {
     const { path } = await board(0);
     const receipts = await reader(path);
-    expect(receipts.head()).toBeUndefined();
+    expect(receipts.head(KEY)).toBeUndefined();
     expect(receipts.recordAt(1)).toBe("missing");
   });
 
@@ -188,7 +211,7 @@ describe("reading a board's receipts", () => {
     const { path, contents } = await danglingWal();
     const before = contents();
     const receipts = await reader(path);
-    expect(receipts.head()).toEqual({ seq: 3, hash: HASHES[2] });
+    expect(receipts.head(KEY)).toEqual({ seq: 3, hash: HASHES[2] });
     closeNow(receipts);
     expect(contents()).toEqual(before);
   });
@@ -209,11 +232,11 @@ describe("reading a board's receipts", () => {
     const { path, writer } = await board(2);
     expect(writer.prepare("PRAGMA journal_mode").get()).toEqual({ journal_mode: "wal" });
     const receipts = await reader(path);
-    expect(receipts.head()).toEqual({ seq: 2, hash: HASHES[1] });
+    expect(receipts.head(KEY)).toEqual({ seq: 2, hash: HASHES[1] });
     insert(writer, 3, HASHES[2], BODIES[2]);
-    expect(receipts.head()).toEqual({ seq: 3, hash: HASHES[2] });
+    expect(receipts.head(KEY)).toEqual({ seq: 3, hash: HASHES[2] });
     closeNow(receipts);
     writer.prepare("DELETE FROM receipts WHERE seq = 3").run();
-    expect((await reader(path)).head()).toEqual({ seq: 2, hash: HASHES[1] });
+    expect((await reader(path)).head(KEY)).toEqual({ seq: 2, hash: HASHES[1] });
   });
 });

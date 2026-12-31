@@ -23,13 +23,23 @@ export type ChainRecord = { hash: string } | "pruned" | "missing";
 export interface LedgerChain {
   /** `provenance:<vault>` or `board:<id>`. */
   readonly chain: string;
-  /** The head to anchor, or undefined when the chain is empty or its head cannot be trusted. */
-  head(): ChainHead | undefined;
+  /** The head to anchor, or undefined when there is none. `last` is the chain's last anchor: a
+   *  board's head that does not follow from it is not given. Throws why no head can be given. */
+  head(last?: ChainHead): ChainHead | undefined;
   recordAt(seq: number): ChainRecord;
   /** Sign an anchor, or undefined when the chain's key is not available. */
   sign(message: string): { kid: string; sig: string } | undefined;
   /** Whether `sig` over `message` is this chain's key at work. */
   verify(kid: string, message: string, sig: string): boolean;
+}
+
+/** Chains opened for one round or one check. */
+export interface OpenedChains {
+  chains: LedgerChain[];
+  /** Chains that could not be opened, each with the reason. */
+  unreadable: { chain: string; why: string }[];
+  /** Never throws. */
+  close(): void;
 }
 
 export interface ProvenanceChainOptions {
@@ -78,11 +88,14 @@ export function provenanceChain(o: ProvenanceChainOptions): LedgerChain {
   };
 }
 
-/** A board's receipts, as the board host gives them to the ledger. */
+/** A board's receipts, as the ledger reads them. */
 export interface BoardReceipts {
-  head(): ChainHead | undefined;
+  /** The last receipt, or undefined for a board with none. Throws unless `key` signed it. */
+  head(key: string): ChainHead | undefined;
   recordAt(seq: number): ChainRecord;
 }
+
+export const NO_BOARD_KEY = "this server holds no signing key for the board";
 
 /** A hosted board's receipt chain, anchored with the board's own key. An anchor verifies only
  *  under the key the board holds now: a board key never changes (design 0004, section 5). */
@@ -93,7 +106,21 @@ export function boardChain(o: {
 }): LedgerChain {
   return {
     chain: `board:${o.board}`,
-    head: () => o.receipts.head(),
+    head(last) {
+      const seed = o.keys.load(o.board);
+      if (seed === undefined) throw new Error(NO_BOARD_KEY);
+      const head = o.receipts.head(boardKeyId(seed));
+      if (last !== undefined) {
+        const record = o.receipts.recordAt(last.seq);
+        if (record === "missing") {
+          throw new Error(`it no longer holds receipt ${last.seq}, which the ledger anchored`);
+        }
+        if (record !== "pruned" && record.hash !== last.hash) {
+          throw new Error(`its receipt ${last.seq} is not the one the ledger anchored`);
+        }
+      }
+      return head;
+    },
     recordAt: (seq) => o.receipts.recordAt(seq),
     sign(message) {
       const seed = o.keys.load(o.board);

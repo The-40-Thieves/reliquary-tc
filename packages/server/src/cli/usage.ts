@@ -328,9 +328,11 @@ Usage:
                                           EdDSA registry key: auth rotate-key --alg EdDSA).
   reliquary-tc ledger verify --vault <id> [path] [--json]
                                           Check the vault's .reliquary/ledger.jsonl: each anchor's
-                                          signature, and that the provenance chain still holds every
-                                          anchored head, so a chain rewritten, truncated or forked
-                                          after an anchor fails. Read-only. Exits 1 on any failure.
+                                          signature, and that the provenance chain and the receipts of
+                                          the vault's hosted boards still hold every anchored head, so
+                                          a chain rewritten, truncated or forked after an anchor
+                                          fails, and so does a board that cannot be read. Read-only.
+                                          Exits 1 on any failure.
   reliquary-tc board holds [path] [--all] [--json]
                                           List held coordination board writes that wait for a human
                                           decision, or for the retry that uses it (--all: used ones

@@ -84,11 +84,9 @@ const UNREACHABLE_ALLOWLIST = new Map([
   // Refs #1716: auth/board-keys.ts held an entry here until something took the board key store. The
   // board host (boards/start.ts) keeps its keys there and the vault ledger (ledger/chains.ts) signs
   // board anchors with it, so the entry is gone.
-  [
-    "packages/server/src/ledger/board-receipts.ts",
-    "Refs #1720: the reader of a board's receipts lands ahead of the ledger wiring that anchors " +
-      "them; remove this entry when that wiring opens it",
-  ],
+  //
+  // Refs #1720: ledger/board-receipts.ts held an entry here until something read a board's receipts.
+  // The ledger's wiring and `ledger verify` now open them, so the entry is gone.
 ]);
 
 function run(cmd, args) {

@@ -2,11 +2,13 @@
 // chain's key and must still match the chain: the record at its seq has its hash. A chain rewritten
 // or truncated after an anchor, or one that forked from an earlier anchor, fails here, and git
 // history shows when the ledger said otherwise.
-import type { LedgerChain } from "./chains";
+import { errorMessage } from "../util/errors";
+import type { ChainRecord, LedgerChain } from "./chains";
 import { ledgerMessage, type ParsedLedger } from "./line";
 
 export interface LedgerIssue {
-  line: number;
+  /** Absent when the issue is with the chain itself, not with one of its anchors. */
+  line?: number;
   chain?: string;
   problem: string;
 }
@@ -47,7 +49,13 @@ export function verifyLedger(
       issue(`seq ${a.head_seq} has a different hash than at line ${before.line}: the chain forked`);
     }
     last.set(a.chain, { seq: a.head_seq, hash: a.head_hash, line: a.line });
-    const record = chain.recordAt(a.head_seq);
+    let record: ChainRecord;
+    try {
+      record = chain.recordAt(a.head_seq);
+    } catch (e) {
+      issue(`the chain's record at seq ${a.head_seq} cannot be read: ${errorMessage(e)}`);
+      continue;
+    }
     if (record === "pruned") {
       report.pruned++;
     } else if (record === "missing") {

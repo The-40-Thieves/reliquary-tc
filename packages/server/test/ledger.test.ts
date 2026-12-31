@@ -2,7 +2,7 @@
 // is anchored when no head moved, the user's staged work is never swept into an anchor commit, and
 // the verifier catches a chain rewritten, truncated or forked after it was anchored.
 import { randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ServerConfigSchema } from "@the-40-thieves/reliquary-tc-shared";
 import { afterEach, describe, expect, it } from "vitest";
@@ -65,6 +65,9 @@ function receipts(hashes: string[]) {
   };
 }
 
+/** Chains that need no closing. */
+const opened = async (chains: LedgerChain[]) => ({ chains, unreadable: [], close: () => {} });
+
 const hash = (n: number) => n.toString(16).padStart(64, "0");
 
 function fakeGit(staged: string[] = []) {
@@ -94,7 +97,7 @@ function setup(opts: { git?: LedgerGit | string; chains?: LedgerChain[]; leader?
   const vault: LedgerVault = {
     id: "team",
     root,
-    chains: () => opts.chains ?? [board],
+    open: () => opened(opts.chains ?? [board]),
     git: () => opts.git ?? g.git,
   };
   let clock = T0.getTime();
@@ -189,7 +192,7 @@ describe("anchoring chain heads", () => {
     s.g.staged.splice(0);
     s.g.changed.push(LEDGER_PATH);
     const fresh = new Anchorer({
-      vaults: [{ id: "team", root: s.root, chains: () => [s.board], git: () => s.g.git }],
+      vaults: [{ id: "team", root: s.root, open: () => opened([s.board]), git: () => s.g.git }],
       intervalMs: 3_600_000,
       log: (m) => s.logs.push(m),
     });
@@ -234,6 +237,63 @@ describe("anchoring chain heads", () => {
     expect(readLedger(s.root)).toBe("");
     expect(s.logs).toHaveLength(1);
     expect(s.logs[0]).toContain("no signing key");
+  });
+
+  it.each([
+    [
+      "is behind the last anchor",
+      [hash(1)],
+      "it no longer holds receipt 2, which the ledger anchored",
+    ],
+    [
+      "replaced the anchored receipt",
+      [hash(1), hash(20), hash(30)],
+      "its receipt 2 is not the one the ledger anchored",
+    ],
+  ])("does not anchor a board that %s, and says so once", async (_what, hashes, why) => {
+    const s = setup();
+    await s.anchorer.anchor();
+    s.chain.hashes.splice(0, 2, ...hashes);
+    await s.anchorer.anchor();
+    await s.anchorer.anchor();
+    expect(s.ledger().lines.map((l) => l.head_seq)).toEqual([2]);
+    const line = `[ledger] vault team: board:${BOARD} is not anchored: ${why}`;
+    expect(s.logs).toEqual([line]);
+    // Anchored again once its receipts follow from the anchor, and reported again if they stop to.
+    s.chain.hashes.splice(0, 3, hash(1), hash(2), hash(3));
+    await s.anchorer.anchor();
+    expect(s.ledger().lines.map((l) => l.head_seq)).toEqual([2, 3]);
+    s.chain.hashes.splice(1);
+    await s.anchorer.anchor();
+    expect(s.logs).toEqual([line, expect.stringContaining("no longer holds receipt 3")]);
+  });
+
+  it("closes the chains after each round, also when the ledger cannot be written", async () => {
+    const s = setup();
+    const folder = join(s.root, ".reliquary");
+    let isOpen = 0;
+    const anchorer = new Anchorer({
+      vaults: [
+        {
+          id: "team",
+          root: s.root,
+          open: async () => {
+            if (isOpen++ === 0 && s.logs.length === 0) writeFileSync(folder, "");
+            return { ...(await opened([s.board])), close: () => void isOpen-- };
+          },
+          git: () => s.g.git,
+        },
+      ],
+      intervalMs: 3_600_000,
+      log: (m) => s.logs.push(m),
+    });
+    await anchorer.anchor();
+    expect(s.logs).toEqual([expect.stringContaining("is not a plain folder")]);
+    expect(isOpen).toBe(0);
+    rmSync(folder);
+    await anchorer.anchor();
+    expect(s.ledger().lines).toHaveLength(1);
+    expect(isOpen).toBe(0);
   });
 
   it("anchors one last time on close", async () => {
@@ -314,7 +374,7 @@ describe("anchoring chain heads", () => {
     const vault = (id: string, git: LedgerGit | string): LedgerVault => ({
       id,
       root: tempRoot(),
-      chains: () => [],
+      open: () => opened([]),
       git: () => {
         asked.push(id);
         return git;
@@ -382,6 +442,17 @@ describe("verifying a ledger", () => {
   const check = (s: Awaited<ReturnType<typeof anchored>>) =>
     verifyLedger(s.ledger(), new Map([[s.board.chain, s.board]]));
 
+  /** An anchor signed by `chain`, whatever the chain holds. */
+  const anchorOf = (chain: LedgerChain, seq: number, head_hash: string) => {
+    const ts = "2026-12-18T01:00:00.000Z";
+    const fields = { ts, chain: chain.chain, head_seq: seq, head_hash };
+    const signed = chain.sign(ledgerMessage(fields)) as { kid: string; sig: string };
+    return formatLine({ ...fields, ...signed });
+  };
+  /** The report on the ledger with one more line. */
+  const checkWith = (s: Awaited<ReturnType<typeof anchored>>, line: string) =>
+    verifyLedger(parseLedger(readLedger(s.root) + line), new Map([[s.board.chain, s.board]]));
+
   it("accepts anchors that match the chain", async () => {
     const s = await anchored();
     expect(check(s)).toMatchObject({ checked: 2, pruned: 0, unknown: {}, issues: [] });
@@ -413,20 +484,7 @@ describe("verifying a ledger", () => {
       keys: memoryKeys({ [BOARD]: new Uint8Array(randomBytes(32)) }),
       receipts: s.chain,
     });
-    const fields = {
-      ts: "2026-12-18T01:00:00.000Z",
-      chain: s.board.chain,
-      head_seq: 4,
-      head_hash: hash(4),
-    };
-    const forged = formatLine({
-      ...fields,
-      ...(other.sign(ledgerMessage(fields)) as { kid: string; sig: string }),
-    });
-    const report = verifyLedger(
-      parseLedger(readLedger(s.root) + forged),
-      new Map([[s.board.chain, s.board]]),
-    );
+    const report = checkWith(s, anchorOf(other, 4, hash(4)));
     expect(report.issues).toEqual([
       expect.objectContaining({ line: 3, problem: expect.stringContaining("does not verify") }),
     ]);
@@ -434,15 +492,26 @@ describe("verifying a ledger", () => {
 
   it("catches a fork from an earlier anchor", async () => {
     const s = await anchored();
-    // The chain forks at seq 2: a different record there, and the head then anchored again.
+    // The chain forks at seq 2: a different record there, and the new head anchored too.
     s.chain.hashes.splice(1, 3, hash(20), hash(30), hash(40));
-    await s.anchorer.anchor();
-    const issues = check(s).issues.map((i) => [i.line, i.problem]);
+    const { issues: found } = checkWith(s, anchorOf(s.board, 4, hash(40)));
+    const issues = found.map((i) => [i.line, i.problem]);
     expect(issues).toEqual([
       [1, expect.stringContaining("history was rewritten")],
       [2, expect.stringContaining("history was rewritten")],
       [3, expect.stringContaining("forked")],
     ]);
+  });
+
+  it("reports an anchor whose record cannot be read, and goes on", async () => {
+    const s = await anchored();
+    const read = s.chain.recordAt;
+    s.chain.recordAt = (seq) => {
+      if (seq === 2) throw new Error("disk image is malformed");
+      return read(seq);
+    };
+    const problem = "the chain's record at seq 2 cannot be read: disk image is malformed";
+    expect(check(s)).toMatchObject({ checked: 2, issues: [{ line: 1, problem }] });
   });
 
   it("reports a line that is not an anchor and a chain it was given no source for", () => {

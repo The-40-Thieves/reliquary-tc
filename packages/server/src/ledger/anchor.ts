@@ -7,9 +7,10 @@
 // check and commit in one step, so a file staged in the moment between the two still goes in.
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { errorMessage } from "../util/errors";
 import { notifyManagedWrite, requireManagedWriteOwnership } from "../vault/managed-write-ownership";
-import type { LedgerChain } from "./chains";
-import { formatLine, LEDGER_PATH, ledgerMessage, parseLedger } from "./line";
+import type { ChainHead, LedgerChain, OpenedChains } from "./chains";
+import { formatLine, LEDGER_PATH, type LedgerLine, ledgerMessage, parseLedger } from "./line";
 
 export interface LedgerStatus {
   /** Staged paths inside the vault. */
@@ -34,8 +35,9 @@ const EARLIER = "uncommitted ledger lines";
 export interface LedgerVault {
   id: string;
   root: string;
-  /** The chains this vault anchors, read each round. */
-  chains(): LedgerChain[];
+  /** Opens the chains this vault anchors, each round. Nothing stays open between rounds, so on
+   *  Windows too a board's file can be moved or deleted. */
+  open(): Promise<OpenedChains>;
   /** The vault's git bridge, or why anchoring cannot run there (no companion plugin, no git). */
   git(): LedgerGit | string;
 }
@@ -83,7 +85,20 @@ function appendLedger(root: string, text: string): void {
   appendFileSync(file, text, "utf8");
 }
 
-const describe = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+/** The signed anchor of a chain whose head moved since `last`, its last anchor, or undefined when it
+ *  did not move. Throws why the head cannot be anchored. */
+function movedHead(
+  chain: LedgerChain,
+  last: ChainHead | undefined,
+  ts: string,
+): LedgerLine | undefined {
+  const head = chain.head(last);
+  if (head === undefined || (last?.seq === head.seq && last.hash === head.hash)) return undefined;
+  const fields = { ts, chain: chain.chain, head_seq: head.seq, head_hash: head.hash };
+  const signed = chain.sign(ledgerMessage(fields));
+  if (signed === undefined) throw new Error("no signing key is available");
+  return { ...fields, ...signed };
+}
 
 export class Anchorer {
   private timer: ReturnType<typeof setInterval> | undefined;
@@ -95,6 +110,8 @@ export class Anchorer {
   /** Vaults checked once for ledger lines an earlier process left uncommitted. */
   private readonly recovered = new Set<string>();
   private readonly said = new Set<string>();
+  /** The fault last logged for a chain, by vault and chain, until the chain can be anchored again. */
+  private readonly faults = new Map<string, string>();
   private closed: Promise<void> | undefined;
   private abandoned = false;
 
@@ -135,6 +152,13 @@ export class Anchorer {
     this.o.log(message);
   }
 
+  private fault(vault: string, chain: string, why: string): void {
+    const key = `${vault}:${chain}`;
+    if (this.faults.get(key) === why) return;
+    this.faults.set(key, why);
+    this.o.log(`[ledger] vault ${vault}: ${chain} is not anchored: ${why}`);
+  }
+
   private async round(): Promise<void> {
     if (this.o.isLeader !== undefined && !this.o.isLeader()) return;
     for (const v of this.o.vaults) {
@@ -143,7 +167,7 @@ export class Anchorer {
         await this.anchorVault(v);
       } catch (e) {
         if (this.abandoned) return;
-        this.once(`${v.id}:error:${describe(e)}`, `[ledger] vault ${v.id}: ${describe(e)}`);
+        this.once(`${v.id}:error:${errorMessage(e)}`, `[ledger] vault ${v.id}: ${errorMessage(e)}`);
       }
     }
   }
@@ -177,31 +201,35 @@ export class Anchorer {
   }
 
   /** Appends a signed line for each chain whose head moved since its last anchor, and returns
-   *  their labels. */
-  private appendMovedHeads(v: LedgerVault): string[] {
-    const anchored = new Map<string, { seq: number; hash: string }>();
+   *  their labels. A chain that cannot be read or anchored never stops the others. */
+  private async appendMovedHeads(v: LedgerVault): Promise<string[]> {
+    const opened = await v.open();
+    try {
+      return this.abandoned ? [] : this.appendFrom(v, opened);
+    } finally {
+      opened.close();
+    }
+  }
+
+  private appendFrom(v: LedgerVault, { chains, unreadable }: OpenedChains): string[] {
+    for (const { chain, why } of unreadable) this.fault(v.id, chain, why);
+    const anchored = new Map<string, ChainHead>();
     for (const a of parseLedger(readLedger(v.root)).lines) {
       anchored.set(a.chain, { seq: a.head_seq, hash: a.head_hash });
     }
     const ts = (this.o.now?.() ?? new Date()).toISOString();
     let text = "";
     const written: string[] = [];
-    for (const chain of v.chains()) {
-      const head = chain.head();
-      if (head === undefined) continue;
-      const before = anchored.get(chain.chain);
-      if (before?.seq === head.seq && before.hash === head.hash) continue;
-      const fields = { ts, chain: chain.chain, head_seq: head.seq, head_hash: head.hash };
-      const signed = chain.sign(ledgerMessage(fields));
-      if (signed === undefined) {
-        this.once(
-          `${v.id}:unsigned:${chain.chain}`,
-          `[ledger] vault ${v.id}: no signing key for ${chain.chain}, its head is not anchored`,
-        );
-        continue;
+    for (const chain of chains) {
+      try {
+        const line = movedHead(chain, anchored.get(chain.chain), ts);
+        this.faults.delete(`${v.id}:${chain.chain}`);
+        if (line === undefined) continue;
+        text += formatLine(line);
+        written.push(`${line.chain}@${line.head_seq}`);
+      } catch (e) {
+        this.fault(v.id, chain.chain, errorMessage(e));
       }
-      text += formatLine({ ...fields, ...signed });
-      written.push(`${chain.chain}@${head.seq}`);
     }
     if (text !== "") appendLedger(v.root, text);
     return written;
@@ -215,7 +243,8 @@ export class Anchorer {
     }
     await this.recover(v, git);
     if (this.abandoned) return;
-    const written = this.appendMovedHeads(v);
+    const written = await this.appendMovedHeads(v);
+    if (this.abandoned) return;
     const labels = [...(this.uncommitted.get(v.id) ?? []), ...written];
     if (labels.length === 0) return;
     this.uncommitted.set(v.id, labels);
