@@ -31,10 +31,14 @@ import { type Cmd, resolveOrUsageExit } from "../shared";
  * Forcing the root alone is NOT enough: a vault carrying its own `acl` block overrides the root
  * (`aclByVault.get(vaultId) ?? acl`, per-vault wins), so exactly those vaults would stay writable
  * while the run reported a clean observe-mode pass.
+ *
+ * The ledger goes too: closing the runtime writes and commits a last anchor, which no ACL gates.
  */
 export function withReadOnlyAcl(cfg: ServerConfig): ServerConfig {
+  const kept = { ...cfg };
+  delete kept.ledger;
   return {
-    ...cfg,
+    ...kept,
     acl: { ...cfg.acl, readOnly: true },
     vaults: cfg.vaults.map((v) => (v.acl ? { ...v, acl: { ...v.acl, readOnly: true } } : v)),
   };
