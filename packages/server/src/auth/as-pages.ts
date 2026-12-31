@@ -250,6 +250,7 @@ export interface ConsentView {
   unapproved?: boolean;
   /** A dynamically registered client the operator has never approved: it named itself, nobody vouched for it. */
   selfRegistered?: boolean;
+  /** What the page lists and its form names again as `shown`: approving grants none beyond these. */
   scopes: Array<{ scope: string; words: string }>;
   scopeDefaulted?: boolean;
   droppedScopes?: string[];
@@ -312,6 +313,7 @@ ${scopes}
 <form method="post" action="/oauth/consent">
 ${hidden(o.csrf)}
 <input type="hidden" name="request" value="${escapeHtml(o.request)}">
+<input type="hidden" name="shown" value="${escapeHtml(o.scopes.map((s) => s.scope).join(" "))}">
 ${picker}<button type="submit" name="decision" value="approve">Approve</button>
 <button type="submit" name="decision" value="deny">Deny</button>
 </form>`,

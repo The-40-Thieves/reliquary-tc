@@ -6,7 +6,13 @@
 import { grantsScope, isQualifiedScope, parseScope } from "@the-40-thieves/reliquary-tc-shared";
 import { inWriteTransaction } from "../db/txn";
 import type { Database } from "../db/types";
-import { type AccountBounds, accountBounds, allowedList, applyBounds } from "./as-account";
+import {
+  type AccountBounds,
+  accountBounds,
+  allowedList,
+  applyBounds,
+  reachableScopes,
+} from "./as-account";
 import { splitScope } from "./as-clients";
 
 export interface AccountScopes {
@@ -96,35 +102,6 @@ function effectOf(before: ScopeIssuance, after: ScopeIssuance, lost: string[], g
   return after.issues ? "resumes" : "blocked";
 }
 
-/** `scopes` without each one that another entry covers (`read:notes` beside `read:*`). */
-const widest = (scopes: readonly string[]): string[] =>
-  scopes.filter(
-    (s, i) =>
-      !scopes.some(
-        (other, j) => j !== i && grantsScope([other], s) && (j < i || !grantsScope([s], other)),
-      ),
-  );
-
-/** What two scopes both cover, as a list of at most one: `*:notes` and `read:*` share `read:notes`. */
-function shared(a: string, b: string): string[] {
-  if (grantsScope([b], a)) return [a];
-  if (grantsScope([a], b)) return [b];
-  const [x, y] = [parseScope(a), parseScope(b)];
-  if (x.family === "*" && y.resource === "*") return [`${y.family}:${x.resource}`];
-  if (y.family === "*" && x.resource === "*") return [`${x.family}:${y.resource}`];
-  return [];
-}
-
-/**
- * The widest scopes a token of a grant with `scopes` can carry under `bounds`. A sign-in that reuses
- * the consent, or a refresh that names `scope`, may hold less than the grant row says (`read:notes` of
- * `read:*`), so every part the grant and the bound share counts, not only the scopes either one lists.
- */
-function reachable({ scopes: allowed }: AccountBounds, scopes: readonly string[]): string[] {
-  if (allowed === undefined) return widest(scopes);
-  return widest(scopes.flatMap((s) => allowed.flatMap((bound) => shared(s, bound))));
-}
-
 /** Each live grant of `sub` under its current bounds and under `next` as the scope bound. */
 function grantEffects(db: Database, sub: string, next: string[] | null): GrantScopeEffect[] {
   const current = accountBounds(db, sub) ?? {};
@@ -140,7 +117,7 @@ function grantEffects(db: Database, sub: string, next: string[] | null): GrantSc
     .all(sub) as Pick<GrantScopeEffect, "id" | "clientId" | "scope" | "persona" | "vault">[];
   return rows.map((g) => {
     const issued = (bounds: AccountBounds): ScopeIssuance => {
-      const scopes = reachable(bounds, splitScope(g.scope));
+      const scopes = reachableScopes(bounds, splitScope(g.scope));
       const r = applyBounds(bounds, { scopes, vault: g.vault });
       return r.ok ? { issues: true, scopes: r.scopes } : { issues: false, reason: r.reason };
     };

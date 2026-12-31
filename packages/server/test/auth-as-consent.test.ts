@@ -187,11 +187,11 @@ describe("consent phishing: a first grant needs a fresh login", () => {
     await obtainCode(flow, jar, challenge);
     flow.clock.t += 20 * MIN;
     const a = await authorize(flow, jar, challenge, { scope: "read:notes write:notes" });
-    const page = await get(flow, a.headers.get("location") ?? "", jar);
-    expect(page.res.status).toBe(200);
-    expect(page.text).toContain("Create and change notes");
-    expect(codes(flow)).toHaveLength(1);
     const handle = handleOf(a.headers.get("location"));
+    const page = await consentPage(flow, jar, handle);
+    expect(page.seen.res.status).toBe(200);
+    expect(page.seen.text).toContain("Create and change notes");
+    expect(codes(flow)).toHaveLength(1);
     const done = await consentPost(flow, jar, {
       csrf: page.csrf,
       request: handle,

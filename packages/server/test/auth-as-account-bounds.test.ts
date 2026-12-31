@@ -18,6 +18,7 @@ import {
   mcpVaults,
   obtainCode,
   pkce,
+  post,
   rows,
   tokenFields,
 } from "./as-flow-harness";
@@ -401,4 +402,85 @@ describe("a vault-bounded account reaches only its vault, even with the server d
     expect(body).not.toHaveProperty("access_token");
     expect(rows(flow, "SELECT 1 FROM issued_access")).toHaveLength(0);
   });
+});
+
+describe("bounds that change while the consent page is open", () => {
+  /** A signed-in browser with the full page open for WIDE, under `bound`. */
+  async function open(bound: string | null) {
+    const flow = await makeFlow();
+    narrow(flow, "scopes_allowed", bound);
+    return { flow, ...(await again(flow)) };
+  }
+  const granted = (flow: Flow) =>
+    rows<{ scope: string }>(flow, "SELECT scope FROM grants").map((g) => g.scope);
+  type Opened = Awaited<ReturnType<typeof open>>;
+  const approve = ({ flow, jar, page }: Opened, csrf = page.csrf) =>
+    consentPost(flow, jar, { csrf, request: page.request, decision: "approve" });
+
+  it.each([
+    ["cleared", null],
+    ["widened", "read:notes,write:notes"],
+  ])("a bound %s meanwhile grants only the scopes the page showed", async (_how, wider) => {
+    const opened = await open("read:notes");
+    const { flow, page, verifier } = opened;
+    expect(page.seen.text).toContain("Read notes");
+    expect(page.seen.text).not.toContain("Create and change notes");
+    narrow(flow, "scopes_allowed", wider);
+
+    const code = codeOf((await approve(opened)).res.headers.get("location"));
+    const { body } = await exchange(flow, tokenFields(code, verifier));
+    expect(body.scope).toBe("read:notes");
+    expect(granted(flow)).toEqual(["read:notes"]);
+  });
+
+  it("a bound narrowed meanwhile still removes a scope the page showed", async () => {
+    const opened = await open(null);
+    const { flow, page } = opened;
+    expect(page.seen.text).toContain("Create and change notes");
+    narrow(flow, "scopes_allowed", "read:notes");
+    await approve(opened);
+    expect(granted(flow)).toEqual(["read:notes"]);
+  });
+
+  it("a bound moved to scopes the page did not show asks again, with those scopes", async () => {
+    const opened = await open("read:notes");
+    const { flow, jar, handle } = opened;
+    narrow(flow, "scopes_allowed", "write:notes");
+    const asked = await approve(opened);
+    expect(asked.res.status).toBe(303);
+    expect(asked.res.headers.get("location")).toBe(`/oauth/consent?request=${handle}`);
+    expect(granted(flow)).toEqual([]);
+
+    const fresh = await consentPage(flow, jar, handle);
+    expect(fresh.seen.text).toContain("Create and change notes");
+    expect(fresh.seen.text).not.toContain("Read notes");
+    const done = await approve(opened, fresh.csrf);
+    expect(codeOf(done.res.headers.get("location"))).not.toBe("");
+    expect(granted(flow)).toEqual(["write:notes"]);
+  });
+
+  it.each([
+    ["no", undefined],
+    ["an empty", ""],
+    ["an unrequested", "admin:board read:*"],
+  ])(
+    "a form with %s list of shown scopes grants nothing and shows the page again",
+    async (_what, shown) => {
+      const { flow, jar, handle, page } = await open(null);
+      const asked = await post(
+        flow,
+        "/oauth/consent",
+        {
+          csrf: page.csrf,
+          request: page.request,
+          decision: "approve",
+          ...(shown === undefined ? {} : { shown }),
+        },
+        jar,
+      );
+      expect(asked.res.headers.get("location")).toBe(`/oauth/consent?request=${handle}`);
+      expect(granted(flow)).toEqual([]);
+      expect(rows(flow, "SELECT 1 FROM auth_codes")).toHaveLength(0);
+    },
+  );
 });
