@@ -149,6 +149,8 @@ describe("the metadata of a board", () => {
   it.each([
     ["those of a board that it covers", ["read:*", "delete:notes"], ["read:notes", "read:coord"]],
     ["none when it covers none", ["delete:notes"], undefined],
+    ["all when it is empty", [], ["read:notes", "write:notes", "read:coord"]],
+    ["all when it names no scope", ["offline_access"], ["read:notes", "write:notes", "read:coord"]],
   ])("lists of auth.scopesSupported %s", async (_what, scopesSupported, listed) => {
     const { flow } = await serving({ acl: RULED, scopesSupported });
     const doc = await metadataOf(await flow.app.request(`${WELL_KNOWN}/boards/${BOARD}/mcp`));
@@ -324,14 +326,17 @@ describe("a remembered consent", () => {
     },
   );
 
-  it("holds for a client that asks for what the board's metadata lists", async () => {
-    const { flow } = await serving({ silent: true, scopesSupported: ["read:notes"] });
-    const doc = await metadataOf(await flow.app.request(`${WELL_KNOWN}/boards/${BOARD}/mcp`));
-    const jar = new Jar();
-    const ask = () => toConsent(flow, jar, mcp, doc.scopes_supported.join(" "));
-    await (await ask()).answer({ persona: "writer" });
-    expect(codeOf((await ask()).page.res.headers.get("location"))).not.toBe("");
-  });
+  it.each([[["read:notes"]], [[]]])(
+    "holds for a client that asks for what the board's metadata lists of %j",
+    async (scopesSupported) => {
+      const { flow } = await serving({ silent: true, scopesSupported });
+      const doc = await metadataOf(await flow.app.request(`${WELL_KNOWN}/boards/${BOARD}/mcp`));
+      const jar = new Jar();
+      const ask = () => toConsent(flow, jar, mcp, doc.scopes_supported.join(" "));
+      await (await ask()).answer({ persona: "writer" });
+      expect(codeOf((await ask()).page.res.headers.get("location"))).not.toBe("");
+    },
+  );
 
   /** What takes a persona its role on the board while the consent for it is remembered. */
   const LOSSES: [string, (p: Persona) => void][] = [
