@@ -202,7 +202,7 @@ export const ServerConfigObject = z.object({
     "Signed write provenance: one hash-chained, signed record per committed mutating tool call.",
   ),
   ledger: LedgerConfigSchema.optional().describe(
-    "Anchor chain heads in git: each listed vault records its provenance head in `.reliquary/ledger.jsonl` and commits it through the companion plugin. Off when absent.",
+    "Anchor chain heads in git: each listed vault records its provenance head, and the newest receipt of each board hosted for it, in `.reliquary/ledger.jsonl` and commits them through the companion plugin. Off when absent.",
   ),
   plane: PlaneConfigSchema.describe("Ambient sleep-time consolidation jobs."),
   egress: EgressConfigSchema.describe(

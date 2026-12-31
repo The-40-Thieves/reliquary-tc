@@ -3257,7 +3257,7 @@
       }
     },
     "ledger": {
-      "description": "Anchor chain heads in git: each listed vault records its provenance head in `.reliquary/ledger.jsonl` and commits it through the companion plugin. Off when absent.",
+      "description": "Anchor chain heads in git: each listed vault records its provenance head, and the newest receipt of each board hosted for it, in `.reliquary/ledger.jsonl` and commits them through the companion plugin. Off when absent.",
       "type": "object",
       "properties": {
         "vaults": {

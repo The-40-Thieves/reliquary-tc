@@ -68,6 +68,9 @@ To connect a particular MCP client (Claude Code, claude.ai, `codex mcp login`, G
 authorization server, or to put WorkOS AuthKit or Keycloak in front of the server instead, see
 [Client recipes](/deployment/client-recipes/).
 
+To host coordination boards for your agents next to the vaults, see
+[Coordination boards](/deployment/boards/).
+
 To run the container on Railway, with one volume and environment variables for the deployment
 settings, see [Railway](/deployment/railway/). To run it on Render from a Blueprint, with a
 persistent disk at `/data` and a generated setup token, see [Render](/deployment/render/). For [Fly.io](/deployment/fly/) and a [VPS set up from cloud-init user data](/deployment/vps/), see those pages. To run it on

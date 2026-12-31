@@ -252,8 +252,8 @@ Scheme and host are case-insensitive, and a default port is dropped, as a browse
 `https://app.example.com` does not admit `http://app.example.com`, `https://app.example.com:8443` or
 `https://evil.app.example.com`. A request from an origin that is not listed is refused as before.
 
-The routes that carry CORS are the MCP endpoint (`/mcp` and `/mcp/<surface>`), the `/.well-known/*`
-metadata documents, and the authorization server's token, registration and revocation endpoints
+The routes that carry CORS are the MCP endpoint (`/mcp` and `/mcp/<surface>`), the MCP endpoint of a
+[hosted board](/deployment/boards/) (`/boards/{id}/mcp`), the `/.well-known/*` metadata documents, and the authorization server's token, registration and revocation endpoints
 (`/oauth/token`, `/oauth/register`, `/oauth/revoke`). The browser-navigation pages (`/oauth/authorize`,
 `/oauth/login`, consent, setup and account) never carry CORS: they are top-level navigations, not
 calls a page makes with `fetch`.
@@ -719,7 +719,7 @@ never pairs one part with an older copy of another.
 | --- | --- | --- |
 | `oauth.db`, with its `-wal` and `-shm` | The operator account and password hash, passkeys, grants, refresh tokens (stored as hashes), registered clients, pending requests | Recreated empty. Clients sign in again and the operator claims the server again. Access tokens already issued expire on their own. |
 | `<cacheDir>/auth.db` | The token registry: revocations and the key rows | Judged lost, so every HS256 bearer is refused. Recover from backup, as described under "Back up `<cacheDir>/auth.db`" above. |
-| `auth-keys/` | The signing keys, including the `as` key, and the marker files that record they were created | Signing keys are not regenerable, and retired keys could come back if the markers are lost. |
+| `auth-keys/` | The signing keys, including the `as` key and the keys of hosted boards, and the marker files that record they were created | Signing keys are not regenerable, and retired keys could come back if the markers are lost. |
 | `server-secrets/wiki-generated.key` | The per-server secret. Refresh tokens are bound to it, and so are the HITL state seals | A new secret retires every refresh family, so each client signs in again. |
 
 ### Trusted proxies
@@ -1059,6 +1059,7 @@ The client then sends `Authorization: Bearer <token>`. `token mint` binds `aud` 
 `jti` so it can be revoked (see [Revoking tokens](#revoking-tokens-and-rotating-the-signing-key)), and refuses under
 `auth.mode: oidc` (mint a token at your IdP instead). Give each client its own `--sub`, scopes and `--vault`.
 A static bearer is never tied to a profile: use the client's URL (`/mcp` or `/mcp/<profile>`) as usual.
+It names no persona, so it does not work at a [hosted board](/deployment/boards/#which-token-works-where).
 
 | Client | Where the token goes |
 | --- | --- |
