@@ -114,6 +114,8 @@ export async function atBoard(fetch: Fetch, bearer: string, board = BOARD) {
 interface Stores {
   registry?: AuthRegistry;
   oauthDb?: Database;
+  /** Told why a board refused a token. */
+  refused?: Parameters<typeof personaBoardAccess>[5];
 }
 
 /** The HTTP app of a server with `auth`; `boards` is its `/boards` mount. */
@@ -148,14 +150,14 @@ export function accessFor(
   auth: ServerConfig["auth"],
   personas: PersonasConfig,
   hosted: readonly HostedBoard[],
-  { registry, oauthDb }: Stores = {},
+  { registry, oauthDb, refused }: Stores = {},
   acl?: FolderAcl,
 ): BoardAccess {
   const resource = auth.resource ?? "";
   const ids = hosted.map((b) => b.id);
   const verifier = buildBoardsVerifier(auth, allBoardResources(resource, ids), registry, oauthDb);
   if (verifier === null) throw new Error("no verifier");
-  return personaBoardAccess(verifier, resource, personas, hosted, () => acl);
+  return personaBoardAccess(verifier, resource, personas, hosted, () => acl, refused);
 }
 
 /** A server hosting `hosted` over the stand-in host, with `acl` for every vault. */

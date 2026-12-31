@@ -5,7 +5,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { ServerConfigSchema } from "@the-40-thieves/reliquary-tc-shared";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   type AuthRegistry,
   createAuthRegistry,
@@ -13,6 +13,9 @@ import {
 } from "../src/auth/registry";
 import { boardResources } from "../src/auth/resource-set";
 import { provisionAuthDb } from "../src/db/provision";
+import { MetricsRecorder } from "../src/metrics/registry";
+import { reportAuthRejection } from "../src/transports/http";
+import type { AuthRejectionDetail } from "../src/transports/http-auth";
 import { cleanupFlows, issue, makeFlow, mcpPing, RESOURCE } from "./as-flow-harness";
 import {
   accessFor,
@@ -56,11 +59,13 @@ describe("a token the authorization server issued", () => {
 
   const setUp = async () => {
     const flow = await makeFlow({ boards: [BOARD, OTHER], personas });
-    const stores = { registry: flow.registry, oauthDb: flow.db };
+    const metrics = new MetricsRecorder();
+    const refused = (d: AuthRejectionDetail) => reportAuthRejection(d, { metrics });
+    const stores = { registry: flow.registry, oauthDb: flow.db, refused };
     const app = boardServer(flow.auth, personas, hosted, stores);
     const access = async (resource: string) =>
       (await issue(flow, { resource, scope: scopes.join(" ") }, { persona: "member" })).access;
-    return { app, flow, access };
+    return { app, flow, access, metrics };
   };
 
   it.each(OPENS)("for a board's %s opens that board, and nothing else", async (_n, which, at) => {
@@ -78,13 +83,23 @@ describe("a token the authorization server issued", () => {
     expect(await mcpPing({ ...flow, app }, bearer)).toBe(200);
   });
 
-  it("opens no board once it is revoked", async () => {
-    const { app, flow, access } = await setUp();
+  it("opens no board once it is revoked, which is counted and logged as at /mcp", async () => {
+    const { app, flow, access, metrics } = await setUp();
     const bearer = await access(boardResources(RESOURCE, BOARD).home);
     expect(await atBoard(app.fetch, bearer)).toEqual(yes);
     const jti = JSON.parse(atob(bearer.split(".")[1] ?? "")).jti as string;
     flow.registry.revoke(jti, "test");
+    const written = vi.spyOn(process.stderr, "write").mockReturnValue(true);
     expect(await atBoard(app.fetch, bearer)).toEqual(no);
+    const lines = written.mock.calls.map(([line]) => String(line));
+    written.mockRestore();
+    // One of each for the two endpoints asked.
+    expect(lines).toEqual(
+      Array(2).fill(expect.stringMatching(/^auth: rejected reason=token_revoked/)),
+    );
+    expect(await metrics.metrics()).toContain(
+      'reliquary_tc_auth_rejections_total{reason="token_revoked"} 2',
+    );
   });
 });
 

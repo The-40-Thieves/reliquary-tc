@@ -16,6 +16,7 @@ import { authKeysDir, BOARD_KEY_FILE_PREFIX } from "../auth/registry-markers";
 import { boardResources } from "../auth/resource-set";
 import type { TokenVerifier } from "../auth/verifier";
 import type { Database } from "../db/types";
+import type { AuthRejectionDetail } from "../transports/http-auth";
 import { type BoardAccess, boardEdges, type HostedBoard, personaBoardAccess } from "./access";
 import type { Host } from "./board-package.js";
 import { type BoardsFetch, boardsDir } from "./paths";
@@ -124,6 +125,8 @@ export interface StartBoardsOptions {
   aclFor: (vault: string) => FolderAcl | undefined;
   tracer?: Tracer | undefined;
   onError?: (error: unknown, during: string) => void;
+  /** Told why a token was refused at a board. */
+  onRefused?: ((detail: AuthRejectionDetail) => void) | undefined;
 }
 
 /**
@@ -188,7 +191,14 @@ export async function startBoards(o: StartBoardsOptions): Promise<StartedBoards>
   const started = await openBoardHost({
     dir,
     policy,
-    access: personaBoardAccess(o.verifier, resource, o.config.personas, boards.hosted, o.aclFor),
+    access: personaBoardAccess(
+      o.verifier,
+      resource,
+      o.config.personas,
+      boards.hosted,
+      o.aclFor,
+      o.onRefused,
+    ),
     locator: (board) => boardResources(resource, board).home,
     ...(isPrmConfigured(o.config.auth)
       ? { mcpResource: (board: string) => boardResources(resource, board).mcp }

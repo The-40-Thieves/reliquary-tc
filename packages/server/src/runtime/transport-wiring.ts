@@ -34,7 +34,7 @@ import type { ProvenanceRecorder } from "../provenance/recorder";
 import { registryKeyResolver, registrySignerSource } from "../provenance/signer";
 import type { JobQueue } from "../scheduler/job-queue";
 import { prepareWriteNoteReview } from "../tools/m1/notes/write-plan";
-import { type HttpHandle, startHttp } from "../transports/http";
+import { type HttpHandle, reportAuthRejection, startHttp } from "../transports/http";
 import { vaultSyncWebhookFromEnv } from "../transports/vault-sync-webhook";
 import type { VaultRegistry } from "../vault/registry";
 import { DEFAULT_TRACE_FOLDER } from "../workspace/sessions";
@@ -326,7 +326,10 @@ export async function wireTransports(deps: TransportWiringDeps): Promise<Transpo
       process.stderr.write(`auth: jwt ${jwksModeLine(jwks)}\n`);
     }
     if (config.boards !== undefined && config.transports.http.enabled) {
-      boards = await openBoards(config, authRegistry, oauthDb?.db, deps.registry);
+      // A board checks its tokens itself, so a refusal is reported from here as `/mcp` reports one.
+      boards = await openBoards(config, authRegistry, oauthDb?.db, deps.registry, (detail) =>
+        reportAuthRejection(detail, { metrics: deps.metrics }),
+      );
     }
     if (config.transports.http.enabled) {
       // THE-585 (#11): time the transport's construction + bind.

@@ -16,6 +16,7 @@ import { AuthRejection, type AuthRejectionReason } from "../auth/jwt";
 import { narrowToTokenScopes, type PersonasAt, resolvePersona } from "../auth/persona";
 import { boardResources, namesABoard } from "../auth/resource-set";
 import type { TokenVerifier } from "../auth/verifier";
+import type { AuthRejectionDetail } from "../transports/http-auth";
 import { evaluatePathAcl, pathScopesRequired, pathScopesSatisfied } from "../vault/acl-path";
 import { normalizeVaultPath } from "../vault/paths";
 
@@ -215,7 +216,7 @@ export function tokenCheckFailed(e: unknown): boolean {
  * `buildBoardsVerifier`'s, bound to the addresses of all boards; which of them a token names is
  * checked here against the board and endpoint of the request. `resource` is `auth.resource`. As on
  * `/mcp`, an authorization-server token narrows its persona's scopes while a hand-minted one gets all
- * of them.
+ * of them. `refused` is told why a token was refused; the client is not.
  */
 export function personaBoardAccess(
   verifier: TokenVerifier,
@@ -223,6 +224,7 @@ export function personaBoardAccess(
   personas: Personas,
   hosted: readonly HostedBoard[],
   aclFor: (vault: string) => FolderAcl | undefined,
+  refused: (detail: AuthRejectionDetail) => void = () => {},
 ): BoardAccess {
   const boards = new Map(hosted.map((b) => [b.id, b]));
   const role = (caller: BoardCaller, board: string): BoardRole => {
@@ -245,16 +247,22 @@ export function personaBoardAccess(
       try {
         verified = await verifier.verify(token);
       } catch (e) {
-        if (tokenCheckFailed(e)) throw e;
+        if (!(e instanceof AuthRejection) || tokenCheckFailed(e)) throw e;
+        const { reason, caller, expStillFuture } = e;
+        refused({ reason, caller, expStillFuture });
         return undefined;
       }
-      if (!bound(token, at)) return undefined;
-      if (verified.persona === undefined) return undefined;
+      const refuse = (reason: AuthRejectionReason) => {
+        refused({ reason, caller: verified.caller, expStillFuture: false });
+        return undefined;
+      };
+      if (!bound(token, at)) return refuse("audience_mismatch");
+      if (verified.persona === undefined) return refuse("persona_denied");
       const resolved = resolvePersona(verified.persona, verified.vault, personas);
-      if (!resolved.ok) return undefined;
+      if (!resolved.ok) return refuse("persona_denied");
       const agent = personas?.[verified.persona]?.agent;
-      if (agent === undefined || !isAgentId(agent)) return undefined;
-      return {
+      if (agent === undefined || !isAgentId(agent)) return refuse("persona_denied");
+      const caller: BoardCaller = {
         agent,
         persona: verified.persona,
         ...(verified.keyPurpose === "as"
@@ -263,6 +271,9 @@ export function personaBoardAccess(
         ...(verified.vault !== undefined ? { vault: verified.vault } : {}),
         ...(verified.expiresAt !== undefined ? { expiresAt: verified.expiresAt } : {}),
       };
+      // `memberAt` refuses this one.
+      if (role(caller, at.board) === "none") refuse("persona_denied");
+      return caller;
     },
     member: (caller, board) => role(caller, board) !== "none",
     mayWrite: (caller, board) => role(caller, board) === "write",

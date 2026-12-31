@@ -12,6 +12,7 @@ import { provisionAuthDb } from "../db/provision";
 import type { Database } from "../db/types";
 import type { ToolRegistry } from "../mcp/registry";
 import { TRACER_NAME } from "../otel/tracing";
+import type { AuthRejectionDetail } from "../transports/http-auth";
 import { type BoardSignIn, boardSignIn } from "./access";
 import { type StartedBoards, startBoards } from "./start";
 
@@ -31,6 +32,7 @@ export async function openBoards(
   authRegistry: AuthRegistry | undefined,
   oauthDb: Database | undefined,
   registry: Pick<ToolRegistry, "aclFor">,
+  onRefused?: (detail: AuthRejectionDetail) => void,
 ): Promise<OpenedBoards> {
   const resource = config.auth.resource;
   if (resource === undefined) {
@@ -57,6 +59,7 @@ export async function openBoards(
         const detail = error instanceof Error ? error.message : String(error);
         process.stderr.write(`[boards] ${during}: ${detail}\n`);
       },
+      onRefused,
     });
     return {
       ids,

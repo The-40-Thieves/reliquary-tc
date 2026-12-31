@@ -81,7 +81,10 @@ export type { AuthRejectionDetail } from "./http-auth";
  * and metric. Deliberately separate from the response path so widening what an operator sees can
  * never widen what a caller sees.
  */
-function reportAuthRejection(d: AuthRejectionDetail, opts: HttpAppOptions): void {
+export function reportAuthRejection(
+  d: AuthRejectionDetail,
+  opts: Pick<HttpAppOptions, "metrics" | "onAuthRejected">,
+): void {
   try {
     opts.metrics?.incAuthRejection(d.reason);
   } catch {

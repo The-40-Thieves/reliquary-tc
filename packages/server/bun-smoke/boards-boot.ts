@@ -69,6 +69,7 @@ export interface Booted {
   /** The local origin it listens on. */
   at: string;
   wiring: TransportsWiring;
+  metrics: MetricsRecorder;
 }
 
 /** Boot from `config`. `managedReviewDeployment` is what the deployment marker sets. */
@@ -77,6 +78,7 @@ export async function boot(config: ServerConfig, managedReviewDeployment = false
   const { acl, aclByVault } = buildAcls(config.acl, config.vaults);
   const db = await openDatabase(":memory:");
   provisionCacheDb(db);
+  const metrics = new MetricsRecorder();
   const wiring = await wireTransports({
     config,
     managedReviewDeployment,
@@ -92,9 +94,9 @@ export async function boot(config: ServerConfig, managedReviewDeployment = false
     acl,
     jobQueue: new JobQueue(db),
     startTask: () => {},
-    metrics: new MetricsRecorder(),
+    metrics,
   });
-  return { at: `http://127.0.0.1:${config.transports.http.port}`, wiring };
+  return { at: `http://127.0.0.1:${config.transports.http.port}`, wiring, metrics };
 }
 
 /** The server by its public address, over the socket: requests carry the public host name. */

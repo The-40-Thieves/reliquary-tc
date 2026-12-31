@@ -51,6 +51,7 @@ import { type BoardAccess, boardEdges, personaBoardAccess } from "../src/boards/
 import { openBoardHost, startBoards } from "../src/boards/start";
 import { openDatabase } from "../src/db/open";
 import { provisionAuthDb } from "../src/db/provision";
+import type { MetricsRecorder } from "../src/metrics/registry";
 import type { TransportsWiring } from "../src/runtime/transport-wiring";
 import { Jar, PASSWORD } from "../test/as-operator-harness";
 import {
@@ -272,6 +273,7 @@ describe("a server booted from a config with a board", () => {
   const SCOPES = ["read:notes", "write:notes", "read:coord"];
   let root = "";
   let wiring: TransportsWiring | undefined;
+  let metrics: MetricsRecorder | undefined;
   beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), "reliquary-boards-boot-"));
   });
@@ -298,7 +300,7 @@ describe("a server booted from a config with a board", () => {
     });
     if (config.auth.as?.enabled) await claim(config, password);
     const booted = await bootServer(config);
-    wiring = booted.wiring;
+    ({ wiring, metrics } = booted);
     return booted.at;
   };
 
@@ -327,6 +329,19 @@ describe("a server booted from a config with a board", () => {
     expect(res.status).toBe(401);
     expect(res.headers.get("www-authenticate")).toContain(
       `resource_metadata="${origin}/.well-known/oauth-protected-resource/boards/${id}/mcp"`,
+    );
+  });
+
+  test("a refused token at a board is counted with those of /mcp", async () => {
+    const at = await boot({ jwtSecret: "s".repeat(48) });
+    const headers = { authorization: "Bearer x" };
+    for (const path of ["/mcp", `/boards/${id}/mcp`, `/boards/${id}/a2a`]) {
+      expect((await fetch(`${at}${path}`, { method: "POST", headers, body: "{}" })).status).toBe(
+        401,
+      );
+    }
+    expect(await metrics?.metrics()).toContain(
+      'reliquary_tc_auth_rejections_total{reason="malformed"} 3',
     );
   });
 

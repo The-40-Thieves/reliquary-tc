@@ -140,7 +140,8 @@ A board token must also name its persona in the `persona` claim. The bundled aut
 writes that claim. `reliquary-tc token mint` does not, so its tokens work at `/mcp` but not at a
 board, also with `--aud` set to a board's address.
 
-A refused token gets 401. When the check itself cannot be made, for example because the key server
+A refused token gets 401. The server log says why, on a line that begins with
+`auth: rejected reason=`, and `reliquary_tc_auth_rejections_total` counts it, as at `/mcp`. When the check itself cannot be made, for example because the key server
 does not answer, the board answers 503, and the client should keep its token and try again.
 
 ### With an external identity provider

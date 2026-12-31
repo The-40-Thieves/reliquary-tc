@@ -2,7 +2,7 @@
 // edges a board grants (caravanserai design 0004, sections 2 to 4). Node-side: no board host runs
 // here; bun-smoke/boards-host.test.ts drives the real one.
 import { ServerConfigSchema } from "@the-40-thieves/reliquary-tc-shared";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { FolderAcl } from "../src/acl";
 import { buildBoardsVerifier, buildJwtVerifier } from "../src/auth/jwt-boot";
 import {
@@ -20,6 +20,7 @@ import {
   boardEdges,
   boardRole,
   type HostedBoard,
+  memberAt,
   personaBoardAccess,
 } from "../src/boards/access";
 import {
@@ -291,7 +292,8 @@ describe("persona board access", () => {
   const verifier = buildBoardsVerifier(parsed.auth, allBoardResources(R, [BOARD]));
   if (verifier === null) throw new Error("no verifier");
   const hosted = parsed.boards?.hosted ?? [];
-  const access = personaBoardAccess(verifier, R, parsed.personas, hosted, aclFor);
+  const refused = vi.fn();
+  const access = personaBoardAccess(verifier, R, parsed.personas, hosted, aclFor, refused);
   const callerOf = (bearer: string, endpoint: BoardEndpoint = "mcp", on = BOARD) =>
     access.caller(bearer, { board: on, endpoint });
 
@@ -333,6 +335,21 @@ describe("persona board access", () => {
     };
     expect(await taken(MCP)).toEqual([true, false, false, false]);
     expect(await taken(HOME)).toEqual([true, true, false, false]);
+  });
+
+  it.each<[string, Record<string, unknown>, string | undefined, string]>([
+    ["is for the vault endpoint", { persona: "writer" }, R, "audience_mismatch"],
+    ["is for the MCP endpoint only", { persona: "writer" }, MCP, "audience_mismatch"],
+    ["has expired", { persona: "writer", exp: 1 }, HOME, "token_expired"],
+    ["names no persona", {}, HOME, "persona_denied"],
+    ["names an unknown persona", { persona: "ghost" }, HOME, "persona_denied"],
+    ["names a persona without an agent", { persona: "noAgent" }, HOME, "persona_denied"],
+    ["names a persona without a role there", { persona: "elsewhere" }, HOME, "persona_denied"],
+  ])("tells the operator why it refuses a token that %s", async (_what, claims, aud, reason) => {
+    refused.mockClear();
+    const bearer = await token({ sub: "someone", ...claims }, aud);
+    expect(await memberAt(access, bearer, BOARD, "home")).toBeUndefined();
+    expect(refused.mock.calls).toEqual([[expect.objectContaining({ reason, caller: "someone" })]]);
   });
 
   it("admits a read-only persona as a member with no edges", async () => {
