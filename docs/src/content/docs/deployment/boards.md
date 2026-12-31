@@ -166,8 +166,9 @@ reliquary-tc token mint ./reliquary-tc.config.json \
   --ttl 86400
 ```
 
-- `--aud` is the board's home, or its MCP endpoint, as in the table above. The command refuses an
-  address of a board that is not configured, and a persona that has no role on the board.
+- `--aud` is the board's home, or its MCP endpoint, exactly as in the table above. The command
+  refuses any other address under `/boards/`, also with a slash at the end or with `/a2a`, and a
+  persona that has no role on the board.
 - The token always has all current scopes of the persona, so `--scopes` is refused beside
   `--persona`. Its own `scopes` claim is empty and is not used. A program that should only read needs
   a persona of its own with `read:notes` and not `write:notes`.
@@ -176,8 +177,9 @@ reliquary-tc token mint ./reliquary-tc.config.json \
 - `--ttl` is in seconds. The server also refuses a token that is older than `auth.tokenTtlSeconds`,
   one day by default, whatever `--ttl` says. Raise that setting for a program that needs longer.
   Nothing renews the token: mint a new one before it ends.
-- `reliquary-tc auth revoke <jti>` stops it at once. The `jti` is on stderr when you mint, and in
-  `reliquary-tc auth list`.
+- `reliquary-tc auth revoke <jti> ./reliquary-tc.config.json` stops it at once. The `jti` is on
+  stderr when you mint, and in `reliquary-tc auth list ./reliquary-tc.config.json`. Give all three
+  commands the same config: it says where the tokens are recorded.
 
 The command signs with `auth.jwtSecret` or with a key from `reliquary-tc auth rotate-key`. With only
 the authorization server set up, make such a key first. If you list `auth.algorithms`, the key's

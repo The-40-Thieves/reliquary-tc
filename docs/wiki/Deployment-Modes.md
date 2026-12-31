@@ -129,6 +129,10 @@ reliquary-tc token mint --sub claude-code --scopes "read:vault,write:vault/**" .
   `server_health` and audit logs can tell them apart.
 - `--scopes` narrows what that token can do (op-on-path scopes; see **[[Security and ACL]]**);
   omit it for the default `["*"]` (everything).
+- `--persona` makes the token speak as a persona of the config, with all of that persona's scopes,
+  in place of `--scopes`. A
+  [hosted board](https://docs.the40thieves.dev/reliquary-tc/deployment/boards#background-programs)
+  takes only tokens that name a persona.
 - `--vault` binds the token to one vault on a multi-vault server.
 - `--ttl` defaults to `auth.tokenTtlSeconds` (86400s / 24h by default); the command refuses a
   `--ttl` longer than that cap outright, since the server rejects a token on **age**, not `exp`,
