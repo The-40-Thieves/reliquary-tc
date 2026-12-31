@@ -117,7 +117,8 @@ export async function openBunSqlite(
     const open = openReadonlyWithFallback(
       path,
       () => new BunDatabase(path, { readonly: true }),
-      () => new BunDatabase(path, { readwrite: true }), // no `create`: still refuses a missing file
+      // no `create`: still refuses a missing file
+      opts.noWritableFallback ? undefined : () => new BunDatabase(path, { readwrite: true }),
       {
         configure: (d) => {
           for (const p of readonlyConnectionPragmas(busyTimeoutMs)) d.exec(`PRAGMA ${p}`);

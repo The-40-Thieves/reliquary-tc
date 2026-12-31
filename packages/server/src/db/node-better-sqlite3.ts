@@ -55,7 +55,8 @@ export async function openBetterSqlite3(
     const open = openReadonlyWithFallback(
       path,
       () => new BetterSqlite3(path, { readonly: true }),
-      () => new BetterSqlite3(path, { fileMustExist: true }), // never creates a missing file
+      // never creates a missing file
+      opts.noWritableFallback ? undefined : () => new BetterSqlite3(path, { fileMustExist: true }),
       {
         configure: (d) => {
           for (const p of readonlyConnectionPragmas(busyTimeoutMs)) d.pragma(p);

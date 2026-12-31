@@ -3,7 +3,7 @@
 // (spec/vectors/receipts.json): each hash is the `prev` the board signed into the next receipt.
 import { copyFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { openDatabase } from "../src/db/open";
 import type { Database } from "../src/db/types";
 import { canonicalJson } from "../src/hash";
@@ -27,6 +27,7 @@ const HASHES = [
 const dirs: string[] = [];
 const open: { close?(): void }[] = [];
 afterEach(() => {
+  vi.unstubAllEnvs();
   for (const o of open.splice(0)) o.close?.();
   for (const d of dirs.splice(0)) rmTemp(d);
 });
@@ -57,6 +58,13 @@ async function reader(path: string) {
   if (receipts === undefined) throw new Error("no board file");
   open.push(receipts);
   return receipts;
+}
+
+/** Closes a reader before its test ends. `afterEach` must not close it again: node:sqlite throws on
+ *  a second close. */
+function closeNow(receipts: { close(): void }): void {
+  open.splice(open.indexOf(receipts), 1);
+  receipts.close();
 }
 
 /** The last receipt with some members changed, and a hash column that agrees with the change. */
@@ -113,9 +121,29 @@ describe("reading a board's receipts", () => {
     expect(receipts.head()).toBeUndefined();
   });
 
+  it("takes the newest receipt by number", async () => {
+    const { path, writer } = await board();
+    const { body, hash } = changed({ seq: 10 });
+    insert(writer, 10, hash, body);
+    expect((await reader(path)).head()).toEqual({ seq: 10, hash });
+  });
+
+  it.each([
+    ["0", 0],
+    ["a negative number", -1],
+    ["past the safe integers", 2 ** 53],
+  ])("gives no head when the last receipt's seq is %s", async (_what, seq) => {
+    const { path, writer } = await board(0);
+    const { body, hash } = changed({ seq });
+    // As text: node:sqlite does not bind a number past the safe integers as an integer.
+    writer.exec(`INSERT INTO receipts (seq, hash, body) VALUES (${seq}, '${hash}', '${body}')`);
+    expect((await reader(path)).head()).toBeUndefined();
+  });
+
   it.each([
     ["is not JSON", "not json"],
     ["is not an object", "null"],
+    ["is an array", "[1]"],
     ["is the receipt in another member order", otherOrder(BODIES[2])],
     ["is nested too deeply to read", "[".repeat(200_000) + "]".repeat(200_000)],
   ])("reads a body that %s as changed, not as missing", async (_what, body) => {
@@ -142,9 +170,10 @@ describe("reading a board's receipts", () => {
     expect(existsSync(path)).toBe(false);
   });
 
-  it("changes no byte of a board whose last commits are still in its WAL", async () => {
+  /** A board file whose last commits are only in its WAL, with no writer: closing a connection
+   *  opened for writing would move them into the file. */
+  async function danglingWal() {
     const { path: live } = await board();
-    // A copy without a writer: opened for writing, closing it would move the WAL into the file.
     const path = boardFile();
     const suffixes = ["", "-wal"];
     for (const suffix of suffixes) copyFileSync(live + suffix, path + suffix);
@@ -152,11 +181,28 @@ describe("reading a board's receipts", () => {
       suffixes.map((suffix) =>
         existsSync(path + suffix) ? sha256Hex(readFileSync(path + suffix, "base64")) : "missing",
       );
+    return { path, contents };
+  }
+
+  it("changes no byte of a board whose last commits are still in its WAL", async () => {
+    const { path, contents } = await danglingWal();
     const before = contents();
     const receipts = await reader(path);
     expect(receipts.head()).toEqual({ seq: 3, hash: HASHES[2] });
-    receipts.close();
+    closeNow(receipts);
     expect(contents()).toEqual(before);
+  });
+
+  it("fails, and changes no byte, when the file cannot be opened read only", async () => {
+    const { path, contents } = await danglingWal();
+    const before = contents();
+    vi.stubEnv("RELIQUARY_TC_FORCE_READONLY_OPEN_THROW", "1");
+    const opened = await openBoardReceipts(path).then(
+      (receipts) => receipts?.close(),
+      (e: Error) => e.message,
+    );
+    expect(contents()).toEqual(before);
+    expect(opened).toMatch(/fallback refused/);
   });
 
   it("reads beside a board that has the file open in WAL mode, and sees its later commits", async () => {
@@ -166,7 +212,7 @@ describe("reading a board's receipts", () => {
     expect(receipts.head()).toEqual({ seq: 2, hash: HASHES[1] });
     insert(writer, 3, HASHES[2], BODIES[2]);
     expect(receipts.head()).toEqual({ seq: 3, hash: HASHES[2] });
-    receipts.close();
+    closeNow(receipts);
     writer.prepare("DELETE FROM receipts WHERE seq = 3").run();
     expect((await reader(path)).head()).toEqual({ seq: 2, hash: HASHES[1] });
   });
