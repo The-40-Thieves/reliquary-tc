@@ -103,7 +103,7 @@ export interface TokenVerifierOptions {
   requireJti?: boolean;
   /** `auth.as.issuer`: the issuer a token signed by an `as`-purpose registry key must carry. Kept
    *  apart from `issuer` above, which binds hand-minted (`mint`) tokens only. Absent -> every `as`
-   *  token is refused `misconfigured`. */
+   *  token is refused `issuer_mismatch`. */
   asIssuer?: string;
   /** `auth.resource`, from which `asAudiences` comes unless it is given. */
   resource?: string;
@@ -114,13 +114,19 @@ export interface TokenVerifierOptions {
   pendingRevocation?: (jti: string) => boolean;
 }
 
-/** The protected header. jose throws a plain TypeError for text that is no JWT: a bad token. */
+/** The protected header. jose throws a plain TypeError for text that is no JWT: a bad token. So is one
+ *  whose `kid` is no string (RFC 7515 section 4.1.4), which the registry could not look up. */
 function headerOf(token: string): ReturnType<typeof decodeProtectedHeader> {
+  let header: ReturnType<typeof decodeProtectedHeader>;
   try {
-    return decodeProtectedHeader(token);
+    header = decodeProtectedHeader(token);
   } catch {
     throw new AuthRejection("malformed");
   }
+  if (header.kid !== undefined && typeof header.kid !== "string") {
+    throw new AuthRejection("malformed");
+  }
+  return header;
 }
 
 /**
@@ -203,9 +209,9 @@ export function createTokenVerifier(o: TokenVerifierOptions): TokenVerifier {
         // code does not know is refused rather than defaulted to the looser set.
         switch (material.purpose) {
           case "as":
-            if (o.asIssuer === undefined || asAudiences === undefined) {
-              throw new AuthRejection("misconfigured");
-            }
+            // The authorization server is off, so its issuer is none of this server's.
+            if (o.asIssuer === undefined) throw new AuthRejection("issuer_mismatch");
+            if (asAudiences === undefined) throw new AuthRejection("misconfigured");
             return verifyAsToken(
               token,
               key,

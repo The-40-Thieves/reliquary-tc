@@ -48,7 +48,7 @@ describe("asymmetric JWT (THE-297)", () => {
       .setSubject("mallory")
       .setExpirationTime("1h")
       .sign(new TextEncoder().encode("a".repeat(32)));
-    await expect(verifier.verify(hsToken)).rejects.toThrow(/no jwtSecret/);
+    await expect(verifier.verify(hsToken)).rejects.toMatchObject({ reason: "malformed" });
   });
 
   it("the algorithms allowlist rejects algs outside it", async () => {

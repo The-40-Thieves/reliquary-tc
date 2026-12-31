@@ -269,7 +269,7 @@ describe("boot: verifier and the as key", () => {
     }
   });
 
-  it("the same token is `misconfigured` when the AS is disabled", async () => {
+  it("the same token is `issuer_mismatch` when the AS is disabled", async () => {
     const root = makeTempDir("as-boot-off-");
     const on = configFor({}, {}, root);
     const wiring = await wireTransports(deps(on));
@@ -284,7 +284,7 @@ describe("boot: verifier and the as key", () => {
       if (!reg2) throw new Error("registry missing");
       expect(
         await reasonOf(buildJwtVerifier(off.auth, reg2)?.verify(token) as Promise<unknown>),
-      ).toBe("misconfigured");
+      ).toBe("issuer_mismatch");
     } finally {
       await wiring2.close();
     }

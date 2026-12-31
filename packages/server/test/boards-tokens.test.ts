@@ -6,8 +6,13 @@ import type { AddressInfo } from "node:net";
 import { ServerConfigSchema } from "@the-40-thieves/reliquary-tc-shared";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { type AuthRegistry, createLostAuthRegistry } from "../src/auth/registry";
+import {
+  type AuthRegistry,
+  createAuthRegistry,
+  createLostAuthRegistry,
+} from "../src/auth/registry";
 import { boardResources } from "../src/auth/resource-set";
+import { provisionAuthDb } from "../src/db/provision";
 import { cleanupFlows, issue, makeFlow, mcpPing, RESOURCE } from "./as-flow-harness";
 import {
   accessFor,
@@ -25,6 +30,7 @@ import {
   SECRET,
   token,
 } from "./boards-harness";
+import { openMemoryDb } from "./helpers";
 
 const scopes = ["read:notes", "write:notes"];
 const personas = { member: { vaults: ["v1"], scopes, agent: "codex@cave" } };
@@ -226,6 +232,12 @@ describe("a check that cannot decide", () => {
   });
 
   const shared = parse({ jwtSecret: SECRET, resource: R });
+  /** The registry of a server where no key was ever rotated in, as every server in jwt mode has. */
+  const emptyRegistry = (configSecret?: string) => {
+    const db = openMemoryDb();
+    provisionAuthDb(db);
+    return createAuthRegistry(db, { configSecret });
+  };
 
   it("is 503 when the registry is lost", async () => {
     const lost = createLostAuthRegistry("/tmp/keys", "lost");
@@ -247,7 +259,8 @@ describe("a check that cannot decide", () => {
   it("is not what a bad token meets", async () => {
     const good = await token({ persona: "member" });
     const [head, body, signature] = good.split(".");
-    const alg = (name: string) => btoa(JSON.stringify({ alg: name })).replaceAll("=", "");
+    const header = (h: object) => btoa(JSON.stringify(h)).replaceAll("=", "");
+    const alg = (name: string) => header({ alg: name });
     const bad = [
       "no-jwt",
       "a.b.c",
@@ -257,13 +270,42 @@ describe("a check that cannot decide", () => {
       `${alg("none")}.${body}.`,
       `${alg("RS256")}.${body}.${signature}`,
       `${alg("HS512")}.${body}.${signature}`,
+      ...[["a", "b"], [["a"]], {}, 7, null].flatMap((kid) =>
+        ["HS256", "ES256"].map((name) => `${header({ alg: name, kid })}.${body}.${signature}`),
+      ),
       await token({ persona: "member" }, MCP, "t".repeat(48)),
       await token({ persona: "member", exp: 1 }),
       await token({ persona: "member", exp: "soon" }),
       await token({ persona: "member", jti: 7 }),
       await token({ persona: "ghost" }),
     ];
-    for (const bearer of bad) expect(await over(shared, bearer), bearer).toEqual(refused);
+    for (const bearer of bad) {
+      expect(await over(shared, bearer), bearer).toEqual(refused);
+      expect(await over(shared, bearer, emptyRegistry(SECRET)), bearer).toEqual(refused);
+    }
+  });
+
+  it("is not what a token of a key this server does not use meets", async () => {
+    // Signed with a shared secret, at a server that has none.
+    const old = await token({ persona: "member" });
+    const jwksOnly = parse({ jwks: { keys: [] }, resource: R });
+    expect(await over(jwksOnly, old, emptyRegistry())).toEqual(refused);
+    const flow = await makeFlow({ boards: [BOARD], personas });
+    try {
+      expect(await over(flow.auth, old, flow.registry)).toEqual(refused);
+      // Issued by the authorization server, which has been switched off since.
+      const home = boardResources(RESOURCE, BOARD).home;
+      const { access } = await issue(
+        flow,
+        { resource: home, scope: scopes.join(" ") },
+        { persona: "member" },
+      );
+      expect(await over(flow.auth, access, flow.registry)).toEqual({ ...yes, reports: [] });
+      const off = parse({ jwks: { keys: [] }, resource: RESOURCE });
+      expect(await over(off, access, flow.registry)).toEqual(refused);
+    } finally {
+      cleanupFlows();
+    }
   });
 });
 

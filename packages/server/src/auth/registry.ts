@@ -322,6 +322,8 @@ export function createAuthRegistry(db: Database, opts: AuthRegistryOptions = {})
         // Never rotated: the configured secret verifies. Initialised but empty: lost, refused.
         if (keysEmpty()) {
           if (lostCause("keys") !== undefined) throw new AuthRejection("registry_lost");
+          // No secret either: there is no key such a token could have been signed with.
+          if (!opts.configSecret) throw new AuthRejection("unknown_key");
           return {
             alg: "HS256",
             secret: new TextEncoder().encode(loadSecret(configKey())),

@@ -701,7 +701,7 @@ The bundled server is off until you enable it. Set these in the config (every ke
 - **Operator login.** One operator account signs in to the server's own pages; there is no other way in.
   See [Operator login](#operator-login-and-claiming-the-server) below.
 - **Verification.** A token signed by the `as` key is accepted only while the AS is enabled
-  (`iss` = the issuer, `aud` = `auth.resource`); with it off the same token is `misconfigured`. An `as` token
+  (`iss` = the issuer, `aud` = `auth.resource`); with it off the same token is refused (`issuer_mismatch`). An `as` token
   must carry a string `sub`, `jti` and `client_id` and a numeric `iat`, and only fully qualified scopes
   (`read:notes`, not bare `read`) count. Hand-minted tokens keep their rules: enabling the AS does not start
   binding an `aud` to them (a hand-minted HS256 token without `aud` still gets a 200; set `auth.audience` to bind

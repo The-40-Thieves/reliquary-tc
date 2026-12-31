@@ -25,7 +25,7 @@ export type AuthRejectionReason =
   | "issuer_mismatch" // THE-456
   | "unsupported_alg"
   | "malformed"
-  | "misconfigured" // server-side: no secret / no JWKS for the token's alg
+  | "misconfigured" // server-side: a key or setting this token needs is there but cannot be used
   | "token_revoked" // the token's jti is revoked in the registry (auth revoke), though it has not expired
   | "unknown_key" // the token's `kid` names no key in the signing-key registry
   | "key_retired" // the signing key is retired, or retiring with its window elapsed

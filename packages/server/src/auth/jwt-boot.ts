@@ -122,7 +122,7 @@ function verifierFor(
     requireJti: auth.requireJti,
     // A token signed by an `as`-purpose registry key is verified only when the bundled authorization
     // server is enabled: its issuer comes from `auth.as`, the audience from `bound`, else from
-    // `auth.resource`. With the AS off, no `as` key's token verifies (`misconfigured`), whatever the
+    // `auth.resource`. With the AS off, no `as` key's token verifies (`issuer_mismatch`), whatever the
     // registry holds.
     asIssuer: enabledAs(auth)?.issuer,
     resource: auth.resource,
