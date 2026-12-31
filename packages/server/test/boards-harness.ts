@@ -8,7 +8,12 @@ import { buildBoardsVerifier } from "../src/auth/jwt-boot";
 import { isPrmConfigured } from "../src/auth/protected-resource";
 import type { AuthRegistry } from "../src/auth/registry";
 import { allBoardResources, boardResources } from "../src/auth/resource-set";
-import { type BoardAccess, type HostedBoard, personaBoardAccess } from "../src/boards/access";
+import {
+  type BoardAccess,
+  boardSignIn,
+  type HostedBoard,
+  personaBoardAccess,
+} from "../src/boards/access";
 import { type BoardRoutesOptions, boardRoutes } from "../src/boards/routes";
 import { provisionCacheDb } from "../src/db/provision";
 import type { Database } from "../src/db/types";
@@ -144,25 +149,32 @@ export function accessFor(
   personas: PersonasConfig,
   hosted: readonly HostedBoard[],
   { registry, oauthDb }: Stores = {},
+  acl?: FolderAcl,
 ): BoardAccess {
   const resource = auth.resource ?? "";
   const ids = hosted.map((b) => b.id);
   const verifier = buildBoardsVerifier(auth, allBoardResources(resource, ids), registry, oauthDb);
   if (verifier === null) throw new Error("no verifier");
-  return personaBoardAccess(verifier, resource, personas, hosted, () => undefined);
+  return personaBoardAccess(verifier, resource, personas, hosted, () => acl);
 }
 
-/** A server hosting `hosted` over the stand-in host. */
+/** A server hosting `hosted` over the stand-in host, with `acl` for every vault. */
 export function boardServer(
   auth: ServerConfig["auth"],
   personas: PersonasConfig,
   hosted: readonly HostedBoard[],
   stores: Stores = {},
+  acl?: FolderAcl,
 ) {
   const { resource = "" } = auth;
-  const fetch = routesOver(fakeHost(), accessFor(auth, personas, hosted, stores), {
+  const fetch = routesOver(fakeHost(), accessFor(auth, personas, hosted, stores, acl), {
     ...(isPrmConfigured(auth) ? { mcpResource: (id) => boardResources(resource, id).mcp } : {}),
   });
-  const { app } = appWith(auth, { ids: hosted.map((b) => b.id), fetch }, stores, personas);
+  const boards = {
+    ids: hosted.map((b) => b.id),
+    ...boardSignIn(resource, personas, hosted, () => acl),
+    fetch,
+  };
+  const { app } = appWith(auth, boards, stores, personas);
   return app;
 }

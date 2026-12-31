@@ -13,10 +13,10 @@ import {
 import { decodeJwt, errors } from "jose";
 import type { FolderAcl } from "../acl";
 import { AuthRejection, type AuthRejectionReason } from "../auth/jwt";
-import { narrowToTokenScopes, resolvePersona } from "../auth/persona";
-import { boardResources } from "../auth/resource-set";
+import { narrowToTokenScopes, type PersonasAt, resolvePersona } from "../auth/persona";
+import { boardResources, namesABoard } from "../auth/resource-set";
 import type { TokenVerifier } from "../auth/verifier";
-import { evaluatePathAcl, pathScopesSatisfied } from "../vault/acl-path";
+import { evaluatePathAcl, pathScopesRequired, pathScopesSatisfied } from "../vault/acl-path";
 import { normalizeVaultPath } from "../vault/paths";
 
 export type HostedBoard = NonNullable<ServerConfig["boards"]>["hosted"][number];
@@ -141,6 +141,51 @@ export function boardEdges(
     }
   }
   return rows;
+}
+
+/** What signing in to a hosted board asks of the board host. `auth/` takes these as functions. */
+export interface BoardSignIn {
+  /** The scopes a client should ask for: to read and to send, and what the folder's rules ask for. A
+   *  client told of too few signs in, is refused and signs in again. */
+  scopes: (id: string) => string[];
+  /** The personas with a role on the board an address names. Each names only the board's vault, since
+   *  a token bound to another one is refused there. */
+  personasAt: PersonasAt;
+}
+
+export function boardSignIn(
+  resource: string,
+  personas: Personas,
+  hosted: readonly HostedBoard[],
+  aclFor: (vault: string) => FolderAcl | undefined,
+): BoardSignIn {
+  const boards = new Map(hosted.map((b) => [b.id, b]));
+  const byAddress = new Map(
+    hosted.flatMap((b) => {
+      const { home, mcp } = boardResources(resource, b.id);
+      return [[home, b] as const, [mcp, b] as const];
+    }),
+  );
+  return {
+    scopes(id) {
+      const board = boards.get(id);
+      const asked = board ? pathScopesRequired(aclFor(board.vault), boardPaths(board.folder)) : [];
+      return [...new Set([READ_SCOPE, WRITE_SCOPE, ...asked])];
+    },
+    personasAt(address, scopes) {
+      const board = byAddress.get(address);
+      // A board that is not configured has no personas; the vault endpoint is not ours to decide.
+      if (board === undefined) return namesABoard(resource, address) ? {} : undefined;
+      const token = new Set(scopes);
+      const fits = (p: Persona) =>
+        boardRole(p, board, aclFor, narrowToTokenScopes(new Set(p.scopes), token)) !== "none";
+      return Object.fromEntries(
+        Object.entries(personas ?? {})
+          .filter(([, p]) => fits(p))
+          .map(([name, p]) => [name, { ...p, vaults: [board.vault] }]),
+      );
+    },
+  };
 }
 
 /** The reasons that say the check itself failed. Every other one is about the token. */

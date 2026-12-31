@@ -402,6 +402,7 @@ export async function wireTransports(deps: TransportWiringDeps): Promise<Transpo
           ? {
               boards: {
                 ids: boards.ids,
+                ...boards.signIn,
                 fetch: boards.started.fetch,
                 websocket: boards.started.websocket,
               },

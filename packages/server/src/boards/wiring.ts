@@ -12,11 +12,13 @@ import { provisionAuthDb } from "../db/provision";
 import type { Database } from "../db/types";
 import type { ToolRegistry } from "../mcp/registry";
 import { TRACER_NAME } from "../otel/tracing";
+import { type BoardSignIn, boardSignIn } from "./access";
 import { type StartedBoards, startBoards } from "./start";
 
 export interface OpenedBoards {
   /** The configured board ids. */
   ids: readonly string[];
+  signIn: BoardSignIn;
   started: StartedBoards;
   close(): Promise<void>;
 }
@@ -32,7 +34,9 @@ export async function openBoards(
   if (resource === undefined) {
     throw new Error("boards need auth.resource, so board tokens can be bound to a board's address");
   }
-  const ids = (config.boards?.hosted ?? []).map((b) => b.id);
+  const hosted = config.boards?.hosted ?? [];
+  const ids = hosted.map((b) => b.id);
+  const aclFor = (vault: string) => registry.aclFor(vault);
   const addresses = allBoardResources(resource, ids);
   const verifier = buildBoardsVerifier(config.auth, addresses, authRegistry, oauthDb);
   if (verifier === null) throw new Error("boards need auth.mode 'jwt' with a signing key");
@@ -43,7 +47,7 @@ export async function openBoards(
       config,
       verifier,
       authDb,
-      aclFor: (vault) => registry.aclFor(vault),
+      aclFor,
       // Passed in, because the board package has its own copy of the OpenTelemetry API, which may not
       // see the provider this server registers. With none registered, its spans record nothing.
       tracer: trace.getTracer(TRACER_NAME),
@@ -54,6 +58,7 @@ export async function openBoards(
     });
     return {
       ids,
+      signIn: boardSignIn(resource, config.personas, hosted, aclFor),
       started,
       close: async () => {
         try {

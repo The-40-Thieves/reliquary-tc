@@ -15,8 +15,11 @@ import { captureClientPeer, createClientIpResolver, type ForwardedHeader } from 
 import { familyRevocationSink } from "../auth/family-revocation-telemetry";
 import { mountJwksRoute } from "../auth/jwks-route";
 import { buildJwtVerifier } from "../auth/jwt-boot";
+import type { PersonasAt } from "../auth/persona";
 import {
+  boardMetadataPaths,
   buildProtectedResourceMetadata,
+  buildResourceMetadata,
   isPrmConfigured,
   profileMetadataPaths,
   resourceMetadataUrl,
@@ -140,6 +143,9 @@ export interface HttpAppOptions {
   boards?: {
     /** The configured board ids: the authorization server issues tokens for their addresses. */
     ids: readonly string[];
+    /** The scopes a board's metadata lists, and the personas that may use it: `boardSignIn`. */
+    scopes: (id: string) => readonly string[];
+    personasAt: PersonasAt;
     fetch: (req: Request, server?: unknown) => Promise<Response | null>;
     /** Bun.serve's `websocket` option, for the boards' wake stream. */
     websocket?: unknown;
@@ -450,6 +456,14 @@ export function createHttpApp(opts: HttpAppOptions): HttpApp {
       const doc = buildProtectedResourceMetadata(opts.auth, surface);
       app.get(path, (c) => c.json(doc));
     }
+    // Two documents per hosted board, one for each of its addresses. Built per request: the vault's
+    // folder rules, which decide the scopes, can be reloaded.
+    const { boards } = opts;
+    for (const { id, resource, path } of boardMetadataPaths(opts.auth, boards?.ids ?? [])) {
+      app.get(path, (c) =>
+        c.json(buildResourceMetadata(opts.auth, resource, boards?.scopes(id) ?? [])),
+      );
+    }
   }
 
   // RFC 8414 metadata of the bundled authorization server (`auth.as`): public, built from config
@@ -509,6 +523,7 @@ export function createHttpApp(opts: HttpAppOptions): HttpApp {
         secret,
         personas: opts.personas,
         boards: opts.boards?.ids ?? [],
+        personasAt: opts.boards?.personasAt,
         clientIp,
         onFamilyRevoked: familyRevocationSink({ db: opts.db, metrics: opts.metrics }),
       };

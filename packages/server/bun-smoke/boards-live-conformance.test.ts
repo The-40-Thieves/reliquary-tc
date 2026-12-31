@@ -140,7 +140,13 @@ describe("the live conformance run: a board mounted in reliquary-tc", () => {
       acl: new FolderAcl({ readOnly: false, defaultScopes: [], rules: [] }),
       host: "127.0.0.1",
       port: 0,
-      boards: { ids: [], fetch: boards.fetch, websocket: boards.websocket },
+      boards: {
+        ids: [],
+        scopes: () => [],
+        personasAt: () => undefined,
+        fetch: boards.fetch,
+        websocket: boards.websocket,
+      },
     });
   });
 

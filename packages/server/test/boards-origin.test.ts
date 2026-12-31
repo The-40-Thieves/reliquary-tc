@@ -36,13 +36,19 @@ const fetch = routesOver(
   },
 );
 const appOf = (more = {}) =>
-  appWith(auth, { ids: [BOARD], fetch }, {}, undefined, {
-    enableDnsRebindingProtection: true,
-    allowedHosts: ["boards.test"],
-    allowedOrigins: [LISTED],
-    corsOrigins: [APP],
-    ...more,
-  }).app;
+  appWith(
+    auth,
+    { ids: [BOARD], scopes: () => [], personasAt: () => undefined, fetch },
+    {},
+    undefined,
+    {
+      enableDnsRebindingProtection: true,
+      allowedHosts: ["boards.test"],
+      allowedOrigins: [LISTED],
+      corsOrigins: [APP],
+      ...more,
+    },
+  ).app;
 const app = appOf();
 
 const at = (path: string) => `/boards/${BOARD}/${path}`;

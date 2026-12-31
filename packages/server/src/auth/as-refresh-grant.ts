@@ -37,6 +37,7 @@ import {
   type FamilyRevocationHook,
   familyRevocationTelemetry,
 } from "./family-revocation-telemetry";
+import { personaMayUse } from "./persona";
 import type { AuthRegistry } from "./registry";
 import { matchResource } from "./resource-set";
 
@@ -159,6 +160,10 @@ export async function refreshGrant(
     bounds === undefined ? undefined : applyBounds(bounds, { scopes: wanted, vault: rec.vault });
   if (bounded === undefined || !bounded.ok) {
     return bad(`account bounds no longer allow this grant, client=${rec.clientId}`);
+  }
+  const speaksAs = { persona: rec.persona, vault: bounded.vault };
+  if (!personaMayUse(x.access.personasAt, resource, speaksAs, bounded.scopes)) {
+    return bad(`the persona may not use this board, client=${rec.clientId}`);
   }
   const scope = bounded.scopes.join(" ");
 

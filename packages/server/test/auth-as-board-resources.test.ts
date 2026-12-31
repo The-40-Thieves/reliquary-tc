@@ -102,7 +102,9 @@ describe.each([
 
 it("the HTTP app issues for the boards it is given, and for none without them", async () => {
   /** Where authorize sends a request for the board's home: on to sign in, or back with an error. */
-  const asked = async (boards?: { ids: string[]; fetch: () => Promise<null> }) => {
+  const asked = async (ids?: string[]) => {
+    const fetch = () => Promise.resolve(null);
+    const boards = ids && { ids, fetch, scopes: () => [], personasAt: () => undefined };
     const stores = { registry: flow.registry, oauthDb: flow.db };
     const { app, close } = appWith(flow.auth, boards, stores);
     const { challenge } = pkce();
@@ -111,7 +113,7 @@ it("the HTTP app issues for the boards it is given, and for none without them", 
     const to = new URL(res.headers.get("location") ?? "", ISSUER);
     return to.searchParams.get("error") ?? to.pathname;
   };
-  expect(await asked({ ids: [BOARD], fetch: () => Promise.resolve(null) })).toBe("/oauth/login");
+  expect(await asked([BOARD])).toBe("/oauth/login");
   expect(await asked()).toBe("invalid_target");
 });
 

@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import { SignJWT } from "jose";
 import type { Database } from "../db/types";
 import { type IssuedAccessToken, recordIssuedAccess } from "./oauth-db";
+import type { PersonasAt } from "./persona";
 import type { AuthRegistry } from "./registry";
 import { importSigningKey, isAsymmetricAlg } from "./signing-keys";
 
@@ -16,6 +17,7 @@ export interface AccessContext {
   resource: string;
   /** The ids of the configured boards, whose addresses are resources too. */
   boards: readonly string[];
+  personasAt?: PersonasAt | undefined;
   accessTokenSeconds: number;
   now: () => number;
 }

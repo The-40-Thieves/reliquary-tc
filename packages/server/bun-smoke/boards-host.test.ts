@@ -42,6 +42,7 @@ import { ServerConfigSchema } from "@the-40-thieves/reliquary-tc-shared";
 import { SignJWT } from "jose";
 import { FolderAcl } from "../src/acl";
 import { claimOperator } from "../src/auth/as-operator-store";
+import { hashPassword } from "../src/auth/as-password";
 import { BOARD_KEY_FILE_PREFIX, boardKeyStore } from "../src/auth/board-keys";
 import { buildBoardsVerifier } from "../src/auth/jwt-boot";
 import { ensureKeysDir } from "../src/auth/key-files";
@@ -56,6 +57,7 @@ import { provisionAuthDb, provisionCacheDb } from "../src/db/provision";
 import { ToolRegistry } from "../src/mcp/registry";
 import { MetricsRecorder } from "../src/metrics/registry";
 import { type TransportsWiring, wireTransports } from "../src/runtime/transport-wiring";
+import { get, Jar, PASSWORD, post, submit } from "../test/as-operator-harness";
 import { type Home, home, mcpAt } from "./boards-home";
 
 /** Looked up through a Map, so a token such as "__proto__" names no agent. */
@@ -272,6 +274,13 @@ describe("a server booted from a config with a board", () => {
   const id = "01J0000000000000000000000E";
   const origin = "https://boards.test";
   const { home: atHome, mcp } = boardResources(`${origin}/mcp`, id);
+  /** To read, to send, and what the vault's rule for the board's folder asks for. */
+  const SCOPES = ["read:notes", "write:notes", "read:coord"];
+  const ruled = new FolderAcl({
+    readOnly: false,
+    defaultScopes: [],
+    rules: [{ glob: "coord/**", scopes: ["read:coord"] }],
+  });
   let root = "";
   let wiring: TransportsWiring | undefined;
   beforeEach(() => {
@@ -283,8 +292,9 @@ describe("a server booted from a config with a board", () => {
     rmSync(root, { recursive: true, force: true });
   });
 
-  /** Boot through `wireTransports` as `serve` does, with `auth`; the server's local origin. */
-  const boot = async (auth: Record<string, unknown>, personas?: Record<string, unknown>) => {
+  /** Boot through `wireTransports` as `serve` does, with `auth`; the server's local origin. `password`
+   *  is the operator's hash: without one nobody can sign in. */
+  const boot = async (auth: Record<string, unknown>, password = "none") => {
     const config = ServerConfigSchema.parse({
       cacheDir: root,
       vaults: [{ id: "team", path: root }],
@@ -293,13 +303,16 @@ describe("a server booted from a config with a board", () => {
         stdio: false,
         http: { enabled: true, host: "127.0.0.1", port: await freePort() },
       },
+      personas: {
+        writer: { vaults: ["team"], scopes: SCOPES, agent: "codex@cave" },
+        unruled: { vaults: ["team"], scopes: SCOPES.slice(0, 2), agent: "other@cave" },
+      },
       boards: { hosted: [{ id, vault: "team", folder: "coord" }] },
-      ...(personas ? { personas } : {}),
     });
     if (config.auth.as?.enabled) {
-      // Claimed, or it answers no authorize request. Nobody signs in here, so any hash will do.
+      // Claimed, or it answers no authorize request.
       const { db, close } = await openOauthDb(config);
-      claimOperator(db, { username: "operator", passwordHash: "none", now: Date.now() });
+      claimOperator(db, { username: "operator", passwordHash: password, now: Date.now() });
       close();
     }
     const db = await openDatabase(":memory:");
@@ -307,7 +320,7 @@ describe("a server booted from a config with a board", () => {
     wiring = await wireTransports({
       config,
       version: "0.0.0-test",
-      registry: new ToolRegistry({ rootResolver: () => undefined }),
+      registry: new ToolRegistry({ rootResolver: () => undefined, aclResolver: () => ruled }),
       vaultRegistry: {},
       db,
       firstVaultId: "team",
@@ -317,11 +330,12 @@ describe("a server booted from a config with a board", () => {
     } as unknown as Parameters<typeof wireTransports>[0]);
     return `http://127.0.0.1:${config.transports.http.port}`;
   };
+  const client = { client_id: "c1", redirect_uri: "https://app.test/cb" };
   const withAs = {
     as: {
       enabled: true,
       issuer: origin,
-      clients: [{ clientId: "c1", name: "C", redirectUris: ["https://app.test/cb"] }],
+      clients: [{ clientId: "c1", name: "C", redirectUris: [client.redirect_uri] }],
     },
   };
 
@@ -330,8 +344,7 @@ describe("a server booted from a config with a board", () => {
     /** Where authorize sends a request for `resource`: on to sign in, or back with an error. */
     const asked = async (resource: string) => {
       const query = new URLSearchParams({
-        client_id: "c1",
-        redirect_uri: "https://app.test/cb",
+        ...client,
         response_type: "code",
         code_challenge: "c".repeat(43),
         code_challenge_method: "S256",
@@ -354,6 +367,77 @@ describe("a server booted from a config with a board", () => {
     );
   });
 
+  test("a client that knows only the MCP address signs in there and uses the board", async () => {
+    const at = await boot(withAs, await hashPassword(PASSWORD));
+    /** The server by its public address, over the socket. */
+    const request = (url: string | URL, init?: RequestInit) =>
+      fetch(String(url).replace(origin, at), { ...init, redirect: "manual" });
+    /** What the sign-in helpers need of it. */
+    const browser = {
+      app: { request },
+      issuer: origin,
+      url: (path: string) => origin + path,
+    } as unknown as Parameters<typeof get>[0];
+
+    const refused = await request(mcp, { method: "POST", body: "{}" });
+    const named = /resource_metadata="([^"]+)"/.exec(refused.headers.get("www-authenticate") ?? "");
+    const document = (await (await request(named?.[1] ?? "")).json()) as {
+      resource: string;
+      scopes_supported: string[];
+    };
+    expect(document).toMatchObject({
+      resource: mcp,
+      authorization_servers: [origin],
+      scopes_supported: SCOPES,
+    });
+    const wellKnown = `${origin}/.well-known/oauth-protected-resource/boards`;
+    expect(await (await request(`${wellKnown}/${id}`)).json()).toMatchObject({ resource: atHome });
+    expect((await request(`${wellKnown}/01J0000000000000000000000F`)).status).toBe(404);
+
+    const verifier = "v".repeat(43);
+    const bound = { ...client, resource: document.resource };
+    const query = new URLSearchParams({
+      ...bound,
+      response_type: "code",
+      code_challenge: new Bun.CryptoHasher("sha256").update(verifier).digest("base64url"),
+      code_challenge_method: "S256",
+      scope: document.scopes_supported.join(" "),
+    });
+    const jar = new Jar();
+    const { res } = await get(browser, `/oauth/authorize?${query}`, jar);
+    const handle = new URL(res.headers.get("location") ?? "", at).searchParams.get("request") ?? "";
+    const operator = { username: "operator", password: PASSWORD, request: handle };
+    await submit(browser, `/oauth/login?request=${handle}`, operator, jar);
+    const page = await get(browser, `/oauth/consent?request=${handle}`, jar);
+    expect(page.text).toContain('<option value="writer"');
+    expect(page.text).not.toContain('<option value="unruled"');
+    const approve = async (persona: string) => {
+      const form = { csrf: page.csrf, request: handle, shown: SCOPES.join(" "), persona };
+      return (await post(browser, "/oauth/consent", { ...form, decision: "approve" }, jar)).res;
+    };
+    expect((await approve("unruled")).status).toBe(400);
+    const back = new URL((await approve("writer")).headers.get("location") ?? "");
+    const code = back.searchParams.get("code") ?? "";
+    const exchanged = await request(`${origin}/oauth/token`, {
+      method: "POST",
+      body: new URLSearchParams({
+        ...bound,
+        grant_type: "authorization_code",
+        code,
+        code_verifier: verifier,
+      }),
+    });
+    const { access_token } = (await exchanged.json()) as { access_token: string };
+
+    const agent = await mcpAgent(new URL(`${at}/boards/${id}/mcp`), access_token);
+    try {
+      const who = await agent.call("whoami", { board: id });
+      expect(who).toMatchObject({ error: false, out: { agent: "codex@cave" } });
+    } finally {
+      await agent.close();
+    }
+  });
+
   test.each([
     ["an authorization server", withAs],
     ["a key set", { jwks: { keys: [] } }],
@@ -374,11 +458,7 @@ describe("a server booted from a config with a board", () => {
   });
 
   test("answers the inbox calls that wait when it closes", async () => {
-    const scopes = ["read:notes", "write:notes"];
-    const at = await boot(
-      { jwtSecret: "s".repeat(48) },
-      { writer: { vaults: ["team"], scopes, agent: "codex@cave" } },
-    );
+    const at = await boot({ jwtSecret: "s".repeat(48) });
     const bearer = await new SignJWT({ aud: mcp, sub: "someone", persona: "writer" })
       .setProtectedHeader({ alg: "HS256" })
       .setIssuedAt()

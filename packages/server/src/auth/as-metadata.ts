@@ -13,6 +13,7 @@ import type { Context, Hono } from "hono";
 import type { Database } from "../db/types";
 import type { CimdSeams } from "./as-cimd";
 import type { FamilyRevocationHook } from "./family-revocation-telemetry";
+import type { PersonasAt } from "./persona";
 import type { AuthRegistry } from "./registry";
 
 type AuthConfig = ServerConfig["auth"];
@@ -44,6 +45,8 @@ export interface AsRouteDeps {
   /** The ids of the configured coordination boards, whose addresses are resources too
    *  (auth/resource-set.ts); empty when none is hosted. */
   boards: readonly string[];
+  /** Which personas may use a board, the only ones a grant for its addresses is made for. */
+  personasAt?: PersonasAt | undefined;
   now?: () => number;
   log?: (line: string) => void;
   /** The caller's address for admission limits. Default: the TCP peer; http.ts passes the trusted-proxy resolver (client-ip.ts). */

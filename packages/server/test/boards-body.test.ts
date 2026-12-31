@@ -10,6 +10,8 @@ const access = {
 };
 const { app } = appWith({ mode: "none" } as never, {
   ids: [BOARD],
+  scopes: () => [],
+  personasAt: () => undefined,
   fetch: routesOver(fakeHost(), access),
 });
 

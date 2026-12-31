@@ -30,6 +30,7 @@ import { refreshGrant } from "./as-refresh-grant";
 import { secretGeneration } from "./as-refresh-replay";
 import { socketClientIp } from "./client-ip";
 import { familyRevocationTelemetry } from "./family-revocation-telemetry";
+import { personaMayUse } from "./persona";
 import { matchResource } from "./resource-set";
 
 type AuthConfig = ServerConfig["auth"];
@@ -57,6 +58,7 @@ export function mountTokenRoute(app: Hono, auth: AuthConfig, deps?: AsRouteDeps)
     issuer: as.issuer,
     resource,
     boards,
+    personasAt: deps.personasAt,
     accessTokenSeconds: as.accessTokenSeconds,
     now,
   };
@@ -181,6 +183,10 @@ export function mountTokenRoute(app: Hono, auth: AuthConfig, deps?: AsRouteDeps)
         : applyBounds(bounds, { scopes: splitScope(rec.scope), vault: rec.vault });
     if (bounded === undefined || !bounded.ok) {
       return bad(`account bounds no longer allow this grant, client=${rec.clientId}`);
+    }
+    const speaksAs = { persona: rec.persona, vault: bounded.vault };
+    if (!personaMayUse(deps.personasAt, granted, speaksAs, bounded.scopes)) {
+      return bad(`the persona may not use this board, client=${rec.clientId}`);
     }
     const scope = bounded.scopes.join(" ");
 
