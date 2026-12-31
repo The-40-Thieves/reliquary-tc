@@ -21,7 +21,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 const BOARD = "01J0000000000000000000000A";
-const START_LIMIT_MS = 60_000;
+/** For the start and every probe together. The environment variable is for the tests. */
+const LIMIT_MS = Number(process.env.BOARDS_BOOT_SMOKE_LIMIT_MS ?? 60_000);
 
 const [command, ...args] = process.argv.slice(2);
 if (!command) {
@@ -81,33 +82,42 @@ server.on("exit", (code, signal) => {
   ended ??= `exited with ${signal ?? `status ${code}`}`;
 });
 
-/** What is wrong with the served board, or undefined when it is served. */
-async function problem() {
-  const deadline = Date.now() + START_LIMIT_MS;
+/** What is wrong with the served board, or undefined when it is served. Throws when a probe breaks
+ *  off or `signal` ends it. */
+async function problem(signal) {
   for (;;) {
     if (ended) return `the server ${ended}`;
-    const home = await fetch(`${origin}/boards/${BOARD}/home`).catch(() => undefined);
+    const home = await fetch(`${origin}/boards/${BOARD}/home`, { signal }).catch(() => undefined);
     if (home !== undefined) {
       const body = await home.text();
       if (home.status !== 200) return `the board's home record answered ${home.status}: ${body}`;
       if (!body.includes(BOARD)) return `the home record does not name the board: ${body}`;
       break;
     }
-    if (Date.now() >= deadline) return `nothing answered on ${origin} within ${START_LIMIT_MS} ms`;
+    signal.throwIfAborted();
     await new Promise((wait) => setTimeout(wait, 250));
   }
   const path = `/boards/${BOARD}/mcp`;
-  const mcp = await fetch(`${origin}${path}`, { method: "POST", body: "{}" });
+  const mcp = await fetch(`${origin}${path}`, { method: "POST", body: "{}", signal });
   return mcp.status === 401 ? undefined : `${path} without a token answered ${mcp.status}`;
 }
 
-const found = await problem();
-if (!ended) {
-  const gone = new Promise((done) => server.once("exit", done));
-  server.kill("SIGKILL");
-  await gone;
+const limit = AbortSignal.timeout(LIMIT_MS);
+let found;
+try {
+  found = await problem(limit);
+} catch (error) {
+  if (ended) found = `the server ${ended}`;
+  else if (limit.aborted) found = `${origin} did not serve the board within ${LIMIT_MS} ms`;
+  else found = `a probe of ${origin} failed: ${error.message}`;
+} finally {
+  if (!ended) {
+    const gone = new Promise((done) => server.once("exit", done));
+    server.kill("SIGKILL");
+    await gone;
+  }
+  rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
-rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 if (found) {
   console.error(`${output}\nboards-boot-smoke: ${found}`);
   process.exit(1);
