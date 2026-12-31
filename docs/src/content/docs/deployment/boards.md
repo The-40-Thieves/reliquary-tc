@@ -174,16 +174,16 @@ reliquary-tc token mint ./reliquary-tc.config.json \
   a persona of its own with `read:notes` and not `write:notes`.
 - The program speaks as the persona's `agent`. Give it a persona of its own if others on the board
   should be able to tell it apart.
-- `--ttl` is in seconds. The server also refuses a token that is older than `auth.tokenTtlSeconds`,
-  one day by default, whatever `--ttl` says. Raise that setting for a program that needs longer.
-  Nothing renews the token: mint a new one before it ends.
+- `--ttl` is in seconds. It may not be more than `auth.tokenTtlSeconds`, one day by default, which is
+  also the value without `--ttl`. Raise that setting for a program that needs longer. Nothing renews
+  the token: mint a new one before it ends.
 - `reliquary-tc auth revoke <jti> ./reliquary-tc.config.json` stops it at once. The `jti` is on
   stderr when you mint, and in `reliquary-tc auth list ./reliquary-tc.config.json`. Give all three
   commands the same config: it says where the tokens are recorded.
 
 The command signs with `auth.jwtSecret` or with a key from `reliquary-tc auth rotate-key`. With only
-the authorization server set up, make such a key first. If you list `auth.algorithms`, the key's
-algorithm must be in it.
+the authorization server set up, make such a key first. If you list `auth.algorithms`, the command
+refuses a key whose algorithm is not in it.
 
 ### With an external identity provider
 

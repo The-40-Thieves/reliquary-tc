@@ -232,6 +232,10 @@ async function checkBoardUse(
       `the audience ${aud} is not an address of a board in boards.hosted. Those are exactly ${home} and ${mcp}`,
     );
   }
+  if (!cfg.transports.http.enabled)
+    throw new CliError(
+      "the config leaves transports.http.enabled off, and boards are served only over HTTP",
+    );
   if (persona === undefined)
     throw new CliError(
       `a token for the board ${board.id} needs --persona: a board takes only tokens that name one`,
@@ -266,15 +270,21 @@ async function checkBoardUse(
 /**
  * Sign `claims` with the registry's active key, or with the ACTIVE key `opts.kid` names (header
  * `kid`, claim `jti`), and record the token before returning it. The header `alg` is the key's own
- * (HS256, ES256 or EdDSA). A refused `kid` throws before anything is signed or recorded. Exported so
- * a test can mint through the real path without a config file.
+ * (HS256, ES256 or EdDSA). A refused `kid`, or a key whose `alg` is not in `opts.algorithms`, throws
+ * before anything is signed or recorded. Exported so a test can mint through the real path without a
+ * config file.
  */
 export async function signAndRecord(
   registry: AuthRegistry,
   claims: Record<string, unknown>,
-  opts: { kid?: string } = {},
+  opts: { kid?: string; algorithms?: readonly string[] } = {},
 ): Promise<string> {
-  const { kid, alg, secret } = registry.signingKey(opts);
+  const { kid, alg, secret } = registry.signingKey({ kid: opts.kid });
+  if (opts.algorithms !== undefined && !opts.algorithms.includes(alg))
+    throw new CliError(
+      `the key ${kid} signs with ${alg}, which auth.algorithms leaves out (it has ${opts.algorithms.join(", ")}), ` +
+        "so the server would refuse the token. Make a key with `auth rotate-key --alg`, or choose one with --kid",
+    );
   const jti = randomUUID();
   claims.jti = jti;
   const key = isAsymmetricAlg(alg)
@@ -298,12 +308,15 @@ export async function run_token_mint(cmd: TokenMintCmd): Promise<void> {
     throw new CliError("token mint needs a config path (or RELIQUARY_TC_CONFIG) to read auth from");
   }
   const auth = readAuthBlock(configPath);
-  const { claims, ttlSeconds } = planMint(auth, cmd, Math.floor(Date.now() / 1000));
+  // A persona token is planned with the cap the server applies, which has a default.
+  const forPersona = cmd.persona === undefined ? undefined : resolveOrUsageExit(configPath);
+  const planned = forPersona ? { ...auth, tokenTtlSeconds: forPersona.auth.tokenTtlSeconds } : auth;
+  const { claims, ttlSeconds } = planMint(planned, cmd, Math.floor(Date.now() / 1000));
 
   // Every minted token is recorded in the registry (auth.db) BEFORE it is printed, and the mint
   // fails if the record cannot be written: a token that cannot be found by jti cannot be revoked.
   // The record holds the jti and the signing kid, never the token string.
-  const cfg = resolveOrUsageExit(configPath);
+  const cfg = forPersona ?? resolveOrUsageExit(configPath);
   await checkPersona(cfg, cmd, claims.aud as string | string[] | undefined);
   // The minted token's config secret is the one read from the raw auth block (env overlay applied).
   const { registry, close } = await openAuthRegistry({
@@ -317,7 +330,10 @@ export async function run_token_mint(cmd: TokenMintCmd): Promise<void> {
     const health = registry.health();
     if (health.state === "lost") throw new CliError(health.detail);
     try {
-      token = await signAndRecord(registry, claims, cmd.kid !== undefined ? { kid: cmd.kid } : {});
+      token = await signAndRecord(registry, claims, {
+        kid: cmd.kid,
+        algorithms: forPersona?.auth.algorithms,
+      });
     } catch (e) {
       // A refused --kid, or no key to sign with: an operator-facing message, not a stack trace.
       if (e instanceof CliError) throw e;

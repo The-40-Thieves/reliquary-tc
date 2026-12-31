@@ -338,6 +338,7 @@ describe("token mint --persona, from the command line to the verifier", () => {
         auth,
         personas,
         boards: { hosted },
+        transports: { http: { enabled: true } },
         ...over,
       }),
     );
@@ -566,5 +567,36 @@ describe("token mint --persona, from the command line to the verifier", () => {
     // What the refusal rests on: a token without `iss` does not verify there.
     const { out: token } = await mint(configPath, "--persona", "writer");
     expect(await verifies(configPath, token)).toEqual({ board: false, mcp: false });
+  });
+
+  it("gives a persona token no longer life than the server allows it, also when no cap is set", async () => {
+    const { configPath, authDb } = deploy();
+    const cap = resolveServeConfig(configPath).auth.tokenTtlSeconds;
+    const asked = mint(configPath, "--persona", "writer", "--ttl", String(cap + 1));
+    await expect(asked).rejects.toThrow(`exceeds auth.tokenTtlSeconds (${cap}s)`);
+    expect(existsSync(authDb)).toBe(false);
+    const { iat, exp } = decodeJwt((await mint(configPath, "--persona", "writer")).out);
+    expect(Number(exp) - Number(iat)).toBe(cap);
+  });
+
+  it("refuses a board token where the server has no HTTP transport", async () => {
+    const { configPath, authDb } = deploy({ transports: { http: { enabled: false } } });
+    const asked = mint(configPath, "--persona", "writer", "--aud", HOME);
+    await expect(asked).rejects.toThrow(/transports\.http\.enabled/);
+    expect(existsSync(authDb)).toBe(false);
+  });
+
+  it("refuses a persona token signed with an algorithm that auth.algorithms leaves out", async () => {
+    const { configPath } = deploy({ auth: { ...auth, algorithms: ["EdDSA"] } });
+    const args = ["--persona", "writer", "--aud", HOME];
+    await expect(mint(configPath, ...args)).rejects.toThrow(/HS256.*auth\.algorithms.*EdDSA/);
+    const { registry, close } = await openAuthRegistry(resolveServeConfig(configPath));
+    const recorded = registry.listTokens().length;
+    close();
+    expect(recorded).toBe(0);
+
+    await run_auth({ kind: "auth", sub: "rotate-key", alg: "EdDSA", configPath });
+    const { out: token } = await mint(configPath, ...args);
+    expect(await verifies(configPath, token)).toEqual({ board: true, mcp: false });
   });
 });
