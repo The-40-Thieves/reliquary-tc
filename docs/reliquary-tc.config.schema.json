@@ -2488,7 +2488,8 @@
               "folder": {
                 "type": "string",
                 "minLength": 1,
-                "description": "The folder in `vault` this board stands for. A persona whose scopes the vault's ACL lets write here may send on the board; read-only gets no edges."
+                "maxLength": 1024,
+                "description": "The folder in `vault` this board stands for, a path inside the vault: an absolute path, `..` and a Windows reserved name are rejected. A persona whose scopes the vault's ACL lets write here may send on the board; read-only gets no edges."
               },
               "approval": {
                 "default": [],

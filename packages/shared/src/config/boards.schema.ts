@@ -2,6 +2,7 @@
 // schema: imports nothing from config.schema.ts or server.schema.ts. Which vault, folder and personas
 // a board answers to is checked against the rest of the config in server.schema.ts's superRefine.
 import { z } from "zod";
+import { VaultPath, windowsNameProblem } from "../schemas/primitives";
 
 /** A board id: a 26-character Crockford ULID, as the board package names boards. */
 const BOARD_ID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
@@ -11,6 +12,13 @@ const MACHINE_KEY = /^ed25519:[A-Za-z0-9_-]{43}$/;
 
 /** A peer policy agent: an exact agent id, or `*@<suffix>` with no `@` in the suffix. */
 const PEER_AGENT = /^(\*@[A-Za-z0-9._:/+-]+|[A-Za-z0-9._:/+-][A-Za-z0-9._:@/+-]{0,255})$/;
+
+/** What the server takes as a vault path (`normalizeVaultPath`), refused here so that a wrong one
+ *  stops the start. */
+const BoardFolder = VaultPath.refine(
+  (path) => !path.split(/[\\/]+/).some((name) => windowsNameProblem(name) === "reserved_name"),
+  "Windows reserved name rejected",
+);
 
 const HostedBoardSchema = z
   .object({
@@ -24,12 +32,9 @@ const HostedBoardSchema = z
       .describe(
         "The vault whose personas and folder ACL decide who may use this board. A persona not bound to this vault gets no access.",
       ),
-    folder: z
-      .string()
-      .min(1)
-      .describe(
-        "The folder in `vault` this board stands for. A persona whose scopes the vault's ACL lets write here may send on the board; read-only gets no edges.",
-      ),
+    folder: BoardFolder.describe(
+      "The folder in `vault` this board stands for, a path inside the vault: an absolute path, `..` and a Windows reserved name are rejected. A persona whose scopes the vault's ACL lets write here may send on the board; read-only gets no edges.",
+    ),
     approval: z
       .array(z.string().min(1))
       .default([])

@@ -23,6 +23,7 @@ import {
   memberAt,
   personaBoardAccess,
 } from "../src/boards/access";
+import { normalizeVaultPath } from "../src/vault/paths";
 import {
   BOARD,
   call,
@@ -83,6 +84,9 @@ const issues = (raw: unknown) => {
   return r.success ? [] : r.error.issues.map((i) => i.message);
 };
 
+const inFolder = (folder: string) =>
+  config({ boards: { hosted: [{ id: BOARD, vault: "team", folder }] } });
+
 describe("boards config", () => {
   it("accepts a board on a configured vault under jwt with auth.resource", () => {
     expect(issues(config())).toEqual([]);
@@ -129,6 +133,33 @@ describe("boards config", () => {
     expect(found).toMatch(/"nope" is not a configured vault/);
     expect(found).toMatch(/listed twice/);
   });
+
+  it.each([
+    ["/coord", /absolute paths/],
+    ["\\coord", /absolute paths/],
+    ["C:\\coord", /absolute paths/],
+    ["..", /path traversal/],
+    ["notes/../../coord", /path traversal/],
+    ["coord\\..", /path traversal/],
+    ["notes/aux", /Windows reserved name/],
+  ])("refuses the folder %j, which no vault path can be", (folder, why) => {
+    expect(() => normalizeVaultPath(folder)).toThrow();
+    const found = ServerConfigSchema.safeParse(inFolder(folder)).error?.issues;
+    expect(found).toEqual([
+      expect.objectContaining({
+        path: ["boards", "hosted", 0, "folder"],
+        message: expect.stringMatching(why),
+      }),
+    ]);
+  });
+
+  it.each([".", "./", "coord", "notes/coord/", "./coord", "notes\\coord", "a..b"])(
+    "accepts the folder %j",
+    (folder) => {
+      expect(() => normalizeVaultPath(folder)).not.toThrow();
+      expect(issues(inFolder(folder))).toEqual([]);
+    },
+  );
 
   it("refuses two personas speaking as one agent, and an agent id outside the grammar", () => {
     const shared = {

@@ -58,7 +58,7 @@ This example shows only the parts a board needs:
 |---|---|
 | `boards.hosted[].id` | The board's id, a 26-character ULID in capitals. The board is created with this id at the first start. |
 | `boards.hosted[].vault` | The vault whose personas and folder ACL decide who may use the board. |
-| `boards.hosted[].folder` | The folder in that vault that the board stands for. The board writes no notes into it. |
+| `boards.hosted[].folder` | The folder in that vault that the board stands for, as a path inside the vault, such as `coord` or `notes/coord`. The board writes no notes into it. |
 | `boards.hosted[].approval` | Kinds of writes that wait for a human decision. Empty by default. |
 | `boards.hosted[].peers` | Which other machines may speak for which agents. Empty by default: no machine may. |
 | `boards.dir` | Where the boards' databases are kept. A relative path is taken from the home directory, as for `cacheDir`. Default `{cacheDir}/boards`. |
