@@ -10,6 +10,7 @@ import type { Database } from "../db/types";
 import type { KeyResolver, ProvenanceSigner } from "../provenance/signer";
 import { verifyMessage } from "../provenance/signer";
 import { checkHead } from "../provenance/store";
+import { type LedgerLine, ledgerMessage } from "./line";
 
 export interface ChainHead {
   seq: number;
@@ -23,6 +24,9 @@ export type ChainRecord = { hash: string } | "pruned" | "missing";
 export interface LedgerChain {
   /** `provenance:<vault>` or `board:<id>`. */
   readonly chain: string;
+  /** Which of the chain's anchors in the ledger is its last, or undefined when it has none. Throws
+   *  why that cannot be said. */
+  lastAnchor(anchors: readonly LedgerLine[]): ChainHead | undefined;
   /** The head to anchor, or undefined when there is none. `last` is the chain's last anchor: a
    *  board's head that does not follow from it is not given. Throws why no head can be given. */
   head(last?: ChainHead): ChainHead | undefined;
@@ -42,6 +46,9 @@ export interface OpenedChains {
   close(): void;
 }
 
+const headOf = (a: LedgerLine | undefined): ChainHead | undefined =>
+  a && { seq: a.head_seq, hash: a.head_hash };
+
 export interface ProvenanceChainOptions {
   db: Database;
   vaultId: string;
@@ -56,6 +63,8 @@ export interface ProvenanceChainOptions {
 export function provenanceChain(o: ProvenanceChainOptions): LedgerChain {
   return {
     chain: `provenance:${o.vaultId}`,
+    // It only tells whether the head moved: a rebuilt cache.db starts a new chain.
+    lastAnchor: (anchors) => headOf(anchors.at(-1)),
     head() {
       const view = checkHead(o.db, o.vaultId, o.signer());
       if (view.fault !== undefined || view.tip.seq === 0) return undefined;
@@ -104,8 +113,26 @@ export function boardChain(o: {
   keys: BoardKeyStore;
   receipts: BoardReceipts;
 }): LedgerChain {
+  const verify: LedgerChain["verify"] = (kid, message, sig) => {
+    const seed = o.keys.load(o.board);
+    return (
+      seed !== undefined && kid === boardKeyId(seed) && verifyBoardSignature(kid, message, sig)
+    );
+  };
   return {
     chain: `board:${o.board}`,
+    // The highest one the board's key signed, wherever it is in the file; no other line counts.
+    // Looked for from the highest down, so that usually one signature is checked.
+    lastAnchor(anchors) {
+      if (anchors.length === 0) return undefined;
+      const last = [...anchors]
+        .sort((a, b) => b.head_seq - a.head_seq)
+        .find((a) => verify(a.kid, ledgerMessage(a), a.sig));
+      if (last === undefined) {
+        throw new Error("none of its anchors in the ledger is signed with the board's key");
+      }
+      return headOf(last);
+    },
     head(last) {
       const seed = o.keys.load(o.board);
       if (seed === undefined) throw new Error(NO_BOARD_KEY);
@@ -126,11 +153,6 @@ export function boardChain(o: {
       const seed = o.keys.load(o.board);
       return seed ? { kid: boardKeyId(seed), sig: signWithBoardSeed(seed, message) } : undefined;
     },
-    verify(kid, message, sig) {
-      const seed = o.keys.load(o.board);
-      return (
-        seed !== undefined && kid === boardKeyId(seed) && verifyBoardSignature(kid, message, sig)
-      );
-    },
+    verify,
   };
 }

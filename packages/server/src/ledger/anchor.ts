@@ -9,7 +9,7 @@ import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync } from "
 import { dirname, join } from "node:path";
 import { errorMessage } from "../util/errors";
 import { notifyManagedWrite, requireManagedWriteOwnership } from "../vault/managed-write-ownership";
-import type { ChainHead, LedgerChain, OpenedChains } from "./chains";
+import type { LedgerChain, OpenedChains } from "./chains";
 import { formatLine, LEDGER_PATH, type LedgerLine, ledgerMessage, parseLedger } from "./line";
 
 export interface LedgerStatus {
@@ -85,13 +85,14 @@ function appendLedger(root: string, text: string): void {
   appendFileSync(file, text, "utf8");
 }
 
-/** The signed anchor of a chain whose head moved since `last`, its last anchor, or undefined when it
- *  did not move. Throws why the head cannot be anchored. */
+/** The signed anchor of a chain whose head moved since the last of its `anchors`, or undefined when
+ *  it did not move. Throws why the head cannot be anchored. */
 function movedHead(
   chain: LedgerChain,
-  last: ChainHead | undefined,
+  anchors: readonly LedgerLine[],
   ts: string,
 ): LedgerLine | undefined {
+  const last = chain.lastAnchor(anchors);
   const head = chain.head(last);
   if (head === undefined || (last?.seq === head.seq && last.hash === head.hash)) return undefined;
   const fields = { ts, chain: chain.chain, head_seq: head.seq, head_hash: head.hash };
@@ -213,16 +214,17 @@ export class Anchorer {
 
   private appendFrom(v: LedgerVault, { chains, unreadable }: OpenedChains): string[] {
     for (const { chain, why } of unreadable) this.fault(v.id, chain, why);
-    const anchored = new Map<string, ChainHead>();
-    for (const a of parseLedger(readLedger(v.root)).lines) {
-      anchored.set(a.chain, { seq: a.head_seq, hash: a.head_hash });
-    }
+    const anchors = parseLedger(readLedger(v.root)).lines;
     const ts = (this.o.now?.() ?? new Date()).toISOString();
     let text = "";
     const written: string[] = [];
     for (const chain of chains) {
       try {
-        const line = movedHead(chain, anchored.get(chain.chain), ts);
+        const line = movedHead(
+          chain,
+          anchors.filter((a) => a.chain === chain.chain),
+          ts,
+        );
         this.faults.delete(`${v.id}:${chain.chain}`);
         if (line === undefined) continue;
         text += formatLine(line);

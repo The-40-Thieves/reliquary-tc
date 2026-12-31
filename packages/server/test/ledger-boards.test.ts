@@ -1,14 +1,14 @@
 // Hosted boards in the vault ledger, from the server's config: which boards a round anchors, what it
 // says about one it cannot read, and what `ledger verify` makes of the same files. The boards'
 // databases are made here; bun-smoke/boards-ledger.test.ts has a board a real host wrote.
-import { existsSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ServerConfigSchema } from "@the-40-thieves/reliquary-tc-shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { run_ledger } from "../src/cli/commands/ledger";
 import { type Anchorer, type LedgerGit, readLedger } from "../src/ledger/anchor";
 import { inspectLedger } from "../src/ledger/inspect";
-import { parseLedger } from "../src/ledger/line";
+import { formatLine, LEDGER_PATH, type LedgerLine, parseLedger } from "../src/ledger/line";
 import { type LedgerDeps, startLedger } from "../src/ledger/wiring";
 import { deployBoard, randomSeed } from "./board-receipts-fixture";
 import { openMemoryDb } from "./helpers";
@@ -87,7 +87,13 @@ async function hosting() {
   const { anchorer, logs } = start(config);
   logs.length = 0;
   const anchors = () => parseLedger(readLedger(root)).lines.map((l) => `${l.chain}@${l.head_seq}`);
-  return { config, raw, root, a, b, anchorer, logs, anchors };
+  /** Adds a copy of A's first anchor to the ledger, changed by `over`. */
+  const copyAnchor = (over: Partial<LedgerLine> = {}) => {
+    const first = parseLedger(readLedger(root)).lines.find((l) => l.chain === `board:${A}`);
+    if (first === undefined) throw new Error("no anchor of A");
+    appendFileSync(join(root, LEDGER_PATH), formatLine({ ...first, ...over }));
+  };
+  return { config, raw, root, a, b, anchorer, logs, anchors, copyAnchor };
 }
 
 const notAnchored = (board: string, why: string) =>
@@ -103,10 +109,28 @@ describe("anchoring the hosted boards", () => {
     await s.anchorer.anchor();
     expect(s.anchors()).toEqual([`board:${A}@2`, `board:${B}@2`, `board:${A}@3`]);
     expect(s.logs).toEqual([]);
-    expect(await inspectLedger(s.config, "team")).toMatchObject({
-      ok: true,
-      report: { checked: 3, unknown: {}, issues: [] },
+    const { ok, report } = await inspectLedger(s.config, "team");
+    expect(ok).toBe(true);
+    expect(report).toEqual({ checked: 3, pruned: 0, unknown: {}, issues: [] });
+  });
+
+  it("anchors a vault's own boards and none of another vault", async () => {
+    const { config, root } = serverConfig({
+      boards: {
+        hosted: [
+          { id: A, vault: "team", folder: "coord" },
+          { id: B, vault: "other", folder: "coord" },
+        ],
+      },
     });
+    await deployBoard(config, A, 2);
+    const b = await deployBoard(config, B, 2);
+    await start(config).anchorer.anchor();
+    expect(parseLedger(readLedger(root)).lines.map((l) => l.chain)).toEqual([`board:${A}`]);
+    // Nor is B an issue of the vault's ledger when it cannot be read.
+    rmSync(b.path);
+    const { report } = await inspectLedger(config, "team");
+    expect(report).toEqual({ checked: 1, pruned: 0, unknown: {}, issues: [] });
   });
 
   it("holds no board file open between rounds, and reports a deleted one once", async () => {
@@ -123,10 +147,11 @@ describe("anchoring the hosted boards", () => {
     expect(s.anchors()).toEqual([`board:${A}@2`, ...[2, 3, 4, 5].map((n) => `board:${B}@${n}`)]);
     const why = `its database ${s.a.path} does not exist`;
     expect(s.logs).toEqual([notAnchored(A, why)]);
-    expect((await inspectLedger(s.config, "team")).report).toMatchObject({
-      unknown: {},
-      issues: [{ chain: `board:${A}`, problem: `${why}, so its anchors (1) are not checked` }],
-    });
+    const { report } = await inspectLedger(s.config, "team");
+    expect(report.unknown).toEqual({});
+    expect(report.issues).toEqual([
+      { chain: `board:${A}`, problem: `${why}, so its anchors (1) are not checked` },
+    ]);
   });
 
   type Hosting = Awaited<ReturnType<typeof hosting>>;
@@ -166,18 +191,21 @@ describe("anchoring the hosted boards", () => {
     expect(report.issues).toEqual([{ chain: `board:${A}`, problem: expect.stringContaining(why) }]);
   });
 
-  it("skips the boards when none can be opened read only", async () => {
+  it("skips the boards when none can be opened read only, and says so again after they could", async () => {
     const s = await hosting();
+    const failed = [A, B].map((id) =>
+      expect.stringContaining(notAnchored(id, "unable to open database file")),
+    );
     vi.stubEnv("RELIQUARY_TC_FORCE_READONLY_OPEN_THROW", "1");
     await s.anchorer.anchor();
     expect(s.anchors()).toEqual([]);
-    expect(s.logs).toEqual([
-      expect.stringContaining(notAnchored(A, "unable to open database file")),
-      expect.stringContaining(notAnchored(B, "unable to open database file")),
-    ]);
+    expect(s.logs).toEqual(failed);
     vi.unstubAllEnvs();
     await s.anchorer.anchor();
     expect(s.anchors()).toHaveLength(2);
+    vi.stubEnv("RELIQUARY_TC_FORCE_READONLY_OPEN_THROW", "1");
+    await s.anchorer.anchor();
+    expect(s.logs).toEqual([...failed, ...failed]);
   });
 
   it("does not anchor a board file that was rolled back", async () => {
@@ -189,6 +217,50 @@ describe("anchoring the hosted boards", () => {
     expect(s.logs).toEqual([
       notAnchored(A, "it no longer holds receipt 2, which the ledger anchored"),
     ]);
+  });
+
+  it("goes on from the last anchor its key signed, not from another line", async () => {
+    const s = await hosting();
+    await s.anchorer.anchor();
+    s.copyAnchor({ head_seq: 999, kid: "nobody", sig: "none" });
+    await s.a.append();
+    await s.anchorer.anchor();
+    expect(s.anchors().at(-1)).toBe(`board:${A}@3`);
+    expect(s.logs).toEqual([]);
+  });
+
+  it.each([
+    ["a line nobody signed", { sig: "none" }],
+    ["a copy of an earlier anchor", {}],
+  ])("does not anchor a board that was rolled back to %s", async (_what, over) => {
+    const s = await hosting();
+    await s.anchorer.anchor();
+    await s.a.append();
+    await s.anchorer.anchor();
+    await s.a.write((db) => db.exec("DELETE FROM receipts WHERE seq = 3"));
+    s.copyAnchor(over);
+    const before = s.anchors();
+    await s.anchorer.anchor();
+    expect(s.anchors()).toEqual(before);
+    expect(s.logs).toEqual([
+      notAnchored(A, "it no longer holds receipt 3, which the ledger anchored"),
+    ]);
+  });
+
+  it("reports a board none of whose anchors its key signed, and does not start anew", async () => {
+    const s = await hosting();
+    await s.anchorer.anchor();
+    s.a.keys.remove(A);
+    rmSync(s.a.path);
+    await deployBoard(s.config, A, 3);
+    await s.anchorer.anchor();
+    await s.anchorer.anchor();
+    expect(s.anchors()).toEqual([`board:${A}@2`, `board:${B}@2`]);
+    expect(s.logs).toEqual([
+      notAnchored(A, "none of its anchors in the ledger is signed with the board's key"),
+    ]);
+    const { report } = await inspectLedger(s.config, "team");
+    expect(report.issues[0]?.problem).toContain("the signature does not verify");
   });
 });
 
