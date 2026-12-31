@@ -238,7 +238,7 @@ describe("registry keys alone: the configured secret is not needed after the con
     const token = await new SignJWT(claims())
       .setProtectedHeader({ alg: "HS256" })
       .sign(new TextEncoder().encode(SECRET));
-    expect(await reasonOf(verifier.verify(token))).toBe("misconfigured");
+    expect(await reasonOf(verifier.verify(token))).toBe("unknown_key");
     await expect(signAndRecord(make(undefined), claims())).rejects.toThrow(/no signing key/);
   });
 

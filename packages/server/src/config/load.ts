@@ -326,6 +326,8 @@ function describeRoot(parsed: unknown): string {
   return kind === "null" ? "null" : `a JSON ${kind}`;
 }
 
+const underHome = (path: string) => (isAbsolute(path) ? path : join(homedir(), path));
+
 export function finalizeConfig(
   raw: Record<string, unknown>,
   env: Record<string, string | undefined> = process.env,
@@ -430,9 +432,10 @@ export function finalizeConfig(
   // Desktop starts MCP servers in C:\WINDOWS\system32, so `mkdir .reliquary-tc` is EPERM at boot
   // (a terminal only worked because its CWD was the vault). Anchor a relative cacheDir to the
   // user's home so it is absolute and CWD-independent; the shared cache.db isolates vaults by
-  // vault_id, so one machine-local dir is correct. An explicit absolute cacheDir is honored as-is.
+  // vault_id, so one machine-local dir is correct. A relative boards.dir is anchored likewise.
   if (config.cacheDir === CURRENT_NAMES.homeDirName) config.cacheDir = defaultHomeDir();
-  if (!isAbsolute(config.cacheDir)) config.cacheDir = join(homedir(), config.cacheDir);
+  config.cacheDir = underHome(config.cacheDir);
+  if (config.boards?.dir !== undefined) config.boards.dir = underHome(config.boards.dir);
   // Every provider client's default transport reads this list (gateway/provider-fetch.ts).
   configureProviderPlainHttp(config.network.plainHttpHosts);
   return config;

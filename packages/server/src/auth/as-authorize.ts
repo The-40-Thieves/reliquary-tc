@@ -38,7 +38,7 @@ import { consentPage, messagePage, rememberedPage } from "./as-pages";
 import { parseAuthorizeRequest } from "./as-request";
 import { createAsBrowser, requestHandleOf } from "./as-session";
 import { socketClientIp } from "./client-ip";
-import { resolvePersona } from "./persona";
+import { personaMayUse, resolvePersona } from "./persona";
 
 type AuthConfig = ServerConfig["auth"];
 
@@ -131,6 +131,7 @@ export function mountAuthorizeRoutes(app: Hono, auth: AuthConfig, deps?: AsRoute
       : undefined;
   };
   const NO_LONGER_REGISTERED = "This client is no longer registered.";
+  const NOT_ON_BOARD = "That persona may not use this board with these permissions.";
 
   const keyOf = (p: PendingRequest, session: SessionInfo): GrantKey => ({
     sub: session.sub,
@@ -145,6 +146,7 @@ export function mountAuthorizeRoutes(app: Hono, auth: AuthConfig, deps?: AsRoute
     const outcome = await parseAuthorizeRequest(new URL(c.req.url).searchParams, {
       resolveClient,
       resource,
+      boards: deps.boards,
       scopesSupported: auth.scopesSupported,
       source: clientIp(c),
     });
@@ -190,6 +192,7 @@ export function mountAuthorizeRoutes(app: Hono, auth: AuthConfig, deps?: AsRoute
       (g) =>
         remembers &&
         scopesCovered(g.scopes, p.scopes) &&
+        personaMayUse(deps.personasAt, p.resource, g, p.scopes) &&
         bounds !== undefined &&
         withinBounds(applyBounds(bounds, { scopes: p.scopes, vault: g.vault }), p.scopes),
     );
@@ -296,10 +299,14 @@ export function mountAuthorizeRoutes(app: Hono, auth: AuthConfig, deps?: AsRoute
     const bounds = accountBounds(db, session.sub);
     const offered = bounds === undefined ? [] : narrowScopes(bounds, pending.scopes);
     const shown = offered.length > 0 ? offered : pending.scopes;
-    const personas = Object.entries(deps.personas ?? {}).map(([name, p]) => ({
+    const onBoard = deps.personasAt?.(pending.resource, shown);
+    const personas = Object.entries(onBoard ?? deps.personas ?? {}).map(([name, p]) => ({
       name,
       vaults: p.vaults,
     }));
+    if (onBoard !== undefined && personas.length === 0) {
+      return localError(c, "No persona may use this board with the permissions asked for.");
+    }
     allowRedirectTo(c, pending);
     return html(
       c,
@@ -323,9 +330,27 @@ export function mountAuthorizeRoutes(app: Hono, auth: AuthConfig, deps?: AsRoute
         ...(pending.droppedScopes ? { droppedScopes: pending.droppedScopes } : {}),
         resource: pending.resource,
         ...(personas.length > 0 ? { personas } : {}),
+        ...(onBoard ? { personaRequired: true } : {}),
       }),
     );
   });
+
+  /** The persona and vault the form names, or why they cannot be used for this request. */
+  const chosenIn = (
+    form: URLSearchParams,
+    p: PendingRequest,
+  ): { persona: string | null; vault: string | null } | string => {
+    const persona = form.get("persona") || null;
+    const vault = form.get("vault") || null;
+    const onBoard = deps.personasAt?.(p.resource, p.scopes);
+    if (persona === null) {
+      if (onBoard !== undefined) return "Choose a persona: a board is used as one.";
+      return vault === null ? { persona, vault } : "Choose a persona to bind a vault.";
+    }
+    const r = resolvePersona(persona, vault ?? undefined, onBoard ?? deps.personas);
+    if (r.ok) return { persona, vault: r.resolution.vaultId };
+    return onBoard ? NOT_ON_BOARD : "That persona and vault do not go together.";
+  };
 
   app.post("/oauth/consent", async (c) => {
     if (!b.claimed()) return b.notClaimed(c);
@@ -357,16 +382,9 @@ export function mountAuthorizeRoutes(app: Hono, auth: AuthConfig, deps?: AsRoute
       return deniedTo(c, pending, "access_denied", "the operator denied the request");
     }
 
-    const persona = form.get("persona") || null;
-    const chosenVault = form.get("vault") || null;
-    let vault: string | null = null;
-    if (persona !== null) {
-      const r = resolvePersona(persona, chosenVault ?? undefined, deps.personas);
-      if (!r.ok) return localError(c, "That persona and vault do not go together.");
-      vault = r.resolution.vaultId;
-    } else if (chosenVault !== null) {
-      return localError(c, "Choose a persona to bind a vault.");
-    }
+    const chosen = chosenIn(form, pending);
+    if (typeof chosen === "string") return localError(c, chosen);
+    const { persona, vault } = chosen;
     // The account's own upper bounds (users.scopes_allowed / vaults_allowed) only ever remove.
     const bounds = accountBounds(db, session.sub);
     if (bounds === undefined) return localError(c, "This account is not available.");
@@ -388,6 +406,10 @@ export function mountAuthorizeRoutes(app: Hono, auth: AuthConfig, deps?: AsRoute
     const shown = splitScope(form.get("shown") ?? "");
     const scopes = bounded.scopes.filter((s) => shown.includes(s));
     if (scopes.length === 0) return c.redirect(`/oauth/consent?request=${handle}&ask=1`, 303);
+    // Asked again with the scopes that are left: they can be too few for a role on the board.
+    if (!personaMayUse(deps.personasAt, pending.resource, { persona, vault }, scopes)) {
+      return localError(c, NOT_ON_BOARD);
+    }
     // `bounded.vault` is the concrete vault: a vault-bounded account never gets an unbound grant.
     return issue(c, handle, pending, session, {
       scopes,

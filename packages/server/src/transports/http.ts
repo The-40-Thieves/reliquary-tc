@@ -9,14 +9,22 @@ import type {
 import { type Context, Hono } from "hono";
 import type { FolderAcl } from "../acl";
 import "../auth/as-issuing";
-import { type AsRouteDeps, mountAsMetadata, mountAsRoutes } from "../auth/as-metadata";
+import {
+  type AsRouteDeps,
+  advertisedBoardScopes,
+  mountAsMetadata,
+  mountAsRoutes,
+} from "../auth/as-metadata";
 import { type AsOperatorDeps, mountAsOperator } from "../auth/as-operator";
 import { captureClientPeer, createClientIpResolver, type ForwardedHeader } from "../auth/client-ip";
 import { familyRevocationSink } from "../auth/family-revocation-telemetry";
 import { mountJwksRoute } from "../auth/jwks-route";
 import { buildJwtVerifier } from "../auth/jwt-boot";
+import type { PersonasAt } from "../auth/persona";
 import {
+  boardMetadataPaths,
   buildProtectedResourceMetadata,
+  buildResourceMetadata,
   isPrmConfigured,
   profileMetadataPaths,
   resourceMetadataUrl,
@@ -25,6 +33,7 @@ import {
 import type { AuthRegistry } from "../auth/registry";
 import { httpServerSecret, serverSecret } from "../auth/server-secret";
 import type { TokenVerifier } from "../auth/verifier";
+import type { BoardsFetch } from "../boards/paths";
 import type { Database } from "../db/types";
 import { createStdioElicitCodec, getDefaultElicitTtlSeconds } from "../elicit";
 import { createServerElicitCodec } from "../elicit-request-state";
@@ -46,6 +55,7 @@ import type { VaultRegistry } from "../vault/registry";
 import { autoOpenSession } from "../workspace/auto-open";
 import { activeSessionFor, DEFAULT_TRACE_FOLDER } from "../workspace/sessions";
 import { anonymousGate, isAnonymousCandidate, mixedModeScopes } from "./anonymous-discovery";
+import { mountBoards } from "./boards-mount";
 import { corsMiddleware, corsOriginSet, type HttpAuthExtra } from "./cors";
 import { mountHealthz } from "./healthz";
 import { isHostAllowed, isOriginAllowed } from "./host-guard";
@@ -71,7 +81,10 @@ export type { AuthRejectionDetail } from "./http-auth";
  * and metric. Deliberately separate from the response path so widening what an operator sees can
  * never widen what a caller sees.
  */
-function reportAuthRejection(d: AuthRejectionDetail, opts: HttpAppOptions): void {
+export function reportAuthRejection(
+  d: AuthRejectionDetail,
+  opts: Pick<HttpAppOptions, "metrics" | "onAuthRejected">,
+): void {
   try {
     opts.metrics?.incAuthRejection(d.reason);
   } catch {
@@ -134,6 +147,18 @@ export interface HttpAppOptions {
   cacheDir?: string;
   /** Optional bearer-token verifier (W-AUTH seam). Defaults to an HS256 JWT verifier from `auth`. */
   verifier?: TokenVerifier;
+  /** Coordination boards served under `/boards/*` (boards/start.ts), with their own audience and
+   *  token check. `wireTransports` supplies them when `boards` is configured; absent, no route. */
+  boards?: {
+    /** The configured board ids: the authorization server issues tokens for their addresses. */
+    ids: readonly string[];
+    /** The scopes a board's metadata lists, and the personas that may use it: `boardSignIn`. */
+    scopes: (id: string) => readonly string[];
+    personasAt: PersonasAt;
+    fetch: BoardsFetch;
+    /** Bun.serve's `websocket` option, for the boards' wake stream. */
+    websocket?: unknown;
+  };
   /** THE-583: durable queue backing the Tasks extension; when absent, tasks/* are not served.
    *  Only caller-OWNED jobs are ever visible through it — everything this process enqueues for
    *  itself has a NULL owner and stays invisible (see mcp/tasks.ts). */
@@ -420,7 +445,7 @@ export function createHttpApp(opts: HttpAppOptions): HttpApp {
   // construction from `buildJwtVerifier`, so there is a single recipe either way. null in "none"
   // mode or jwt-without-key-source.
   const verifier: TokenVerifier | null =
-    opts.verifier ?? buildJwtVerifier(opts.auth, opts.authRegistry, opts.oauthDb);
+    opts.verifier ?? buildJwtVerifier(opts.auth, opts.authRegistry, opts.oauthDb, opts.boards?.ids);
   const reviewIdentity = createReviewIdentitySource(opts);
 
   // MCP 2025-11-25 / RFC 9728 Protected Resource Metadata (THE-278). Public, non-secret discovery,
@@ -440,11 +465,29 @@ export function createHttpApp(opts: HttpAppOptions): HttpApp {
       const doc = buildProtectedResourceMetadata(opts.auth, surface);
       app.get(path, (c) => c.json(doc));
     }
+    // Two documents per hosted board, one for each of its addresses.
+    const { boards } = opts;
+    for (const { id, resource, path } of boardMetadataPaths(opts.auth, boards?.ids ?? [])) {
+      app.get(path, (c) => {
+        const scopes = advertisedBoardScopes(opts.auth, boards?.scopes(id) ?? []);
+        return c.json(buildResourceMetadata(opts.auth, resource, scopes));
+      });
+    }
   }
 
   // RFC 8414 metadata of the bundled authorization server (`auth.as`): public, built from config
   // alone (never the request's Host), and absent while the AS is off or has no issuing routes yet.
   mountAsMetadata(app, opts.auth);
+
+  if (opts.boards !== undefined) {
+    mountBoards(app, {
+      fetch: opts.boards.fetch,
+      enableDnsRebindingProtection: opts.enableDnsRebindingProtection,
+      allowedHosts: opts.allowedHosts,
+      allowedOrigins: opts.allowedOrigins,
+      corsOrigins,
+    });
+  }
   // One client-address rule for every per-source limit the AS mounts below.
   const clientIp = createClientIpResolver({
     trustedProxies: opts.trustedProxies,
@@ -488,6 +531,8 @@ export function createHttpApp(opts: HttpAppOptions): HttpApp {
         registry: opts.authRegistry,
         secret,
         personas: opts.personas,
+        boards: opts.boards?.ids ?? [],
+        personasAt: opts.boards?.personasAt,
         clientIp,
         onFamilyRevoked: familyRevocationSink({ db: opts.db, metrics: opts.metrics }),
       };
@@ -705,7 +750,11 @@ export async function startHttp(
   const { app, notify, close } = createHttpApp(opts);
   let handle: ServerHandle;
   try {
-    handle = await serveHono(app, { host: opts.host, port: opts.port });
+    handle = await serveHono(app, {
+      host: opts.host,
+      port: opts.port,
+      ...(opts.boards?.websocket !== undefined ? { websocket: opts.boards.websocket } : {}),
+    });
   } catch (error) {
     await close();
     throw error;

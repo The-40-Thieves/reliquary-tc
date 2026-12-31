@@ -190,6 +190,10 @@ export function pathScopesSatisfied(
   return required.length === 0 || grantsAll(grantedScopes, required);
 }
 
+export function pathScopesRequired(acl: FolderAcl | undefined, paths: readonly string[]): string[] {
+  return [...new Set(paths.flatMap((path) => acl?.scopesForPath(path) ?? []))];
+}
+
 export function enforcePathAcl(
   acl: FolderAcl | undefined,
   op: AclOp,

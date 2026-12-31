@@ -2,7 +2,7 @@
 // the same file trust, but never a registry key. A board key signs the board's receipts for as long
 // as the board exists, so nothing rotates it, it is never published in the JWKS, and no token can
 // name it.
-import { existsSync, mkdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 
@@ -21,7 +21,12 @@ vi.mock("../src/auth/key-files", async (importOriginal) => {
   };
 });
 
-import { BOARD_KEY_FILE_PREFIX, boardKeyId, boardKeyStore } from "../src/auth/board-keys";
+import {
+  BOARD_KEY_FILE_PREFIX,
+  boardKeyId,
+  boardKeyStore,
+  hostKeyStore,
+} from "../src/auth/board-keys";
 import { KeyFileError } from "../src/auth/key-files";
 import { authKeysDir, createAuthRegistry, registryInitState } from "../src/auth/registry";
 import { generateSigningKey } from "../src/auth/signing-keys";
@@ -148,6 +153,50 @@ describe("boardKeyStore", () => {
     })();
     expect(err).toBeInstanceOf(KeyFileError);
     expect((err as KeyFileError).reason).toBe("corrupt");
+  });
+});
+
+describe("hostKeyStore", () => {
+  class PartialKey extends Error {}
+  const loadError = (dir: string) => {
+    try {
+      hostKeyStore(boardKeyStore(dir), PartialKey).load(BOARD);
+    } catch (e) {
+      return e as Error;
+    }
+    return undefined;
+  };
+  const file = (dir: string) => join(dir, `${BOARD_KEY_FILE_PREFIX}${BOARD}.key`);
+
+  it.each(["", "ab12"])("reports a key cut short (%j) as the host's PartialKey", (text) => {
+    const dir = keysDir();
+    boardKeyStore(dir).create(BOARD, seed(1));
+    writeFileSync(file(dir), text, { mode: 0o600 });
+    const err = loadError(dir);
+    expect(err).toBeInstanceOf(PartialKey);
+    expect(err?.cause).toBeInstanceOf(KeyFileError);
+  });
+
+  // The host deletes a partial key, so a file refused for any other reason must not look like one.
+  it.skipIf(!posix)("does not report a key file others can read as partial", () => {
+    const dir = keysDir();
+    boardKeyStore(dir).create(BOARD, seed(1));
+    writeFileSync(file(dir), "ab12");
+    chmodSync(file(dir), 0o644);
+    const err = loadError(dir);
+    expect(err).toBeInstanceOf(KeyFileError);
+    expect((err as KeyFileError).reason).toBe("exposed");
+  });
+
+  it("stores, loads and removes through the store it wraps", () => {
+    const dir = keysDir();
+    const store = hostKeyStore(boardKeyStore(dir), PartialKey);
+    expect(store.load(BOARD)).toBeUndefined();
+    store.create(BOARD, seed(2));
+    expect(boardKeyStore(dir).load(BOARD)).toEqual(seed(2));
+    expect(store.load(BOARD)).toEqual(seed(2));
+    store.remove(BOARD);
+    expect(existsSync(file(dir))).toBe(false);
   });
 });
 

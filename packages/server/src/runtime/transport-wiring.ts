@@ -22,6 +22,7 @@ import { createOidcVerifier, type OidcVerifier, oidcBootNotice } from "../auth/o
 import type { AuthRegistry } from "../auth/registry";
 import { openAuthRegistry } from "../auth/registry-open";
 import type { TokenVerifier } from "../auth/verifier";
+import { type OpenedBoards, openBoards } from "../boards/wiring";
 import { auditAuthEvent } from "../cli/commands/auth-audit";
 import type { Database } from "../db/types";
 import { providerResolveHost } from "../gateway/provider-fetch";
@@ -33,7 +34,7 @@ import type { ProvenanceRecorder } from "../provenance/recorder";
 import { registryKeyResolver, registrySignerSource } from "../provenance/signer";
 import type { JobQueue } from "../scheduler/job-queue";
 import { prepareWriteNoteReview } from "../tools/m1/notes/write-plan";
-import { type HttpHandle, startHttp } from "../transports/http";
+import { type HttpHandle, reportAuthRejection, startHttp } from "../transports/http";
 import { vaultSyncWebhookFromEnv } from "../transports/vault-sync-webhook";
 import type { VaultRegistry } from "../vault/registry";
 import { DEFAULT_TRACE_FOLDER } from "../workspace/sessions";
@@ -41,6 +42,9 @@ import type { ManagedReviewAdmission } from "./managed-review-admission";
 import { managedReviewKeysOn } from "./managed-review-enabled";
 import { startManagedReviewLifecycle } from "./managed-review-lifecycle";
 import { createManagedReviewPolicyResolver } from "./managed-review-policy";
+
+/** Time the running board requests get to finish at shutdown. */
+const BOARD_REQUESTS_MS = 2_000;
 
 export interface TransportWiringDeps {
   config: ServerConfig;
@@ -128,6 +132,7 @@ export async function wireTransports(deps: TransportWiringDeps): Promise<Transpo
   let oauthDb: OpenedOauthDb | undefined;
   let reapOauthDb: (() => number) | undefined;
   let managedReviews: ReturnType<typeof startManagedReviewLifecycle> | undefined;
+  let boards: OpenedBoards | undefined;
   if (registryHealth?.state === "lost") {
     process.stderr.write(`auth: ERROR ${registryHealth.detail}\n`);
   }
@@ -205,18 +210,28 @@ export async function wireTransports(deps: TransportWiringDeps): Promise<Transpo
       deps.managedReviewAdmission?.unbind();
       managedReviews?.close();
       try {
-        await httpHandle?.close();
+        try {
+          // First, or the waiting inbox calls are cut with the listener.
+          await boards?.started.endRequests(BOARD_REQUESTS_MS);
+        } finally {
+          await httpHandle?.close();
+        }
       } finally {
         try {
           await metricsHandle?.close();
         } finally {
           try {
-            await o?.beforeKeysClose?.();
+            await boards?.close();
           } finally {
             try {
-              oauthDb?.close();
+              // After the boards: a receipt written while they closed is still anchored.
+              await o?.beforeKeysClose?.();
             } finally {
-              opened?.close();
+              try {
+                oauthDb?.close();
+              } finally {
+                opened?.close();
+              }
             }
           }
         }
@@ -289,7 +304,12 @@ export async function wireTransports(deps: TransportWiringDeps): Promise<Transpo
     const verifier: TokenVerifier | undefined =
       oidcVerifier ??
       (listensForBearers
-        ? (buildJwtVerifier(config.auth, authRegistry, oauthDb?.db) ?? undefined)
+        ? (buildJwtVerifier(
+            config.auth,
+            authRegistry,
+            oauthDb?.db,
+            config.boards?.hosted.map((b) => b.id),
+          ) ?? undefined)
         : undefined);
     // buildJwtVerifier says it when it runs; a stdio-only boot never builds one, but the config is
     // the same and the operator should hear it.
@@ -309,6 +329,16 @@ export async function wireTransports(deps: TransportWiringDeps): Promise<Transpo
           ]),
       });
       process.stderr.write(`auth: jwt ${jwksModeLine(jwks)}\n`);
+    }
+    if (config.boards !== undefined && !config.transports.http.enabled) {
+      process.stderr.write(
+        "[boards] transports.http is off, so the configured boards are not served\n",
+      );
+    } else if (config.boards !== undefined) {
+      // A board checks its tokens itself, so a refusal is reported from here as `/mcp` reports one.
+      boards = await openBoards(config, authRegistry, oauthDb?.db, deps.registry, (detail) =>
+        reportAuthRejection(detail, { metrics: deps.metrics }),
+      );
     }
     if (config.transports.http.enabled) {
       // THE-585 (#11): time the transport's construction + bind.
@@ -336,6 +366,7 @@ export async function wireTransports(deps: TransportWiringDeps): Promise<Transpo
                     privateReviewBrowser: {
                       store: managedReviews.store,
                       active: managedReviews.isAvailable,
+                      ...(boards?.holds ? { boardHolds: boards.holds } : {}),
                     },
                   }
                 : {}),
@@ -380,6 +411,16 @@ export async function wireTransports(deps: TransportWiringDeps): Promise<Transpo
         // default) means no persona claim can ever resolve — unchanged behaviour for every
         // deployment that does not configure this block.
         personas: config.personas,
+        ...(boards
+          ? {
+              boards: {
+                ids: boards.ids,
+                ...boards.signIn,
+                fetch: boards.started.fetch,
+                websocket: boards.started.websocket,
+              },
+            }
+          : {}),
       });
       httpConstructSeconds = (performance.now() - httpT0) / 1000;
       httpHandle = http;

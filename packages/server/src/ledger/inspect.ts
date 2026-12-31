@@ -1,16 +1,19 @@
 // Verify a vault's ledger from the installation's config: read `.reliquary/ledger.jsonl`, open
-// cache.db read-only, read the auth registry's keys (every state: a retired key still vouches for
-// the anchors it signed) and run verifyLedger against the vault's provenance chain. Creates and
-// changes nothing. Board anchors are counted as unknown here: their receipts live with the board host.
-// The vault's own provenance anchors are never unknown: without cache.db they fail.
+// cache.db and the databases of the vault's hosted boards read-only, read the auth registry's keys
+// (every state: a retired key still vouches for the anchors it signed) and run verifyLedger against
+// the vault's provenance chain and its boards' receipts. Changes no record. Only the anchors of a
+// chain the config does not name are unknown: without cache.db the vault's own provenance anchors
+// fail, and so does a configured board that cannot be read.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { ServerConfig } from "@the-40-thieves/reliquary-tc-shared";
 import { probeAuthRegistry } from "../auth/registry-open";
 import { openConfiguredDatabase } from "../db/open";
 import { registryKeyResolver } from "../provenance/signer";
+import { errorMessage } from "../util/errors";
 import { readLedger } from "./anchor";
-import { type LedgerChain, provenanceChain } from "./chains";
+import { openBoardChains } from "./board-receipts";
+import { type LedgerChain, type OpenedChains, provenanceChain } from "./chains";
 import { type ParsedLedger, parseLedger } from "./line";
 import { type LedgerReport, verifyLedger } from "./verify";
 
@@ -35,11 +38,33 @@ function uncheckable(ledger: ParsedLedger, chain: string, report: LedgerReport):
       problem: "cache.db is missing, so this anchor cannot be checked against the chain",
     });
   }
+  known(report, chain);
+}
+
+function known(report: LedgerReport, chain: string): void {
   report.unknown = Object.fromEntries(Object.entries(report.unknown).filter(([c]) => c !== chain));
 }
 
+/** A configured board that cannot be read, or whose last receipt cannot be anchored, is an issue
+ *  whether or not the ledger holds an anchor of it. */
+function reportBoards({ chains, unreadable }: OpenedChains, report: LedgerReport): void {
+  for (const { chain, why } of unreadable) {
+    const anchors = report.unknown[chain];
+    const unchecked = anchors === undefined ? "" : `, so its anchors (${anchors}) are not checked`;
+    report.issues.push({ chain, problem: `${why}${unchecked}` });
+    known(report, chain);
+  }
+  for (const c of chains) {
+    try {
+      c.head();
+    } catch (e) {
+      report.issues.push({ chain: c.chain, problem: errorMessage(e) });
+    }
+  }
+}
+
 export async function inspectLedger(
-  cfg: Pick<ServerConfig, "cacheDir" | "db" | "auth" | "vaults">,
+  cfg: Pick<ServerConfig, "cacheDir" | "db" | "auth" | "vaults" | "boards">,
   vaultId: string,
 ): Promise<LedgerInspection> {
   const vault = cfg.vaults.find((v) => v.id === vaultId);
@@ -58,7 +83,10 @@ export async function inspectLedger(
   const db = existsSync(dbPath)
     ? await openConfiguredDatabase(cfg, "cache.db", { readonly: true })
     : undefined;
+  let boards: OpenedChains | undefined;
   try {
+    boards = await openBoardChains(cfg, vaultId);
+    for (const c of boards.chains) chains.set(c.chain, c);
     if (db !== undefined) {
       const chain = provenanceChain({
         db,
@@ -73,6 +101,7 @@ export async function inspectLedger(
     try {
       const report = verifyLedger(ledger, chains);
       if (db === undefined) uncheckable(ledger, `provenance:${vaultId}`, report);
+      reportBoards(boards, report);
       return {
         vault: vaultId,
         registry,
@@ -84,6 +113,7 @@ export async function inspectLedger(
       db?.exec("COMMIT");
     }
   } finally {
+    boards?.close();
     db?.close?.();
   }
 }

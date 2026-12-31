@@ -34,7 +34,8 @@ export function resolvePersona(
   requestedVault: string | undefined,
   personas: PersonasConfig | undefined,
 ): PersonaResolutionResult {
-  const cfg = personas?.[personaName];
+  // Own names only: "constructor" is on every object.
+  const cfg = personas && Object.hasOwn(personas, personaName) ? personas[personaName] : undefined;
   if (!cfg) return { ok: false, reason: "unknown_persona" };
   const vaultId = requestedVault ?? cfg.vaults[0];
   if (vaultId === undefined || !cfg.vaults.includes(vaultId)) {
@@ -49,6 +50,33 @@ export function resolvePersona(
       persona: personaName,
     },
   };
+}
+
+/**
+ * The personas a token of `scopes` for `resource` can speak as, for a resource where it must speak as
+ * one (a hosted board). Undefined: `resource` is no such resource, and a persona is optional.
+ */
+export type PersonasAt = (
+  resource: string,
+  scopes: readonly string[],
+) => PersonasConfig | undefined;
+
+/**
+ * Whether a grant with this persona and vault is of any use for `resource` with `scopes`. Asked
+ * wherever the authorization server issues, as the config is now, so a remembered consent, a code and
+ * a refresh stop with the persona's access.
+ */
+export function personaMayUse(
+  personasAt: PersonasAt | undefined,
+  resource: string,
+  grant: { persona: string | null; vault: string | null },
+  scopes: readonly string[],
+): boolean {
+  const personas = personasAt?.(resource, scopes);
+  if (personas === undefined) return true;
+  return (
+    grant.persona !== null && resolvePersona(grant.persona, grant.vault ?? undefined, personas).ok
+  );
 }
 
 /**

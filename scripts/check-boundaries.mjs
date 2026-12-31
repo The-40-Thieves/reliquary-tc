@@ -82,12 +82,11 @@ const UNREACHABLE_ALLOWLIST = new Map([
   // so the entries are gone.
   //
   // Refs #1716: auth/board-keys.ts held an entry here until something took the board key store. The
-  // vault ledger (ledger/chains.ts) signs board anchors with it now, so the entry is gone.
-  [
-    "packages/server/src/ledger/board-receipts.ts",
-    "Refs #1720: the reader of a board's receipts lands ahead of the ledger wiring that anchors " +
-      "them; remove this entry when that wiring opens it",
-  ],
+  // board host (boards/start.ts) keeps its keys there and the vault ledger (ledger/chains.ts) signs
+  // board anchors with it, so the entry is gone.
+  //
+  // Refs #1720: ledger/board-receipts.ts held an entry here until something read a board's receipts.
+  // The ledger's wiring and `ledger verify` now open them, so the entry is gone.
 ]);
 
 function run(cmd, args) {
@@ -150,6 +149,9 @@ async function main() {
     const src = queue.pop();
     if (reachable.has(src)) continue;
     reachable.add(src);
+    // Nothing imports a declaration file: it describes the .js beside it, so it is reached with it.
+    const declaration = src.replace(/\.js$/, ".d.ts");
+    if (bySource.has(declaration)) queue.push(declaration);
     for (const d of bySource.get(src)?.dependencies ?? []) {
       if (!reachable.has(d.resolved) && bySource.has(d.resolved)) queue.push(d.resolved);
     }

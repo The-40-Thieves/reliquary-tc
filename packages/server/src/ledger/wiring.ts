@@ -1,16 +1,17 @@
 // Starting the ledger at boot: one anchorer over the vaults `ledger.vaults` names, each anchoring its
-// write-provenance chain. Hosted boards add their receipt chains through `boardChain` where the board
-// host is mounted.
+// write-provenance chain and the receipt chains of the boards hosted for it.
 //
 // Started after the transports, which hand the provenance recorder its signing key, and pushed as
 // the last boot layer, so after a failed boot it closes first: its final anchor still has the bridges
 // and cache.db. A running server closes the returned anchorer itself, from the transports' close.
+import type { ServerConfig } from "@the-40-thieves/reliquary-tc-shared";
 import type { Database } from "../db/types";
 import type { ProvenanceRecorder } from "../provenance/recorder";
 import type { M4Deps } from "../tools/m4/shared";
 import type { OwnedLayer } from "../util/boot-helpers";
 import type { VaultRegistry } from "../vault/registry";
 import { Anchorer } from "./anchor";
+import { openBoardChains } from "./board-receipts";
 import { type LedgerChain, provenanceChain } from "./chains";
 import { bridgeLedgerGit } from "./git";
 
@@ -25,7 +26,7 @@ export interface LedgerDeps {
 
 /** Start anchoring when a `ledger` section is configured, and add its close to `layers`. */
 export function startLedger(
-  config: { ledger?: { vaults: readonly string[]; intervalMinutes: number } },
+  config: Pick<ServerConfig, "ledger" | "boards" | "cacheDir">,
   d: LedgerDeps,
   layers: OwnedLayer[],
 ): Anchorer | undefined {
@@ -33,8 +34,16 @@ export function startLedger(
   if (ledger === undefined) return undefined;
   const log = d.log ?? ((m: string) => process.stderr.write(`${m}\n`));
   const recorder = d.governance.provenance;
+  const boards = config.boards?.hosted ?? [];
+  const skipped = boards.filter((b) => !ledger.vaults.includes(b.vault));
   if (recorder === undefined) {
-    log("[ledger] provenance is off (provenance.enabled), so the ledger has no chain to anchor");
+    const left = skipped.length < boards.length ? "anchors only boards" : "has no chain to anchor";
+    log(`[ledger] provenance is off (provenance.enabled), so the ledger ${left}`);
+  }
+  for (const b of skipped) {
+    log(
+      `[ledger] board ${b.id}: its vault ${b.vault} is not in ledger.vaults, so its receipts are not anchored`,
+    );
   }
   const anchorer = new Anchorer({
     vaults: ledger.vaults.map((id) => {
@@ -52,7 +61,10 @@ export function startLedger(
       return {
         id: vault.id,
         root: vault.root,
-        chains: () => chains,
+        async open() {
+          const opened = await openBoardChains(config, vault.id);
+          return { ...opened, chains: [...chains, ...opened.chains] };
+        },
         git: () => bridgeLedgerGit(d.bridges.m4Deps, vault.id),
       };
     }),

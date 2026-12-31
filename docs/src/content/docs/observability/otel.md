@@ -33,6 +33,19 @@ A failing call marks the span of the stage that failed with ERROR status and the
 structured error code only. Child spans never carry error messages, stack
 traces, note content, paths or tokens.
 
+### Board spans
+
+A server that hosts [coordination boards](/deployment/boards/) also traces them:
+
+| Span | Kind | When |
+|---|---|---|
+| `caravanserai.<tool>` | `SERVER` | Each call of a board tool, for example `caravanserai.send` or `caravanserai.inbox`. An unknown tool is `caravanserai.unknown`. |
+| `caravanserai.board.<op>` | `INTERNAL` | Each write to a board: `init`, `send`, `forward`, `expire`, `cascade_next`, `ack`, `move` or `import`. |
+
+The attributes start with `caravanserai.` and name the board, the tool or operation, the status, the
+error code, the sequence number and the durations. They never carry tokens, agent ids, card or
+message ids, or message content. `observability.otel.detail` does not change them.
+
 Every call is traced when tracing is enabled — there is no sampling knob.
 
 ## Configuration

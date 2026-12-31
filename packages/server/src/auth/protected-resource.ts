@@ -10,7 +10,7 @@ import { getOAuthProtectedResourceMetadataUrl } from "@modelcontextprotocol/serv
 import type { ServerConfig } from "@the-40-thieves/reliquary-tc-shared";
 import { URL_SURFACE_NAMES } from "../mcp/tool-profiles";
 import { advertisedScopes, asIssuing, enabledAs } from "./as-metadata";
-import { allowedResources, surfaceResource } from "./resource-set";
+import { allowedResources, boardResources, surfaceResource } from "./resource-set";
 
 type AuthConfig = ServerConfig["auth"];
 /** The fields the audience and PRM decisions read, so server_health and `doctor` can ask with the
@@ -157,15 +157,22 @@ export function buildProtectedResourceMetadata(
   auth: AuthConfig,
   surface?: string,
 ): ProtectedResourceMetadata {
-  const scopes = advertisedScopes(auth);
+  return buildResourceMetadata(auth, profileResource(auth, surface), advertisedScopes(auth));
+}
+
+export function buildResourceMetadata(
+  auth: AuthConfig,
+  resource: string,
+  scopes: readonly string[] | undefined,
+): ProtectedResourceMetadata {
   return {
-    resource: profileResource(auth, surface),
+    resource,
     authorization_servers: authorizationServersOf(auth),
     // RFC 9728 §5.2, OPTIONAL. The token verifier (transports/http.ts `bearer()`) reads ONLY the
     // Authorization header -- never a request body or query string -- so `["header"]` is a fixed
     // fact about this deployment, not something an operator configures per instance.
     bearer_methods_supported: ["header"],
-    ...(scopes ? { scopes_supported: scopes } : {}),
+    ...(scopes ? { scopes_supported: [...scopes] } : {}),
     ...(auth.resourceName ? { resource_name: auth.resourceName } : {}),
   };
 }
@@ -196,6 +203,20 @@ export function profileMetadataPaths(auth: AuthConfig): { surface: string; path:
   return URL_SURFACE_NAMES.flatMap((surface) => {
     if (surfaceResource(auth.resource as string, surface) === undefined) return [];
     return [{ surface, path: new URL(resourceMetadataUrl(auth, surface)).pathname }];
+  });
+}
+
+export function boardMetadataPaths(
+  auth: AuthConfig,
+  ids: readonly string[],
+): { id: string; resource: string; path: string }[] {
+  return ids.flatMap((id) => {
+    const { home, mcp } = boardResources(auth.resource as string, id);
+    return [home, mcp].map((resource) => ({
+      id,
+      resource,
+      path: new URL(getOAuthProtectedResourceMetadataUrl(new URL(resource))).pathname,
+    }));
   });
 }
 

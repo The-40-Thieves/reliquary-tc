@@ -11,6 +11,9 @@
 // folder-ACL checks. So the audience is the same set on every surface: a token for R/essentials is
 // accepted on /mcp/full. This is not a path binding and not an escalation, it is the set of names for
 // one resource.
+//
+// Each hosted coordination board has two addresses of its own (`boardResources`), which are resources
+// apart from that set: the authorization server issues for those of the configured boards.
 import { URL_SURFACE_NAMES } from "../mcp/tool-profiles";
 import { sameResource } from "./as-clients";
 
@@ -46,16 +49,99 @@ export function allowedResources(resource: string): string[] {
   ];
 }
 
-/** The member of `allowedResources(resource)` that `requested` names (RFC 8707 comparison: scheme and
- *  host case-insensitive, everything else exact), or undefined. Exact against the derived set, never a
- *  prefix test; the member is returned so callers use the canonical string, not the client's spelling.
+/** The two addresses of one hosted board, each a resource tokens are bound to. */
+export interface BoardResources {
+  /** The board's home locator. */
+  home: string;
+  /** The board's MCP endpoint. */
+  mcp: string;
+}
+
+/** The addresses of board `id` on the origin of `resource`, whatever the path of `resource` is. They
+ *  are NOT in `allowedResources`: a board token cannot call vault tools, and a vault token is no
+ *  board token. */
+export function boardResources(resource: string, id: string): BoardResources {
+  const home = `${new URL(resource).origin}/boards/${id}`;
+  return { home, mcp: `${home}/mcp` };
+}
+
+/** Both addresses of every board in `ids`. */
+export function allBoardResources(resource: string, ids: readonly string[]): string[] {
+  return ids.flatMap((id) => {
+    const { home, mcp } = boardResources(resource, id);
+    return [home, mcp];
+  });
+}
+
+const BOARD_PATH = /^\/boards\/([0-9A-HJKMNP-TV-Z]{26})(?:\/mcp)?$/;
+
+/** The id in `audience` when that has the form of a board address on the origin of `resource`. */
+function boardIn(resource: string, audience: string): string | undefined {
+  try {
+    const u = new URL(audience);
+    return u.origin === new URL(resource).origin ? BOARD_PATH.exec(u.pathname)?.[1] : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** True when `audience` has the form of a board address on the origin of `resource`. The board need
+ *  not be configured, so a token of a board that was removed is still told from a vault token. The
+ *  vault endpoint's own address can have that form too: ask `vaultAudiences` first. */
+export function namesABoard(resource: string, audience: string): boolean {
+  return boardIn(resource, audience) !== undefined;
+}
+
+/** The audiences of the vault endpoint: `audience` when one is set, else the names of `resource`,
+ *  without the addresses of the boards hosted here (`boards`, their ids). */
+export function vaultAudiences(
+  resource: string,
+  audience: string | string[] | undefined,
+  boards: readonly string[],
+): string[] {
+  return [audience ?? allowedResources(resource)].flat().filter((a) => {
+    const id = boardIn(resource, a);
+    return id === undefined || !boards.includes(id);
+  });
+}
+
+const unescaped = (text: string): string =>
+  text.replace(/%[0-9a-f]{2}/gi, (hex) => String.fromCharCode(Number.parseInt(hex.slice(1), 16)));
+
+/** True when a person who wrote `audience` probably meant a board of this server: the host of
+ *  `resource` and a path with `/boards/` in it, whatever the scheme, port, case or escapes. For
+ *  advice on input only. What a token is good for is decided by `namesABoard`. */
+export function resemblesABoard(resource: string, audience: string): boolean {
+  const text = unescaped(audience);
+  try {
+    const u = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `https://${text}`);
+    return u.hostname === new URL(resource).hostname && /\/boards\//i.test(u.pathname);
+  } catch {
+    return false;
+  }
+}
+
+/** Every resource the authorization server issues tokens for: the vault endpoint's names
+ *  (`allowedResources`) and the addresses of the configured boards (`boards`, their ids). */
+export function issuableResources(resource: string, boards: readonly string[]): string[] {
+  return [...allowedResources(resource), ...allBoardResources(resource, boards)];
+}
+
+/** The member of `issuableResources(resource, boards)` that `requested` names (RFC 8707 comparison: scheme
+ *  and host case-insensitive, everything else exact), or undefined. Exact against the derived set,
+ *  never a prefix test; the member is returned so callers use the canonical string, not the client's
+ *  spelling.
  *
  *  ONE concession, made here and nowhere else: a requested URL that is a member plus exactly one trailing
  *  slash names that member (Perplexity sends `https://host/mcp/` for `https://host/mcp`). Two slashes, a
  *  backslash, a query or fragment after the slash, or any other suffix still name nothing, and the answer
  *  is the member, so `aud` stays the canonical string. */
-export function matchResource(requested: string, resource: string): string | undefined {
-  const members = allowedResources(resource);
+export function matchResource(
+  requested: string,
+  resource: string,
+  boards: readonly string[],
+): string | undefined {
+  const members = issuableResources(resource, boards);
   const exact = members.find((r) => sameResource(requested, r));
   if (exact !== undefined) return exact;
   if (!requested.endsWith("/") || requested.endsWith("//") || requested.includes("\\")) {

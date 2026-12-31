@@ -102,6 +102,16 @@ describe("THE-518 config provenance", () => {
     expect(String(entry?.value)).not.toBe(".reliquary-tc");
   });
 
+  it("marks a relative boards.dir as derived too", () => {
+    const auth = { mode: "jwt", jwtSecret: SECRET_A, resource: "https://boards.test/mcp" };
+    const hosted = [{ id: "01J0000000000000000000000A", vault: VAULTS[0]?.id, folder: "coord" }];
+    const e = explainConfig(base({ auth, boards: { hosted, dir: "stores" } }), { env: {} });
+    expect(find(e, "boards.dir")).toMatchObject({
+      source: "derived",
+      detail: 'relative boards.dir "stores" anchored to the home directory',
+    });
+  });
+
   it("leaves an absolute cacheDir attributed to the file", () => {
     const e = explainConfig(base({ cacheDir: "/var/lib/reliquary-tc" }), { env: {} });
     expect(find(e, "cacheDir")).toMatchObject({

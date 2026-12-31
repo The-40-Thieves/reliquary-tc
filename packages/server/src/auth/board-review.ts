@@ -47,12 +47,12 @@ const PAGE_SIZE = 50;
 
 type Choice = "approve" | "decline";
 
-/** One page of open holds, oldest first. */
+/** One page of waiting holds, decided ones included, oldest first. */
 export interface BoardHoldPage {
   holds: BoardHold[];
   /** Whether holds follow this page. */
   more: boolean;
-  /** Open holds per sender, over every page. */
+  /** Waiting holds per sender, over every page. */
   senders: BoardHoldCount[];
 }
 
@@ -79,9 +79,9 @@ export class BoardReviewDecisions {
     private readonly auditDb: Database,
   ) {}
 
-  /** Holds awaiting a decision, for an operator who may decide them; otherwise undefined. The page
-   *  starts after the hold `after`. */
-  pending(
+  /** Holds that count toward their senders' limits, for an operator who may decide them; otherwise
+   *  undefined. The page starts after the hold `after`. */
+  waiting(
     session: Readonly<SessionGuard>,
     now: number,
     after?: Pick<BoardHold, "heldAt" | "ref">,

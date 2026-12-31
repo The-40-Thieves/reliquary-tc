@@ -9,6 +9,7 @@ import { z } from "zod";
 import { isLoopbackHost } from "../net-host";
 import { AclConfigSchema, AuthConfigSchema } from "./auth-acl.schema";
 import { refineAuthAs } from "./auth-as.schema";
+import { BoardsConfigSchema, refineBoards } from "./boards.schema";
 import { GatewayConfigSchema } from "./gateway.schema";
 import { EmbeddingsConfigSchema, IndexingConfigSchema } from "./indexing-embeddings.schema";
 import { LedgerConfigSchema, refineLedger } from "./ledger.schema";
@@ -171,6 +172,10 @@ export const ServerConfigObject = z.object({
   personas: PersonasConfigSchema.optional().describe(
     "Named persona bundles ({vaults, scopes, toolVisibility?}) a JWT's `persona` claim resolves to. Absent means no personas are configured — any token carrying a `persona` claim is refused.",
   ),
+  // Coordination boards served under /boards (caravanserai design 0004). Absent: no board routes.
+  boards: BoardsConfigSchema.optional().describe(
+    "Coordination boards this server hosts under `/boards`. A board's MCP endpoint is `/boards/{id}/mcp` on the origin of `auth.resource`; a board token is bound to that address, or to `/boards/{id}` for every endpoint of the board. Needs the Bun runtime.",
+  ),
   // show_file_in_obsidian's OS-handler fallback. Inline rather than a leaf export: the facade's
   // export surface is pinned (check:facade-parity), and nothing outside this object reads it.
   uri: z
@@ -197,7 +202,7 @@ export const ServerConfigObject = z.object({
     "Signed write provenance: one hash-chained, signed record per committed mutating tool call.",
   ),
   ledger: LedgerConfigSchema.optional().describe(
-    "Anchor chain heads in git: each listed vault records its provenance head in `.reliquary/ledger.jsonl` and commits it through the companion plugin. Off when absent.",
+    "Anchor chain heads in git: each listed vault records its provenance head, and the newest receipt of each board hosted for it, in `.reliquary/ledger.jsonl` and commits them through the companion plugin. Off when absent.",
   ),
   plane: PlaneConfigSchema.describe("Ambient sleep-time consolidation jobs."),
   egress: EgressConfigSchema.describe(
@@ -325,6 +330,7 @@ export const ServerConfigSchema = ServerConfigObject.superRefine((cfg, ctx) => {
   // The bundled authorization server (`auth.as`): refused where it would protect nothing (`none`) or
   // double an issuer (`oidc`), and where its tokens could not verify (see refineAuthAs).
   refineAuthAs(cfg.auth, ctx);
+  refineBoards(cfg, ctx);
   refineLedger(cfg, ctx);
   // `anonymousDiscovery: "list"` opens initialize / tools/list to a caller with no token. Under `none`
   // every caller is already anonymous (nothing to discover), and without `resource` the challenge a

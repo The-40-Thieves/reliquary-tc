@@ -43,6 +43,7 @@ on:
       - 'mcpb/**'
       - 'scripts/bundle-mcpb.ts'
       - 'scripts/build-binary.ts'
+      - 'scripts/boards-boot-smoke.mjs'
       - 'scripts/gen-embedded-*.mjs'
       - 'scripts/lib/**'
       - 'scripts/third-party-license-texts/**'
@@ -266,6 +267,12 @@ jobs:
             --reconcile-timeout-ms 600000 \
             --model-cache "$RUNNER_TEMP/obtc-smoke-models" \
             --report "$RUNNER_TEMP/first-run-report/report.json"
+
+      # Zero config loads no board host, so the smoke above passes on a binary that lost it. The
+      # clean tree that step leaves is what makes this one honest.
+      - name: boards boot smoke (binary)
+        if: matrix.path == 'binary'
+        run: node scripts/boards-boot-smoke.mjs "packages/server/dist/reliquary-tc-$FR_TARGET"
 
       - name: record the outcome
         if: always()

@@ -12,7 +12,9 @@ import type { PersonasConfig, ServerConfig } from "@the-40-thieves/reliquary-tc-
 import type { Context, Hono } from "hono";
 import type { Database } from "../db/types";
 import type { CimdSeams } from "./as-cimd";
+import { resolveScopes } from "./as-clients";
 import type { FamilyRevocationHook } from "./family-revocation-telemetry";
+import type { PersonasAt } from "./persona";
 import type { AuthRegistry } from "./registry";
 
 type AuthConfig = ServerConfig["auth"];
@@ -41,6 +43,11 @@ export interface AsRouteDeps {
   /** The per-server secret (auth/server-secret.ts). */
   secret: string;
   personas?: PersonasConfig | undefined;
+  /** The ids of the configured coordination boards, whose addresses are resources too
+   *  (auth/resource-set.ts); empty when none is hosted. */
+  boards: readonly string[];
+  /** Which personas may use a board, the only ones a grant for its addresses is made for. */
+  personasAt?: PersonasAt | undefined;
   now?: () => number;
   log?: (line: string) => void;
   /** The caller's address for admission limits. Default: the TCP peer; http.ts passes the trusted-proxy resolver (client-ip.ts). */
@@ -116,6 +123,19 @@ export function advertisedScopes(
 ): string[] | undefined {
   if (auth.scopesSupported !== undefined) return auth.scopesSupported;
   return enabledAs(auth) === undefined ? undefined : [...DEFAULT_ADVERTISED_SCOPES];
+}
+
+/** The scopes the metadata of a hosted board lists. Of the `needed` ones, those the bundled AS keeps
+ *  when a client asks for them (`resolveScopes`): a consent with a dropped scope is not remembered.
+ *  With an external authorization server, what the vault endpoint's document lists. */
+export function advertisedBoardScopes(
+  auth: Pick<AuthConfig, "as" | "scopesSupported">,
+  needed: readonly string[],
+): readonly string[] | undefined {
+  if (enabledAs(auth) === undefined) return advertisedScopes(auth);
+  if (needed.length === 0) return undefined;
+  const { scopes } = resolveScopes(needed, auth.scopesSupported);
+  return scopes.length > 0 ? scopes : undefined;
 }
 
 /**

@@ -133,11 +133,12 @@ export interface ReviewInboxItem {
   expiresAt: number;
 }
 
-/** The signed-in operator's pending reviews, then that operator's own recent decisions as plain
- * text. Opening a review decides nothing. */
+/** The signed-in operator's pending reviews, then a link to the held board writes when `boardsPath`
+ * is given, then that operator's own recent decisions as plain text. Opening a review decides nothing. */
 export function renderReviewInboxPage(
   items: readonly ReviewInboxItem[],
   decided: readonly DecidedOutcome[] = [],
+  boardsPath?: string,
 ): string {
   const forms = items.map(
     (item) => `<li><form method="post" action="/oauth/review/present">
@@ -146,11 +147,14 @@ export function renderReviewInboxPage(
 <button type="submit">Review ${escapeHtml(item.vaultId)} / ${escapeHtml(item.path)}</button>
 </form><p>Requested ${utcTimeTag(item.createdAt)}. Expires ${utcTimeTag(item.expiresAt)}.</p></li>`,
   );
+  const boards = boardsPath
+    ? `\n<p><a href="${escapeHtml(boardsPath)}">Held board writes</a></p>`
+    : "";
   return `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Pending reviews</title><link rel="stylesheet" href="/oauth/review.css"></head>
 <body><main><h1>Pending reviews</h1><p>Choose a comparison to inspect. Opening a review does not approve it.</p>
-${forms.length ? `<ul class="pending">${forms.join("")}</ul>` : "<p>No pending reviews available.</p>"}${renderDecidedSection(decided)}</main></body></html>`;
+${forms.length ? `<ul class="pending">${forms.join("")}</ul>` : "<p>No pending reviews available.</p>"}${boards}${renderDecidedSection(decided)}</main></body></html>`;
 }
 
 /** Read-only rendering of an already authorized comparison; no decision controls or scripts. */

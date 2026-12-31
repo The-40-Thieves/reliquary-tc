@@ -117,6 +117,9 @@ The review pages need a signed-in operator session. Without one, `<issuer>/oauth
   held in memory for up to 24 hours, is empty after a restart, stores no note text and offers
   nothing that can reopen a review.
 
+On a server that also hosts boards, `<issuer>/oauth/review/board` lists held board writes. Who may
+decide them is described in [Coordination boards](/deployment/boards/#in-a-browser).
+
 ## Limits and lifetimes
 
 | Rule | Value |

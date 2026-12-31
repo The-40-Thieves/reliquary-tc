@@ -133,14 +133,19 @@ export function explainConfig(
   // boots with — so the report can never describe a resolution the runtime does not perform. The
   // pre-anchor value is read separately, because the home-anchoring step is the one transformation
   // that makes a resolved value unfindable in the file it came from.
-  const preAnchorCacheDir = ServerConfigSchema.parse(
+  const { cacheDir, boards } = ServerConfigSchema.parse(
     applySecurityProfile(structuredClone(withEnv)),
-  ).cacheDir;
+  );
+  const preAnchor = new Map([
+    ["cacheDir", cacheDir],
+    ["boards.dir", boards?.dir],
+  ]);
   const resolved: ServerConfig = finalizeConfig(structuredClone(rawFile), env);
 
   const entries: ExplainedValue[] = [];
   for (const [path, value] of leafPaths(resolved)) {
     const key = path.slice(path.lastIndexOf(".") + 1);
+    const relative = preAnchor.get(path);
     const secret = isSecretKey(key) && typeof value === "string" && value.length > 0;
     let source: ConfigSource;
     let detail: string | undefined;
@@ -148,14 +153,14 @@ export function explainConfig(
     if (envPaths.has(path)) {
       source = "env";
       detail = envPaths.get(path)?.join(", ");
-    } else if (path === "cacheDir" && !isAbsolute(preAnchorCacheDir)) {
+    } else if (relative !== undefined && !isAbsolute(relative)) {
       // Checked BEFORE `file`: a file that sets a RELATIVE cacheDir still does not explain the
       // absolute path that comes out, so attributing it to the file would send the reader looking
       // for a value their config does not contain.
       // load.ts anchors a relative cacheDir to the home directory so a GUI launcher's CWD cannot
       // make it unwritable. That is neither the file's value nor the schema default.
       source = "derived";
-      detail = `relative cacheDir "${preAnchorCacheDir}" anchored to the home directory`;
+      detail = `relative ${path} "${relative}" anchored to the home directory`;
     } else if (filePaths.has(path)) {
       source = "file";
     } else if (profilePaths.has(path) && profileName) {

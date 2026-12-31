@@ -8,10 +8,6 @@
 // The sign-in below is the MCP SDK client's own (401 -> resource_metadata -> PRM -> AS metadata ->
 // PKCE -> token), so it exercises what real clients do rather than a hand-walked flow.
 import { randomUUID } from "node:crypto";
-import {
-  type OAuthClientProvider,
-  UnauthorizedError,
-} from "@modelcontextprotocol/sdk/client/auth.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { ServerConfigSchema } from "@the-40-thieves/reliquary-tc-shared";
@@ -27,7 +23,6 @@ import { createHttpApp } from "../src/transports/http";
 import {
   authorize,
   CLIENT_ID,
-  CLIENT_REDIRECT,
   cleanupFlows,
   exchange,
   type Flow,
@@ -39,6 +34,7 @@ import {
   tokenFields,
 } from "./as-flow-harness";
 import { ISSUER, Jar, RESOURCE } from "./as-operator-harness";
+import { fetchFor, resourceMetadataOf, signInAt } from "./as-sdk-client";
 import { openMemoryDb } from "./helpers";
 
 const SURFACES = ["essentials", "core", "full", "triad", "domain"] as const;
@@ -46,12 +42,6 @@ const MODERN = "2026-07-28";
 afterEach(cleanupFlows);
 
 const urlOf = (surface?: string) => (surface === undefined ? RESOURCE : `${RESOURCE}/${surface}`);
-
-/** The in-process app answers every URL the client builds; the host in the URL is the issuer's. */
-const fetchFor =
-  (flow: Flow): typeof fetch =>
-  (input, init) =>
-    Promise.resolve(flow.app.request(input as string | URL | Request, init));
 
 async function post(
   flow: Flow,
@@ -101,69 +91,6 @@ async function listVaults(flow: Flow, path: string, token: string): Promise<numb
   return res.status;
 }
 
-const resourceMetadataOf = (res: Response): string | undefined =>
-  /resource_metadata="([^"]+)"/.exec(res.headers.get("www-authenticate") ?? "")?.[1];
-
-/** An in-memory OAuth provider for the pre-registered test client; records the URL it is sent to. */
-function providerFor() {
-  let tokens: Awaited<ReturnType<NonNullable<OAuthClientProvider["tokens"]>>>;
-  let verifier = "";
-  const sent: URL[] = [];
-  const provider: OAuthClientProvider = {
-    redirectUrl: CLIENT_REDIRECT,
-    clientMetadata: {
-      client_name: "Test Client",
-      redirect_uris: [CLIENT_REDIRECT],
-      token_endpoint_auth_method: "none",
-      scope: "read:notes",
-    },
-    state: () => "st-123",
-    clientInformation: () => ({ client_id: CLIENT_ID }),
-    tokens: () => tokens,
-    saveTokens: (t) => {
-      tokens = t;
-    },
-    redirectToAuthorization: (u) => {
-      sent.push(u);
-    },
-    saveCodeVerifier: (v) => {
-      verifier = v;
-    },
-    codeVerifier: () => verifier,
-  };
-  return { provider, sent, tokens: () => tokens };
-}
-
-/** Sign in at `url` the way an MCP client does, and return the access token it ends up holding. */
-async function signInAt(flow: Flow, url: string) {
-  const { provider, sent, tokens } = providerFor();
-  const fetchFn = fetchFor(flow);
-  const first = new StreamableHTTPClientTransport(new URL(url), {
-    authProvider: provider,
-    fetch: fetchFn,
-  });
-  await expect(new Client({ name: "t", version: "1" }).connect(first)).rejects.toBeInstanceOf(
-    UnauthorizedError,
-  );
-  const authUrl = sent[0];
-  if (authUrl === undefined) throw new Error("the client was never sent to the authorization URL");
-  const over: Record<string, string> = {};
-  for (const [k, v] of authUrl.searchParams) over[k] = v;
-  const { code } = await obtainCode(
-    flow,
-    new Jar(),
-    authUrl.searchParams.get("code_challenge") ?? "",
-    over,
-  );
-  await first.finishAuth(code);
-  return {
-    provider,
-    authUrl,
-    access: tokens()?.access_token ?? "",
-    refresh: tokens()?.refresh_token,
-  };
-}
-
 describe("the derived resource set (one definition)", () => {
   it("is R plus R/<known surface>, and nothing else", () => {
     expect(allowedResources(RESOURCE)).toEqual([RESOURCE, ...URL_SURFACE_NAMES.map(urlOf)]);
@@ -171,8 +98,8 @@ describe("the derived resource set (one definition)", () => {
   });
 
   it("matches exactly, never by prefix, and returns the member", () => {
-    expect(matchResource(urlOf("essentials"), RESOURCE)).toBe(urlOf("essentials"));
-    expect(matchResource(RESOURCE, RESOURCE)).toBe(RESOURCE);
+    expect(matchResource(urlOf("essentials"), RESOURCE, [])).toBe(urlOf("essentials"));
+    expect(matchResource(RESOURCE, RESOURCE, [])).toBe(RESOURCE);
     for (const bad of [
       urlOf("nope"),
       `${urlOf("essentials")}X`,
@@ -184,7 +111,7 @@ describe("the derived resource set (one definition)", () => {
       `${urlOf("essentials")}?x=1`,
       "",
     ]) {
-      expect(matchResource(bad, RESOURCE), bad).toBeUndefined();
+      expect(matchResource(bad, RESOURCE, []), bad).toBeUndefined();
     }
   });
 

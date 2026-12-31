@@ -305,11 +305,15 @@ Usage:
                                           Needs the cache.db migration this command applies on open
                                           (back up cache.db first). CLI-only: an agent-callable
                                           trigger would be unattended egress.
-  reliquary-tc token mint [path] --sub <id> [--aud <uri>] [--vault <id>] [--scopes a,b] [--ttl <sec>] [--kid <kid>] [--json]
+  reliquary-tc token mint [path] --sub <id> [--aud <uri>] [--vault <id>] [--persona <name> | --scopes a,b] [--ttl <sec>] [--kid <kid>] [--json]
                                           Mint a bearer token signed with the registry's active key
                                           (HS256, ES256 or EdDSA). --kid pins the mint to that key
                                           and refuses a retiring, retired or unknown one. Refuses to mint without an aud when the config binds one,
-                                          or a --ttl above auth.tokenTtlSeconds. Records
+                                          or a --ttl above auth.tokenTtlSeconds. --persona names a
+                                          persona of the config: the token always has all of its
+                                          current scopes, so --scopes is refused beside it. A
+                                          hosted board takes only persona tokens: with --aud set to
+                                          a board's address the persona must have a role there. Records
                                           the token's jti and signing kid in <cacheDir>/auth.db (not
                                           regenerable: back it up) so it can be revoked with
                                           'auth revoke'.
@@ -328,15 +332,17 @@ Usage:
                                           EdDSA registry key: auth rotate-key --alg EdDSA).
   reliquary-tc ledger verify --vault <id> [path] [--json]
                                           Check the vault's .reliquary/ledger.jsonl: each anchor's
-                                          signature, and that the provenance chain still holds every
-                                          anchored head, so a chain rewritten, truncated or forked
-                                          after an anchor fails. Read-only. Exits 1 on any failure.
+                                          signature, and that the provenance chain and the receipts of
+                                          the vault's hosted boards still hold every anchored head, so
+                                          a chain rewritten, truncated or forked after an anchor
+                                          fails, and so does a board that cannot be read. Read-only.
+                                          Exits 1 on any failure.
   reliquary-tc board holds [path] [--all] [--json]
-                                          List coordination board writes held for a human decision
-                                          (--all: decided and used ones too). Each line starts with
-                                          the reference to approve or deny. A sender may have 50
-                                          writes waiting on a board, for a decision or for the retry
-                                          that uses it; one undecided for 30 days is dropped.
+                                          List held coordination board writes that wait for a human
+                                          decision, or for the retry that uses it (--all: used ones
+                                          too). Each line starts with the reference to approve or
+                                          deny. A sender may have 50 writes waiting on a board;
+                                          one undecided for 30 days is dropped.
   reliquary-tc board decisions [path] [--json]
                                           List every decision on held board writes, oldest first: who
                                           made it, when, from the command or the review page, and

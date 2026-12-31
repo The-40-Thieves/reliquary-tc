@@ -101,11 +101,11 @@ describe("1. /register accepts the full RFC 7591 metadata a client like Le Chat 
 
 describe("2. one trailing slash on `resource` is the same resource, canonicalised to the member", () => {
   it("matchResource accepts exactly one trailing slash on a member and returns the member", () => {
-    expect(matchResource(`${RESOURCE}/`, RESOURCE)).toBe(RESOURCE);
-    expect(matchResource(`${RESOURCE}/essentials/`, RESOURCE)).toBe(`${RESOURCE}/essentials`);
-    expect(matchResource("HTTPS://VAULT.EXAMPLE.COM/mcp/", RESOURCE)).toBe(RESOURCE);
+    expect(matchResource(`${RESOURCE}/`, RESOURCE, [])).toBe(RESOURCE);
+    expect(matchResource(`${RESOURCE}/essentials/`, RESOURCE, [])).toBe(`${RESOURCE}/essentials`);
+    expect(matchResource("HTTPS://VAULT.EXAMPLE.COM/mcp/", RESOURCE, [])).toBe(RESOURCE);
     // a root resource: the URL parser already adds the slash
-    expect(matchResource("https://vault.example.com/", "https://vault.example.com")).toBe(
+    expect(matchResource("https://vault.example.com/", "https://vault.example.com", [])).toBe(
       "https://vault.example.com",
     );
     for (const bad of [
@@ -129,7 +129,7 @@ describe("2. one trailing slash on `resource` is the same resource, canonicalise
       "",
       "/",
     ]) {
-      expect(matchResource(bad, RESOURCE), JSON.stringify(bad)).toBeUndefined();
+      expect(matchResource(bad, RESOURCE, []), JSON.stringify(bad)).toBeUndefined();
     }
   });
 

@@ -4,7 +4,12 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { boardApprovalGate, boardEnvelopeRef } from "../src/auth/board-approvals";
+import {
+  BOARD_DECISION_TTL_MS,
+  BOARD_HOLD_TTL_MS,
+  boardApprovalGate,
+  boardEnvelopeRef,
+} from "../src/auth/board-approvals";
 import { run_board } from "../src/cli/commands/board";
 import { openDatabase } from "../src/db/open";
 import { provisionAuthDb } from "../src/db/provision";
@@ -113,13 +118,14 @@ describe("reliquary-tc board", () => {
     expect(await board({ kind: "board", sub: "approve", ref, configPath: d.configPath })).toContain(
       `approved ${ref}`,
     );
-    expect(await holds(d.configPath)).toBe("no held board writes\n");
-    expect(await holds(d.configPath, { all: true })).toContain("approved");
+    // Decided, it still counts toward the sender's limit, so it stays listed until the retry.
+    expect(await holds(d.configPath)).toMatch(/ {2}approved \S+Z, waits for a retry until \S+Z\n/);
     await expect(
       board({ kind: "board", sub: "deny", ref, configPath: d.configPath }),
     ).rejects.toThrow(/already decided/);
 
     await withGate(d.cacheDir, (gate) => expect(gate(envelope)).toEqual({ approval: "allow" }));
+    expect(await holds(d.configPath)).toBe("no held board writes\n");
     expect(await holds(d.configPath, { all: true })).toContain(", used ");
   });
 
@@ -217,5 +223,34 @@ describe("reliquary-tc board", () => {
     const listed = await holds(d.configPath);
     expect(listed).toContain(`waiting: 2 from alice on board ${envelope.board}\n`);
     expect(listed).toContain(`waiting: 1 from carol on board ${envelope.board}\n`);
+
+    const ref = boardEnvelopeRef(envelope);
+    await board({ kind: "board", sub: "deny", ref, configPath: d.configPath });
+    expect(await holds(d.configPath)).toContain(
+      `waiting: 2 from alice on board ${envelope.board}, 1 of them decided\n`,
+    );
+  });
+
+  it("says that a decision expired unused, while the write waits for a new one and after", async () => {
+    const d = deployment();
+    const ref = boardEnvelopeRef(envelope);
+    await withGate(d.cacheDir, (gate) => {
+      gate(envelope);
+      gate({ ...envelope, message_id: "undecided" });
+    });
+    await board({ kind: "board", sub: "approve", ref, configPath: d.configPath });
+    const decided = Date.now();
+    vi.useFakeTimers({ toFake: ["Date"], now: decided + BOARD_DECISION_TTL_MS });
+    try {
+      expect(await holds(d.configPath)).toMatch(
+        / {2}pending again: approved \S+Z, expired unused\n/,
+      );
+      vi.setSystemTime(decided + BOARD_HOLD_TTL_MS);
+      const all = await holds(d.configPath, { all: true });
+      expect(all).toMatch(/\(m1\) .+Z {2}approved \S+Z, expired unused\n/);
+      expect(all).toMatch(/\(undecided\) .+Z {2}expired\n/);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

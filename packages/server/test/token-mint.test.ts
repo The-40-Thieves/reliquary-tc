@@ -8,18 +8,24 @@
 // signing key. Only the two end-to-end tests touch jose, to prove the plan is actually what gets
 // signed — a planner that agrees with itself and disagrees with the token is the failure mode that
 // would make all the rest of this vacuous.
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { jwtVerify } from "jose";
-import { afterAll, describe, expect, it } from "vitest";
+import { decodeJwt, jwtVerify } from "jose";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { buildBoardsVerifier, buildJwtVerifier } from "../src/auth/jwt-boot";
+import { openAuthRegistry } from "../src/auth/registry-open";
+import { allBoardResources } from "../src/auth/resource-set";
+import { parseCliArgs } from "../src/cli/args";
+import { run_auth } from "../src/cli/commands/auth";
 import {
   planMint,
   readAuthBlock,
   run_token_mint,
   type TokenMintCmd,
 } from "../src/cli/commands/token-mint";
-
+import { resolveServeConfig } from "../src/cli/resolve-config";
+import { BOARD, HOME, MCP, OTHER, R } from "./boards-harness";
 import { makeTempDir, rmTemp } from "./tmp";
 
 // THE-685: every mkdtempSync here was previously never removed — measured leaking on Linux and
@@ -142,6 +148,24 @@ describe("planMint — what it produces", () => {
   it("only sets `vault` when asked — an unbound token is the multi-vault default", () => {
     expect(planMint(jwtAuth(), cmd(), NOW).claims).not.toHaveProperty("vault");
     expect(planMint(jwtAuth(), cmd({ vault: "main" }), NOW).claims.vault).toBe("main");
+  });
+});
+
+describe("planMint: --persona", () => {
+  it("writes the persona claim with no scopes: the persona's own apply where it resolves", () => {
+    const { claims } = planMint(jwtAuth(), cmd({ persona: "writer" }), NOW);
+    expect(claims).toMatchObject({ persona: "writer", scopes: [] });
+    expect(claims).not.toHaveProperty("vault");
+  });
+
+  it.each(["read:notes", ""])("refuses --scopes %j beside it, naming the way out", (scopes) => {
+    expect(() => planMint(jwtAuth(), cmd({ persona: "writer", scopes }), NOW)).toThrow(
+      /--scopes.*persona with fewer scopes/,
+    );
+  });
+
+  it("writes no persona claim without it", () => {
+    expect(planMint(jwtAuth(), cmd(), NOW).claims).not.toHaveProperty("persona");
   });
 });
 
@@ -278,5 +302,301 @@ describe("the planned claims are what actually gets signed", () => {
     await expect(
       jwtVerify(token, new TextEncoder().encode(SECRET), { audience: "http://someone-else" }),
     ).rejects.toThrow();
+  });
+});
+
+describe("token mint --persona, from the command line to the verifier", () => {
+  const rw = ["read:notes", "write:notes"];
+  const personas = {
+    writer: { vaults: ["team", "other"], scopes: rw, agent: "codex@cave" },
+    reader: { vaults: ["team"], scopes: ["read:notes"], agent: "watcher@cave" },
+    noAgent: { vaults: ["team"], scopes: rw },
+    elsewhere: { vaults: ["other"], scopes: rw, agent: "far@cave" },
+    noScope: { vaults: ["team"], scopes: ["read:tasks"], agent: "tasks@cave" },
+    shutOut: { vaults: ["closed"], scopes: rw, agent: "out@cave" },
+  };
+  /** A board of the vault "closed", whose ACL lets nobody read its folder. */
+  const CLOSED = "01J0000000000000000000000C";
+  const auth = { mode: "jwt", jwtSecret: SECRET, resource: R };
+  const deploy = (over: Record<string, unknown> = {}) => {
+    const root = tmpDir("tc-mint-persona-");
+    const configPath = join(root, "config.json");
+    const vault = (id: string) => ({ id, path: join(root, id) });
+    const closed = {
+      ...vault("closed"),
+      acl: { readPaths: ["open", "open/**"], writePaths: ["open", "open/**"] },
+    };
+    const hosted = [
+      { id: BOARD, vault: "team", folder: "coord" },
+      { id: CLOSED, vault: "closed", folder: "coord" },
+    ];
+    writeFileSync(
+      configPath,
+      JSON.stringify({
+        vaults: [vault("team"), vault("other"), closed],
+        cacheDir: join(root, "cache"),
+        auth,
+        personas,
+        boards: { hosted },
+        transports: { http: { enabled: true } },
+        ...over,
+      }),
+    );
+    return { configPath, authDb: join(root, "cache", "auth.db") };
+  };
+
+  let out = "";
+  let err = "";
+  beforeEach(() => {
+    vi.stubEnv("RELIQUARY_TC_JWT_SECRET", "");
+    vi.spyOn(process.stdout, "write").mockImplementation((c) => {
+      out += String(c);
+      return true;
+    });
+    vi.spyOn(process.stderr, "write").mockImplementation((c) => {
+      err += String(c);
+      return true;
+    });
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  });
+
+  /** Run `token mint` as the shell does; what it printed. */
+  const mint = async (configPath: string, ...args: string[]) => {
+    out = "";
+    err = "";
+    const parsed = parseCliArgs(["token", "mint", configPath, "--sub", "bot", ...args]);
+    if (parsed.kind !== "token-mint") throw new Error(JSON.stringify(parsed));
+    await run_token_mint(parsed);
+    return { out: out.trim(), err };
+  };
+
+  it("mints for /mcp: the claims, and a summary that names the persona", async () => {
+    const { configPath } = deploy();
+    const minted = await mint(configPath, "--persona", "writer");
+    const claims = decodeJwt(minted.out);
+    expect(claims).toMatchObject({ aud: R, persona: "writer", scopes: [] });
+    expect(claims).not.toHaveProperty("vault");
+    expect(minted.err).toContain(
+      "vault=(the persona's) persona=writer scopes=(all of the persona's)",
+    );
+
+    const json = JSON.parse((await mint(configPath, "--persona", "writer", "--json")).out);
+    expect(Object.keys(json)).toEqual(["token", "claims", "ttlSeconds"]);
+    expect(json.claims.persona).toBe("writer");
+  });
+
+  it("leaves the summary of a token without a persona as it was", async () => {
+    const { err: line } = await mint(deploy().configPath);
+    expect(line).toMatch(
+      /^minted jti=\S+ sub=bot aud=\S+ vault=\(unbound\) scopes=\["\*"\] ttl=\d+s\n$/,
+    );
+  });
+
+  it.each([
+    ["the board's home", "writer", HOME, []],
+    ["the board's MCP address", "writer", MCP, []],
+    ["a persona that only reads", "reader", HOME, []],
+    ["the board's own vault", "writer", HOME, ["--vault", "team"]],
+  ])("mints for a board: %s", async (_what, persona, aud, more) => {
+    const { out: token } = await mint(
+      deploy().configPath,
+      "--persona",
+      persona,
+      "--aud",
+      aud,
+      ...more,
+    );
+    expect(decodeJwt(token)).toMatchObject({ aud, persona });
+  });
+
+  const board = (id: string) => ["--aud", HOME.replace(BOARD, id)];
+  it.each<[string, string[], RegExp]>([
+    ["an unknown persona", ["--persona", "nobody"], /"nobody" is not in .*personas.*writer/],
+    ["a name every object has", ["--persona", "constructor"], /"constructor" is not in/],
+    ["a vault that is not the persona's", ["--persona", "reader", "--vault", "other"], /"team"/],
+    ["--scopes", ["--persona", "reader", "--scopes", "*"], /fewer scopes/],
+    ["--scopes=", ["--persona", "reader", "--scopes=read:notes"], /fewer scopes/],
+    ["a board and no persona", board(BOARD), /needs --persona/],
+    ["a board that is not configured", [...board(OTHER), "--persona", "writer"], /not an address/],
+    [
+      "a board's address spelled another way",
+      ["--aud", `${MCP}?x`, "--persona", "writer"],
+      /not an address/,
+    ],
+    ["a persona with no agent", [...board(BOARD), "--persona", "noAgent"], /no role on/],
+    ["a persona of another vault", [...board(BOARD), "--persona", "elsewhere"], /no role on/],
+    ["a persona whose scopes do not read", [...board(BOARD), "--persona", "noScope"], /no role on/],
+    ["a folder ACL that shuts it out", [...board(CLOSED), "--persona", "shutOut"], /no role on/],
+    [
+      "one of its vaults that is not the board's",
+      [...board(BOARD), "--persona", "writer", "--vault", "other"],
+      /--vault other.*"team"/,
+    ],
+  ])("refuses %s, and records nothing", async (_what, args, message) => {
+    const { configPath, authDb } = deploy();
+    await expect(mint(configPath, ...args)).rejects.toThrow(message);
+    expect(existsSync(authDb)).toBe(false);
+  });
+
+  it.each([
+    `${HOME}/`,
+    `${MCP}/`,
+    HOME.toLowerCase(),
+    HOME.replace("/01J", "/%301J"),
+    HOME.replace("https:", "http:"),
+    HOME.replace("https://", ""),
+    HOME.replace(".test/", ".test:8443/"),
+    encodeURIComponent(HOME),
+    `${HOME}/a2a`,
+    `${HOME}/partyline/wake/codex@cave`,
+    `${R}/boards/${BOARD}`,
+    `${HOME},${MCP}`,
+  ])("refuses a persona token for %s, which is almost a board's address", async (aud) => {
+    const { configPath, authDb } = deploy();
+    const asked = mint(configPath, "--persona", "writer", "--aud", aud);
+    await expect(asked).rejects.toThrow(/not an address.*exactly/);
+    expect(existsSync(authDb)).toBe(false);
+    // Only a persona token could be meant for a board.
+    expect(decodeJwt((await mint(configPath, "--aud", aud)).out).aud).toBe(aud);
+  });
+
+  it("mints a persona token for an audience that is no board's, whatever its path", async () => {
+    const { configPath } = deploy();
+    const elsewhere = "https://elsewhere.test/boards/x";
+    const token = await mint(configPath, "--persona", "writer", "--aud", elsewhere);
+    expect(decodeJwt(token.out).aud).toBe(elsewhere);
+
+    // The vault endpoint itself may sit under such a path.
+    const resource = "https://boards.test/boards/mcp";
+    const own = deploy({ auth: { ...auth, resource } });
+    expect(decodeJwt((await mint(own.configPath, "--persona", "writer")).out).aud).toBe(resource);
+  });
+
+  it.each([
+    ["the form of a board's address", MCP],
+    ["the form of a board's home", HOME],
+  ])("mints a persona token for a vault endpoint whose address has %s", async (_what, resource) => {
+    const other = { hosted: [{ id: OTHER, vault: "team", folder: "coord" }] };
+    for (const boards of [other, undefined]) {
+      const { configPath } = deploy({ auth: { ...auth, resource }, boards });
+      for (const more of [[], ["--aud", resource]]) {
+        const { out: token } = await mint(configPath, "--persona", "writer", ...more);
+        expect(decodeJwt(token).aud).toBe(resource);
+        expect(await verifies(configPath, token)).toMatchObject({ mcp: true });
+      }
+    }
+    const listed = deploy({ auth: { ...auth, audience: [R, resource] }, boards: undefined });
+    const { out: token } = await mint(listed.configPath, "--persona", "writer");
+    expect(decodeJwt(token).aud).toEqual([R, resource]);
+  });
+
+  it("checks a board's address that a persona token takes from auth.audience", async () => {
+    const one = deploy({ auth: { ...auth, audience: HOME } });
+    await expect(mint(one.configPath, "--persona", "noAgent")).rejects.toThrow(/no role on/);
+    const { out: token } = await mint(one.configPath, "--persona", "writer");
+    expect(decodeJwt(token)).toMatchObject({ aud: HOME, persona: "writer" });
+
+    const { configPath, authDb } = deploy({ auth: { ...auth, audience: [R, HOME] } });
+    await expect(mint(configPath, "--persona", "writer")).rejects.toThrow(/auth\.audience.*--aud/);
+    expect(existsSync(authDb)).toBe(false);
+    for (const aud of [R, HOME]) {
+      const { out: chosen } = await mint(configPath, "--persona", "writer", "--aud", aud);
+      expect(decodeJwt(chosen).aud).toBe(aud);
+    }
+    // Without a persona the configured value is taken whole, as before.
+    expect(decodeJwt((await mint(configPath)).out).aud).toEqual([R, HOME]);
+  });
+
+  it("refuses a persona where the config has none", async () => {
+    const { configPath } = deploy({ personas: undefined, boards: undefined });
+    await expect(mint(configPath, "--persona", "writer")).rejects.toThrow(/no personas/);
+  });
+
+  it("mints for an audience that names no board as before", async () => {
+    const { configPath } = deploy();
+    for (const aud of ["https://elsewhere.test/boards/x", `${R}/boards`]) {
+      const claims = decodeJwt((await mint(configPath, "--aud", aud)).out);
+      expect(claims).toMatchObject({ aud, scopes: ["*"] });
+    }
+  });
+
+  /** Whether the server of `configPath` verifies `token` at its boards and at /mcp. */
+  const verifies = async (configPath: string, token: string) => {
+    const config = resolveServeConfig(configPath);
+    const { registry, close } = await openAuthRegistry(config);
+    const good = (verifier: ReturnType<typeof buildJwtVerifier>) =>
+      verifier?.verify(token).then(
+        () => true,
+        () => false,
+      );
+    try {
+      return {
+        board: await good(
+          buildBoardsVerifier(config.auth, allBoardResources(R, [BOARD]), registry),
+        ),
+        mcp: await good(
+          buildJwtVerifier(
+            config.auth,
+            registry,
+            undefined,
+            config.boards?.hosted.map((b) => b.id),
+          ),
+        ),
+      };
+    } finally {
+      close();
+    }
+  };
+
+  it("mints a board token that verifies beside a key set, signed with a registry key", async () => {
+    const { configPath } = deploy({
+      auth: { mode: "jwt", resource: R, jwks: { keys: [] }, algorithms: ["EdDSA"] },
+    });
+    await run_auth({ kind: "auth", sub: "rotate-key", alg: "EdDSA", configPath });
+    const { out: token } = await mint(configPath, "--persona", "writer", "--aud", HOME);
+    expect(await verifies(configPath, token)).toEqual({ board: true, mcp: false });
+  });
+
+  it("refuses a board token where auth.issuer is set: it names no issuer", async () => {
+    const { configPath } = deploy({ auth: { ...auth, issuer: "https://idp.test" } });
+    const asked = mint(configPath, "--persona", "writer", "--aud", HOME);
+    await expect(asked).rejects.toThrow(/auth\.issuer/);
+    // What the refusal rests on: a token without `iss` does not verify there.
+    const { out: token } = await mint(configPath, "--persona", "writer");
+    expect(await verifies(configPath, token)).toEqual({ board: false, mcp: false });
+  });
+
+  it("gives a persona token no longer life than the server allows it, also when no cap is set", async () => {
+    const { configPath, authDb } = deploy();
+    const cap = resolveServeConfig(configPath).auth.tokenTtlSeconds;
+    const asked = mint(configPath, "--persona", "writer", "--ttl", String(cap + 1));
+    await expect(asked).rejects.toThrow(`exceeds auth.tokenTtlSeconds (${cap}s)`);
+    expect(existsSync(authDb)).toBe(false);
+    const { iat, exp } = decodeJwt((await mint(configPath, "--persona", "writer")).out);
+    expect(Number(exp) - Number(iat)).toBe(cap);
+  });
+
+  it("refuses a board token where the server has no HTTP transport", async () => {
+    const { configPath, authDb } = deploy({ transports: { http: { enabled: false } } });
+    const asked = mint(configPath, "--persona", "writer", "--aud", HOME);
+    await expect(asked).rejects.toThrow(/transports\.http\.enabled/);
+    expect(existsSync(authDb)).toBe(false);
+  });
+
+  it("refuses a persona token signed with an algorithm that auth.algorithms leaves out", async () => {
+    const { configPath } = deploy({ auth: { ...auth, algorithms: ["EdDSA"] } });
+    const args = ["--persona", "writer", "--aud", HOME];
+    await expect(mint(configPath, ...args)).rejects.toThrow(/HS256.*auth\.algorithms.*EdDSA/);
+    const { registry, close } = await openAuthRegistry(resolveServeConfig(configPath));
+    const recorded = registry.listTokens().length;
+    close();
+    expect(recorded).toBe(0);
+
+    await run_auth({ kind: "auth", sub: "rotate-key", alg: "EdDSA", configPath });
+    const { out: token } = await mint(configPath, ...args);
+    expect(await verifies(configPath, token)).toEqual({ board: true, mcp: false });
   });
 });

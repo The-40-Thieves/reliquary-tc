@@ -512,6 +512,19 @@ describe("parseCliArgs — token mint (THE-658)", () => {
       parse(["--sub", "a", "--aud", "http://x", "--vault", "main", "--ttl", "3600", "--json"]),
     ).toMatchObject({ aud: "http://x", vault: "main", ttl: 3600, json: true });
   });
+
+  it("takes --persona, and its value is no config path", () => {
+    const cmd = parse(["--sub", "a", "--persona", "writer", "/etc/cfg.json"]);
+    expect(cmd).toMatchObject({ persona: "writer", configPath: "/etc/cfg.json" });
+    expect(parse(["--sub", "a"])).not.toHaveProperty("persona");
+  });
+
+  it.each([["--persona"], ["--persona", ""], ["--persona="], ["--persona", "--json"]])(
+    "refuses an empty persona: %j %j",
+    (...args) => {
+      expect(parse(["--sub", "a", ...args]).kind).toBe("error");
+    },
+  );
 });
 
 describe("parseCliArgs — elicit (THE-826)", () => {

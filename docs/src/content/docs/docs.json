@@ -49,6 +49,7 @@
         "group": "Deployment",
         "pages": [
           "deployment/index",
+          "deployment/boards",
           "deployment/client-recipes",
           "deployment/docker",
           "deployment/fly",

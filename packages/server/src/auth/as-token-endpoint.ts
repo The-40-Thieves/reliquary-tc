@@ -30,6 +30,7 @@ import { refreshGrant } from "./as-refresh-grant";
 import { secretGeneration } from "./as-refresh-replay";
 import { socketClientIp } from "./client-ip";
 import { familyRevocationTelemetry } from "./family-revocation-telemetry";
+import { personaMayUse } from "./persona";
 import { matchResource } from "./resource-set";
 
 type AuthConfig = ServerConfig["auth"];
@@ -45,7 +46,7 @@ type ErrorStatus = 400 | 401 | 415 | 500 | 503;
 export function mountTokenRoute(app: Hono, auth: AuthConfig, deps?: AsRouteDeps): void {
   const as = enabledAs(auth);
   if (as === undefined || deps === undefined) return;
-  const { db, registry } = deps;
+  const { db, registry, boards } = deps;
   const resolveClient = clientResolverFor(deps, as);
   const clientIp = deps.clientIp ?? socketClientIp;
   const now = deps.now ?? Date.now;
@@ -56,6 +57,8 @@ export function mountTokenRoute(app: Hono, auth: AuthConfig, deps?: AsRouteDeps)
     registry,
     issuer: as.issuer,
     resource,
+    boards,
+    personasAt: deps.personasAt,
     accessTokenSeconds: as.accessTokenSeconds,
     now,
   };
@@ -126,7 +129,8 @@ export function mountTokenRoute(app: Hono, auth: AuthConfig, deps?: AsRouteDeps)
     }
     // The audience is the code's own resource; one named here must be a member of the derived set
     // (auth/resource-set.ts) and, below, the code's own.
-    const askedMember = typeof asked === "string" ? matchResource(asked, resource) : undefined;
+    const askedMember =
+      typeof asked === "string" ? matchResource(asked, resource, boards) : undefined;
     if (asked === null || (asked !== undefined && askedMember === undefined)) {
       return fail(c, 400, "invalid_target", "resource must be this server's resource URL");
     }
@@ -142,7 +146,7 @@ export function mountTokenRoute(app: Hono, auth: AuthConfig, deps?: AsRouteDeps)
     // known to someone else (callback history, a loopback observer) must not let them revoke what it issued.
     if (rec.clientId !== client.clientId) return bad("code issued to another client");
     if (rec.redirectUri !== redirectUri) return bad("redirect_uri differs from the request");
-    const granted = matchResource(rec.resource, resource);
+    const granted = matchResource(rec.resource, resource, boards);
     if (granted === undefined) return bad("the code's resource is no longer served");
     if (askedMember !== undefined && askedMember !== granted) {
       return fail(
@@ -179,6 +183,10 @@ export function mountTokenRoute(app: Hono, auth: AuthConfig, deps?: AsRouteDeps)
         : applyBounds(bounds, { scopes: splitScope(rec.scope), vault: rec.vault });
     if (bounded === undefined || !bounded.ok) {
       return bad(`account bounds no longer allow this grant, client=${rec.clientId}`);
+    }
+    const speaksAs = { persona: rec.persona, vault: bounded.vault };
+    if (!personaMayUse(deps.personasAt, granted, speaksAs, bounded.scopes)) {
+      return bad(`the persona may not use this board, client=${rec.clientId}`);
     }
     const scope = bounded.scopes.join(" ");
 

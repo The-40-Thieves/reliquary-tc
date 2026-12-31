@@ -433,10 +433,13 @@ describe("verifier: per-purpose rules for an `as` key", () => {
   });
 
   it("refuses every `as` token when the verifier was given no AS issuer or no resource", async () => {
-    for (const missing of ["asIssuer", "resource"]) {
+    for (const [missing, reason] of [
+      ["asIssuer", "issuer_mismatch"],
+      ["resource", "misconfigured"],
+    ] as const) {
       const f = fixture({ [missing]: undefined });
       await rotate(f, "as");
-      expect(await reasonOf(f.verifier.verify(await asToken(f)))).toBe("misconfigured");
+      expect(await reasonOf(f.verifier.verify(await asToken(f)))).toBe(reason);
     }
   });
 

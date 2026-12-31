@@ -1,6 +1,6 @@
 // Routes for held coordination board writes on the review pages:
 //
-//   GET  /oauth/review/board[?after=<hold>]           holds awaiting a decision (admin:board only)
+//   GET  /oauth/review/board[?after=<hold>]           waiting holds (admin:board only)
 //   POST /oauth/review/board/present                  one hold, its envelope and decision controls
 //   POST /oauth/review/board/{approve|decline}/{options|finish}   the passkey decision
 //
@@ -10,7 +10,7 @@
 // nothing and decides nothing.
 import type { Context, Hono } from "hono";
 import type { AsBrowser } from "../auth/as-session";
-import type { BoardHold } from "../auth/board-approvals";
+import { type BoardHold, liveDecision } from "../auth/board-approvals";
 import type { BoardReviewDecisions } from "../auth/board-review";
 import {
   BOARD_REVIEW_BASE,
@@ -77,20 +77,23 @@ export function mountBoardReviewRoutes(
       const start = c.req.query("after");
       const after = start === undefined ? undefined : parseCursor(start);
       if (start !== undefined && !after) return missing(c);
-      const listed = session ? decisions.pending(session, browser.now(), after) : undefined;
+      const now = browser.now();
+      const listed = session ? decisions.waiting(session, now, after) : undefined;
       if (!session || !listed) return missing(c);
       // Each page has its own allowance, so the operator's total bounds a walk through the list.
       const release = navigation.acquire(
         session.sub,
         `board-inbox:${session.sub}:${start ?? ""}`,
-        browser.now(),
+        now,
       );
       if (!release) return c.text("Review temporarily unavailable", 429);
       try {
         const last = listed.more ? listed.holds.at(-1) : undefined;
         const items = listed.holds.map((hold) => ({
           hold,
-          csrf: browser.formToken(c, presentPurpose(hold.ref), session),
+          ...(liveDecision(hold, now)
+            ? {}
+            : { csrf: browser.formToken(c, presentPurpose(hold.ref), session) }),
         }));
         c.header(
           "content-security-policy",
@@ -127,7 +130,12 @@ export function mountBoardReviewRoutes(
       if (!release) return c.text("Review temporarily unavailable", 429);
       try {
         const form = await presentedForm(c);
-        if (!form || !browser.tokenValid(c, presentPurpose(form.ref), form.csrf, session))
+        // Asked again after the wait: at shutdown the pages close before auth.db does.
+        if (
+          !form ||
+          !available(c) ||
+          !browser.tokenValid(c, presentPurpose(form.ref), form.csrf, session)
+        )
           return missing(c);
         const now = browser.now();
         const hold = decisions.held(form.ref, session, now);

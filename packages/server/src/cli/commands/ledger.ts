@@ -1,7 +1,7 @@
 // `reliquary-tc ledger verify --vault <id> [path] [--json]`: check a vault's `.reliquary/ledger.jsonl`
-// against its provenance chain in cache.db and the auth registry's public keys. Read-only. Exits 1
-// when any anchor fails: a chain rewritten, truncated or forked after it was anchored, or an anchor
-// whose signature does not verify.
+// against its provenance chain in cache.db, the receipts of the boards hosted for it and the keys of
+// both. Read-only. Exits 1 when any anchor fails: a chain rewritten, truncated or forked after it was
+// anchored, or an anchor whose signature does not verify. Also when a hosted board cannot be read.
 import { inspectLedger } from "../../ledger/inspect";
 import { CliError } from "../cli-error";
 import { type Cmd, resolveOrUsageExit } from "../shared";
@@ -25,7 +25,8 @@ export async function run_ledger(cmd: Cmd<"ledger">): Promise<void> {
       process.stdout.write(`  ${chain}: ${n} anchor${n === 1 ? "" : "s"} not checked here\n`);
     }
     for (const i of issues) {
-      process.stdout.write(`  line ${i.line}${i.chain ? ` ${i.chain}` : ""}: ${i.problem}\n`);
+      const at = [i.line === undefined ? "" : `line ${i.line}`, i.chain ?? ""].filter(Boolean);
+      process.stdout.write(`  ${at.join(" ")}: ${i.problem}\n`);
     }
   }
   if (!r.ok) process.exitCode = 1;

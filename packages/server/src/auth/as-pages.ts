@@ -257,6 +257,8 @@ export interface ConsentView {
   resource: string;
   /** Configured personas and their vaults; absent when none are configured. */
   personas?: Array<{ name: string; vaults: string[] }>;
+  /** For a board: a persona must be chosen, and the vault is always the board's own. */
+  personaRequired?: boolean;
 }
 
 export function consentPage(o: ConsentView): string {
@@ -287,20 +289,23 @@ export function consentPage(o: ConsentView): string {
       : `<p class="note">Its registration is served from <code>${escapeHtml(o.clientHost)}</code>.</p>\n`;
   const option = (v: string, label = v): string =>
     `<option value="${escapeHtml(v)}">${escapeHtml(label)}</option>`;
+  const vaults = o.personaRequired
+    ? ""
+    : `<label for="vault">Vault (with a persona)</label>
+<select id="vault" name="vault">
+${option("", "The persona's first vault")}
+${[...new Set((o.personas ?? []).flatMap((p) => p.vaults))].map((v) => option(v)).join("\n")}
+</select>
+`;
   const picker =
     o.personas === undefined || o.personas.length === 0
       ? ""
       : `<label for="persona">Persona</label>
-<select id="persona" name="persona">
-${option("", "No persona: the scopes above")}
+<select id="persona" name="persona"${o.personaRequired ? " required" : ""}>
+${option("", o.personaRequired ? "Choose who uses the board" : "No persona: the scopes above")}
 ${o.personas.map((p) => option(p.name)).join("\n")}
 </select>
-<label for="vault">Vault (with a persona)</label>
-<select id="vault" name="vault">
-${option("", "The persona's first vault")}
-${[...new Set(o.personas.flatMap((p) => p.vaults))].map((v) => option(v)).join("\n")}
-</select>
-<p class="note">A persona can only narrow what is approved here, never widen it.</p>
+${vaults}<p class="note">A persona can only narrow what is approved here, never widen it.</p>
 `;
   return layout(
     "Approve access",
@@ -315,7 +320,7 @@ ${hidden(o.csrf)}
 <input type="hidden" name="request" value="${escapeHtml(o.request)}">
 <input type="hidden" name="shown" value="${escapeHtml(o.scopes.map((s) => s.scope).join(" "))}">
 ${picker}<button type="submit" name="decision" value="approve">Approve</button>
-<button type="submit" name="decision" value="deny">Deny</button>
+<button type="submit" name="decision" value="deny"${o.personaRequired ? " formnovalidate" : ""}>Deny</button>
 </form>`,
   );
 }

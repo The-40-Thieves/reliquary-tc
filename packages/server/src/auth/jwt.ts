@@ -3,11 +3,13 @@ import {
   createLocalJWKSet,
   createRemoteJWKSet,
   decodeJwt,
+  errors,
   jwtVerify,
   type RemoteJWKSetOptions,
 } from "jose";
 import { OidcFetchError } from "./oidc-discovery";
 import { isReservedPrincipal } from "./reserved-principals";
+import { expiryOf } from "./token-expiry";
 
 /**
  * THE-520: why a token was refused. Every value is OPERATOR-facing — it belongs in logs and the
@@ -23,7 +25,7 @@ export type AuthRejectionReason =
   | "issuer_mismatch" // THE-456
   | "unsupported_alg"
   | "malformed"
-  | "misconfigured" // server-side: no secret / no JWKS for the token's alg
+  | "misconfigured" // server-side: a key or setting this token needs is there but cannot be used
   | "token_revoked" // the token's jti is revoked in the registry (auth revoke), though it has not expired
   | "unknown_key" // the token's `kid` names no key in the signing-key registry
   | "key_retired" // the signing key is retired, or retiring with its window elapsed
@@ -75,6 +77,12 @@ function peek(token: string): { caller: string | null; expStillFuture: boolean }
   }
 }
 
+const KEY_SET_FAILURES: ReadonlySet<string | undefined> = new Set([
+  errors.JWKSTimeout.code,
+  errors.JWKSInvalid.code,
+  errors.JOSEError.code,
+]);
+
 /** Map a jose verification failure onto a typed reason. Anything unrecognized stays `malformed`
  *  rather than being guessed at — a wrong reason in a log is worse than a vague one. */
 export function classifyJwtFailure(err: unknown, token: string): AuthRejection {
@@ -88,8 +96,8 @@ export function classifyJwtFailure(err: unknown, token: string): AuthRejection {
   const claim = (err as { claim?: string })?.claim;
 
   let reason: AuthRejectionReason = "malformed";
-  // jose gave up waiting for the remote key set (only a remote fetch raises this).
-  if (code === "ERR_JWKS_TIMEOUT") reason = "idp_unavailable";
+  // No key set to check with. jose uses its generic code only for an answer that is no 200 with JSON.
+  if (KEY_SET_FAILURES.has(code)) reason = "idp_unavailable";
   else if (code === "ERR_JWT_EXPIRED") reason = "token_expired";
   else if (code === "ERR_JWS_SIGNATURE_VERIFICATION_FAILED") reason = "bad_signature";
   else if (code === "ERR_JOSE_ALG_NOT_ALLOWED") reason = "unsupported_alg";
@@ -120,6 +128,7 @@ export interface JwtIdentity {
   persona?: string;
   /** The token's `jti` when it carries one — the handle `auth revoke` acts on. */
   jti?: string;
+  expiresAt?: number;
   /** Set to `as` when the token was signed by an authorization-server registry key (auth/as-token.ts).
    *  Absent for every other token. The HTTP edge narrows a persona by the token's scopes only when
    *  this is set; a hand-minted persona token keeps "the persona's scopes replace the token's". */
@@ -305,6 +314,11 @@ export function identityFrom(
   }
   if (jti !== undefined && revocation.isRevoked?.(jti))
     throw new AuthRejection("token_revoked", { caller });
+  const expiresAt = expiryOf(payload, maxAgeSeconds);
+  const handles = {
+    ...(jti !== undefined ? { jti } : {}),
+    ...(expiresAt !== undefined ? { expiresAt } : {}),
+  };
   if (mapping !== undefined) {
     const principal =
       mapping.principal === undefined ? undefined : asString(claimAt(payload, mapping.principal));
@@ -312,7 +326,7 @@ export function identityFrom(
     return {
       caller: principal ?? caller,
       scopes: scopesFromClaim(claimAt(payload, mapping.scopes), mapping),
-      ...(jti !== undefined ? { jti } : {}),
+      ...handles,
       vault: allowlistedClaim(payload, mapping.vault, mapping.allowedVaults, caller),
       persona: allowlistedClaim(payload, mapping.persona, mapping.allowedPersonas, caller),
     };
@@ -321,7 +335,7 @@ export function identityFrom(
   return {
     caller,
     scopes: extractScopes(payload),
-    ...(jti !== undefined ? { jti } : {}),
+    ...handles,
     vault: typeof payload.vault === "string" ? payload.vault : undefined,
     persona: typeof payload.persona === "string" ? payload.persona : undefined,
   };

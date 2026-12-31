@@ -70,6 +70,11 @@ describe("resolvePersona (THE-647 item 2)", () => {
     expect(r).toEqual({ ok: false, reason: "unknown_persona" });
   });
 
+  it.each(["constructor", "toString", "__proto__"])("does not know a persona called %s", (name) => {
+    const r = resolvePersona(name, undefined, personas);
+    expect(r).toEqual({ ok: false, reason: "unknown_persona" });
+  });
+
   it("fails closed when personas is not configured at all", () => {
     const r = resolvePersona("researcher", undefined, undefined);
     expect(r).toEqual({ ok: false, reason: "unknown_persona" });

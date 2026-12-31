@@ -83,14 +83,17 @@ export interface Flow extends OperatorFixture {
   auth: ServerConfig["auth"];
   /** The same oauth.db the routes use. */
   db: ReturnType<typeof openMemoryDb>;
-  /** The same stores behind a freshly started app whose server secret is `secret` (a replaced secret). */
-  restartWith(secret: string): Flow;
+  /** The same stores behind a freshly started app whose server secret is `secret` (a replaced secret),
+   *  hosting `boards` (default: the boards it hosted before). */
+  restartWith(secret: string, boards?: readonly string[]): Flow;
 }
 
 export async function makeFlow(
   opts: {
     as?: Record<string, unknown>;
     personas?: Record<string, unknown>;
+    /** Ids of hosted boards, whose addresses the authorization server issues for (default none). */
+    boards?: readonly string[];
     claim?: boolean;
     scopesSupported?: string[];
     /** Vault ids the server holds (default `["v1"]`); the first is also the HTTP default unless `defaultVault`. */
@@ -186,7 +189,7 @@ export async function makeFlow(
   const log = (line: string) => logs.push(line);
   // The HTTP app over THIS oauth.db and registry, for the server secret `secret`: a restart with a
   // replaced secret is a second app over the same stores.
-  const appFor = (secret: string): HttpApp => {
+  const appFor = (secret: string, boards = opts.boards ?? []): HttpApp => {
     const handle = createHttpApp({
       name: "reliquary-tc",
       version: "t",
@@ -195,7 +198,7 @@ export async function makeFlow(
       auth,
       db: cacheDb,
       authRegistry: registry,
-      verifier: buildJwtVerifier(auth, registry, db) ?? undefined,
+      verifier: buildJwtVerifier(auth, registry, db, boards) ?? undefined,
       vaultId: opts.defaultVault ?? vaultDefs[0]?.id ?? "v1",
       acl: new FolderAcl({ readOnly: false, defaultScopes: [], rules: [] }),
       enableDnsRebindingProtection: false,
@@ -215,6 +218,7 @@ export async function makeFlow(
       registry,
       secret,
       personas: config.personas,
+      boards,
       now: () => clock.t,
       log,
       clientIp: (c) => c.req.header("x-test-ip"),
@@ -237,8 +241,8 @@ export async function makeFlow(
     url: (path: string) => `${ISSUER}${path}`,
     registry,
     auth,
-    restartWith: (secret: string) => {
-      const next = appFor(secret);
+    restartWith: (secret, boards) => {
+      const next = appFor(secret, boards);
       return { ...flow, handle: next, app: next.app };
     },
   };

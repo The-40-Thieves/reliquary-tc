@@ -1,6 +1,7 @@
 import type { Context, Hono } from "hono";
 import type { ReviewCallerIdentity } from "../auth/as-review-identity";
 import type { AsBrowser } from "../auth/as-session";
+import { BOARD_REVIEW_BASE } from "../auth/board-review-page";
 import {
   REVIEW_CSS,
   REVIEW_JS_PATH,
@@ -26,6 +27,8 @@ export function mountPrivateReviewRoutes(
   sourceOf?: (c: Context) => string | undefined,
   available: (c: Context) => boolean = () => true,
   requesterOf?: (c: Context) => Promise<(() => ReviewCallerIdentity | undefined) | undefined>,
+  /** Whether this operator can use the page of held board writes, which the inbox then links to. */
+  decidesBoards: (sub: string) => boolean = () => false,
 ) {
   if (browser.issuer.protocol !== "https:" || mountedStores.has(reviews)) return;
   mountedStores.add(reviews);
@@ -84,7 +87,8 @@ export function mountPrivateReviewRoutes(
           "content-security-policy",
           "default-src 'none'; style-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
         );
-        return c.html(renderReviewInboxPage(items, decided));
+        const boards = decidesBoards(session.sub) ? BOARD_REVIEW_BASE : undefined;
+        return c.html(renderReviewInboxPage(items, decided, boards));
       } finally {
         release();
       }

@@ -2,8 +2,13 @@
 // opens the hold, sees its envelope, approves with a passkey, and the board's identical retry
 // commits once. Anything without that operator's session (an agent's bearer token included) gets
 // 404 and decides nothing.
-import { afterEach, describe, expect, it } from "vitest";
-import { boardApprovalGate, listBoardHolds } from "../src/auth/board-approvals";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  BOARD_DECISION_TTL_MS,
+  boardApprovalGate,
+  decideBoardHold,
+  listBoardHolds,
+} from "../src/auth/board-approvals";
 import { PendingReviewStore } from "../src/auth/review-pending";
 import { provisionAuthDb, provisionCacheDb } from "../src/db/provision";
 import { openMemoryDb } from "./helpers";
@@ -47,7 +52,7 @@ async function composition(scopes: string | null = "admin:board") {
     cookie: `__Host-otc_as=${reviewer.sessionId}`,
     origin: rp.origin,
   };
-  return { ...reviewer, app: handle.app, cache, holds, gate, ref, browser };
+  return { ...reviewer, app: handle.app, close: handle.close, cache, holds, gate, ref, browser };
 }
 
 type Fixture = Awaited<ReturnType<typeof composition>>;
@@ -55,14 +60,22 @@ type Fixture = Awaited<ReturnType<typeof composition>>;
 const inbox = (f: Fixture, headers: Record<string, string> = f.browser) =>
   f.app.request(`${f.rp.origin}/oauth/review/board`, { headers });
 
-async function present(f: Fixture): Promise<string> {
-  const list = await (await inbox(f)).text();
-  const csrf = /name="csrf" value="([A-Za-z0-9_-]{43})"/.exec(list)?.[1] ?? "";
-  const page = await f.app.request(`${f.rp.origin}/oauth/review/board/present`, {
+const postPresent = (f: Fixture, csrf: string, body?: ReadableStream) =>
+  f.app.request(`${f.rp.origin}/oauth/review/board/present`, {
     method: "POST",
     headers: { ...f.browser, "content-type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ ref: f.ref, csrf }),
+    body: body ?? new URLSearchParams({ ref: f.ref, csrf }),
+    ...(body ? { duplex: "half" } : {}),
   });
+
+const csrfOf = (list: string) => /name="csrf" value="([A-Za-z0-9_-]{43})"/.exec(list)?.[1] ?? "";
+
+/** The page of note reviews, which links to the held board writes. */
+const notes = async (f: Fixture) =>
+  (await f.app.request(`${f.rp.origin}/oauth/review`, { headers: f.browser })).text();
+
+async function present(f: Fixture): Promise<string> {
+  const page = await postPresent(f, csrfOf(await (await inbox(f)).text()));
   expect(page.status).toBe(200);
   return page.text();
 }
@@ -152,6 +165,45 @@ describe("/oauth/review/board", () => {
     expect((await get("/oauth/review/board?after=nonsense")).status).toBe(404);
   });
 
+  it("shows a decided write until its retry, with no way to open or decide it", async () => {
+    const f = await composition();
+    const list = async () => (await inbox(f)).text();
+    // Opened before the decision, so its tokens are good ones.
+    const opened = await present(f);
+    const csrf = csrfOf(await list());
+    const { ref: other } = f.gate({ ...envelope, message_id: "m2" }) as { ref: string };
+    decideBoardHold(f.holds, f.ref, "allow", { by: "root", how: "cli" });
+
+    const html = await list();
+    expect(html).toContain(`<p>card.complete from alice on board ${envelope.board}</p>`);
+    expect(html).toMatch(/Approved <time [^>]+>[^<]+<\/time>\. Waits until <time /);
+    expect(html).toContain(`<li>alice on board ${envelope.board}: 2, 1 of them decided</li>`);
+    // The only form is the undecided write's.
+    expect([...html.matchAll(/name="ref" value="([^"]+)"/g)].map((m) => m[1])).toEqual([other]);
+    expect((await postPresent(f, csrf)).status).toBe(404);
+    expect((await decide(f, opened, "decline")("options", {})).status).toBe(404);
+
+    expect(f.gate(envelope)).toEqual({ approval: "allow" });
+    expect(await list()).toContain(`<li>alice on board ${envelope.board}: 1</li>`);
+  });
+
+  it.each([
+    ["allow", "Approved"],
+    ["deny", "Declined"],
+  ] as const)("says that an earlier decision (%s) expired unused", async (decision, word) => {
+    const f = await composition();
+    const t = Date.now() - BOARD_DECISION_TTL_MS;
+    decideBoardHold(f.holds, f.ref, decision, { by: "root", how: "cli", now: () => t });
+    const said = new RegExp(
+      `${word} <time [^>]+>[^<]+</time>, but the sender did not send it again within 24 hours\\. It waits for a new decision\\.`,
+    );
+    expect(await (await inbox(f)).text()).toMatch(said);
+    // It still opens, and can be decided again.
+    const html = await present(f);
+    expect(html).toMatch(said);
+    expect((await decide(f, html, "approve")("options", {})).status).toBe(200);
+  });
+
   it("walks a list of more than eight pages within a minute", async () => {
     const f = await composition();
     for (let s = 0; s < 10; s++) {
@@ -202,6 +254,27 @@ describe("/oauth/review/board", () => {
   it("is not offered to an operator without admin:board", async () => {
     const f = await composition("read:notes write:notes");
     expect((await inbox(f)).status).toBe(404);
+    expect(await notes(f)).not.toContain("/oauth/review/board");
+  });
+
+  it("is linked from the note reviews for an operator who may use it", async () => {
+    const link = '<a href="/oauth/review/board">Held board writes</a>';
+    expect(await notes(await composition())).toContain(link);
+  });
+
+  it("reads no hold for a form that arrives after the pages have closed", async () => {
+    const f = await composition();
+    const form = new URLSearchParams({ ref: f.ref, csrf: csrfOf(await (await inbox(f)).text()) });
+    const { readable, writable } = new TransformStream();
+    const answer = postPresent(f, "", readable);
+    await new Promise(setImmediate);
+    await f.close();
+    const read = vi.spyOn(f.holds, "prepare");
+    const writer = writable.getWriter();
+    await writer.write(new TextEncoder().encode(form.toString()));
+    await writer.close();
+    expect((await answer).status).toBe(404);
+    expect(read).not.toHaveBeenCalled();
   });
 
   it("is not mounted without the board holds database", async () => {
