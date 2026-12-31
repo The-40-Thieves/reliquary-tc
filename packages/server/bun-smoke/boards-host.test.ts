@@ -41,13 +41,12 @@ import { ServerConfigSchema } from "@the-40-thieves/reliquary-tc-shared";
 import { SignJWT } from "jose";
 import { FolderAcl } from "../src/acl";
 import { BOARD_KEY_FILE_PREFIX, boardKeyStore } from "../src/auth/board-keys";
-import { buildJwtVerifier } from "../src/auth/jwt-boot";
+import { buildBoardsVerifier } from "../src/auth/jwt-boot";
 import { ensureKeysDir } from "../src/auth/key-files";
 import { authKeysDir } from "../src/auth/registry-markers";
-import { allBoardResources } from "../src/auth/resource-set";
+import { allBoardResources, boardResources } from "../src/auth/resource-set";
 import type { TokenVerifier } from "../src/auth/verifier";
 import { type BoardAccess, boardEdges, personaBoardAccess } from "../src/boards/access";
-import { BOARD_MCP_PATH } from "../src/boards/routes";
 import { openBoardHost, type StartedBoards, startBoards } from "../src/boards/start";
 import { openDatabase } from "../src/db/open";
 import { provisionAuthDb, provisionCacheDb } from "../src/db/provision";
@@ -121,13 +120,16 @@ const testAccess: BoardAccess = {
   mayWrite: () => true,
 };
 
+/** A board's MCP endpoint on the test's own server. */
+const mcpAt = (at: Home, board: string) => new URL(`/boards/${board}/mcp`, at.origin);
+
 function handle(
   at: Home,
   board: string,
   key: string,
   move?: () => Promise<BoardHandle>,
 ): BoardHandle {
-  const mcp = new URL(`${at.origin}${BOARD_MCP_PATH}`);
+  const mcp = mcpAt(at, board);
   /** Calls `seen` from the host's own publish. */
   const watch = (agent: string, seen: (event: WakeEvent) => void) => {
     const stop = at.boards.host.subscribe((e) => {
@@ -249,8 +251,7 @@ async function hosting(cacheDir: string, board: { id: string; approval?: string[
     auth: { mode: "jwt", jwtSecret: "s".repeat(48), resource },
     boards: { hosted: [{ vault: "team", folder: "coord", ...board }] },
   });
-  const audience = allBoardResources(resource, [board.id]);
-  const verifier = buildJwtVerifier({ ...config.auth, audience, resource: undefined });
+  const verifier = buildBoardsVerifier(config.auth, allBoardResources(resource, [board.id]));
   if (verifier === null) throw new Error("no verifier");
   const authDb = await openDatabase(":memory:");
   provisionAuthDb(authDb);
@@ -458,7 +459,7 @@ describe("persona access over /boards", () => {
   /** A board tool call, raw, so a refusal's status is visible. */
   const ready = async (bearer: string, on = board) => {
     if (at === undefined) throw new Error("not started");
-    return fetch(`${at.origin}${BOARD_MCP_PATH}`, {
+    return fetch(mcpAt(at, on), {
       method: "POST",
       headers: {
         "content-type": "application/json",
@@ -475,7 +476,7 @@ describe("persona access over /boards", () => {
   };
 
   beforeAll(async () => {
-    const verifier = buildJwtVerifier({ ...parsed.auth, audience: RB, resource: undefined });
+    const verifier = buildBoardsVerifier(parsed.auth, RB);
     if (verifier === null) throw new Error("no verifier");
     const hosted = parsed.boards?.hosted ?? [];
     const issued: TokenVerifier = {
@@ -484,7 +485,7 @@ describe("persona access over /boards", () => {
         return id.caller === AS ? { ...id, keyPurpose: "as" } : id;
       },
     };
-    const access = personaBoardAccess(issued, parsed.personas, hosted, () => acl);
+    const access = personaBoardAccess(issued, R, parsed.personas, hosted, () => acl);
     const policy = (id: string): Policy => {
       const spec = hosted.find((b) => b.id === id);
       const edges = spec ? boardEdges(spec, parsed.personas, () => acl) : [];
@@ -501,10 +502,7 @@ describe("persona access over /boards", () => {
 
   test("the persona's agent reads the board", async () => {
     if (at === undefined) throw new Error("not started");
-    const agent = await mcpAgent(
-      new URL(`${at.origin}${BOARD_MCP_PATH}`),
-      await jwt({ persona: "writer" }),
-    );
+    const agent = await mcpAgent(mcpAt(at, board), await jwt({ persona: "writer" }));
     try {
       const call = await agent.call("ready", { board });
       expect(call.error).toBe(false);
@@ -537,7 +535,7 @@ describe("persona access over /boards", () => {
 
   test("a writer names the agents it may message on a card, and no other", async () => {
     if (at === undefined) throw new Error("not started");
-    const url = new URL(`${at.origin}${BOARD_MCP_PATH}`);
+    const url = mcpAt(at, board);
     const writer = await mcpAgent(url, await jwt({ persona: "writer" }));
     const narrow = await mcpAgent(url, await jwt({ persona: "narrow" }));
     const refused = { error: true, out: { error: "no_edge" } };
@@ -575,7 +573,7 @@ describe("persona access over /boards", () => {
 
   test("an AS token narrowed to reading reads the board but creates no card", async () => {
     if (at === undefined) throw new Error("not started");
-    const url = new URL(`${at.origin}${BOARD_MCP_PATH}`);
+    const url = mcpAt(at, board);
     const as = { sub: AS, persona: "writer", vault: "team" };
     const reader = await mcpAgent(url, await jwt({ ...as, scope: "read:notes" }));
     const writer = await mcpAgent(url, await jwt({ ...as, scope: "read:notes write:notes" }));
@@ -626,22 +624,43 @@ describe("persona access over /boards", () => {
     });
   };
 
-  test("a token bound to one vault gets nothing from another vault's board", async () => {
+  /** What a token of the agent both@cave gets at each endpoint of the board `on`. */
+  const seen = async (bearer: string, on: string) => {
     if (at === undefined) throw new Error("not started");
-    const { origin } = at;
-    const a2a = async (bearer: string, on: string) =>
-      // The test's own local server at an origin it chose; no request input reaches the URL.
-      // nosemgrep
-      fetch(new URL(`/boards/${on}/a2a`, origin), {
-        method: "POST",
-        headers: { "content-type": "application/json", authorization: `Bearer ${bearer}` },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ListTasks", params: {} }),
-      });
-    const seen = async (bearer: string, on: string) => ({
-      mcp: (await ready(bearer, on)).status,
-      a2a: (await a2a(bearer, on)).status,
-      wake: (await wake("both@cave", bearer, 300, on)) === "open",
+    // The test's own local server at an origin it chose; no request input reaches the URL.
+    // nosemgrep
+    const a2a = await fetch(new URL(`/boards/${on}/a2a`, at.origin), {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${bearer}` },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ListTasks", params: {} }),
     });
+    return {
+      mcp: (await ready(bearer, on)).status,
+      a2a: a2a.status,
+      wake: (await wake("both@cave", bearer, 300, on)) === "open",
+    };
+  };
+
+  test("a token opens the endpoints its address is good at, wake stream included", async () => {
+    const all = { mcp: 200, a2a: 200, wake: true };
+    const none = { mcp: 401, a2a: 401, wake: false };
+    const mcpOnly = { ...none, mcp: 200 };
+    const { home: atHome, mcp } = boardResources(R, board);
+    const table: [string, typeof all][] = [
+      [mcp, mcpOnly],
+      [atHome, all],
+      [R, none],
+      [`${R}/boards`, none],
+    ];
+    for (const [aud, opens] of table) {
+      // The persona is a member of both boards, so only the address keeps it off the other one.
+      const bearer = await jwt({ persona: "both" }, aud);
+      expect([aud, await seen(bearer, board)]).toEqual([aud, opens]);
+      expect([aud, await seen(bearer, far)]).toEqual([aud, none]);
+    }
+  });
+
+  test("a token bound to one vault gets nothing from another vault's board", async () => {
     const bound = await jwt({ persona: "both", vault: "team" });
     const unbound = await jwt({ persona: "both" });
     expect(await seen(bound, board)).toEqual({ mcp: 200, a2a: 200, wake: true });
@@ -666,8 +685,10 @@ describe("persona access over /boards", () => {
 
   test("a path under /boards that names nothing is 404", async () => {
     if (at === undefined) throw new Error("not started");
-    // The test's own local server at an origin it chose; no request input reaches the URL.
-    // nosemgrep
-    expect((await fetch(new URL("/boards/nothing/here", at.origin))).status).toBe(404);
+    for (const path of ["/boards/nothing/here", "/boards/mcp", `/boards/${board}/mcp/mcp`]) {
+      // The test's own local server at an origin it chose; no request input reaches the URL.
+      // nosemgrep
+      expect((await fetch(new URL(path, at.origin), { method: "POST" })).status).toBe(404);
+    }
   });
 });

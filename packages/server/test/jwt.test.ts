@@ -1,6 +1,14 @@
-import { SignJWT } from "jose";
+import { customFetch, errors, SignJWT } from "jose";
 import { describe, expect, it } from "vitest";
-import { verifyJwt } from "../src/auth/jwt";
+import {
+  AuthRejection,
+  type AuthRejectionReason,
+  classifyJwtFailure,
+  createRemoteJwks,
+  verifyJwt,
+  verifyJwtWithKeySet,
+} from "../src/auth/jwt";
+import { tokenCheckFailed } from "../src/boards/access";
 
 const secret = "x".repeat(32);
 const key = new TextEncoder().encode(secret);
@@ -141,5 +149,51 @@ describe("verifyJwt persona claim (THE-647 item 2)", () => {
     const token = await mint({ sub: "alice", persona: 42 }, (s) => s.setExpirationTime("5m"));
     const id = await verifyJwt(token, secret);
     expect(id.persona).toBeUndefined();
+  });
+});
+
+describe("a failed check and a bad token", () => {
+  it.each([
+    ["did not arrive in time", new errors.JWKSTimeout()],
+    ["is no key set", new errors.JWKSInvalid("JSON Web Key Set malformed")],
+    ["was not answered with 200 and JSON", new errors.JOSEError("Expected 200 OK")],
+  ])("a remote key set that %s is idp_unavailable", (_what, err) => {
+    const rejection = classifyJwtFailure(err, "t");
+    expect(rejection.reason).toBe("idp_unavailable");
+    expect(tokenCheckFailed(rejection)).toBe(true);
+  });
+
+  it.each([
+    ["another status", async () => new Response("no", { status: 500 })],
+    ["no JSON", async () => new Response("no")],
+    ["no keys", async () => Response.json({ keys: "none" })],
+  ])("jose's own reading of a key set with %s is idp_unavailable", async (_what, answer) => {
+    const set = createRemoteJwks("https://as.test/jwks", { [customFetch]: answer });
+    const token = await mint({ sub: "alice" }, (s) => s.setExpirationTime("5m"));
+    const verdict = verifyJwtWithKeySet(token, set, { algorithms: ["HS256"] });
+    await expect(verdict).rejects.toMatchObject({ reason: "idp_unavailable" });
+  });
+
+  it.each<[AuthRejectionReason, boolean]>([
+    ["idp_unavailable", true],
+    ["registry_lost", true],
+    ["misconfigured", true],
+    ["token_expired", false],
+    ["bad_signature", false],
+    ["audience_mismatch", false],
+    ["unknown_key", false],
+    ["key_retired", false],
+    ["token_revoked", false],
+    ["malformed", false],
+  ])("%s: the check failed is %s", (reason, failed) => {
+    expect(tokenCheckFailed(new AuthRejection(reason))).toBe(failed);
+  });
+
+  it("tells jose's errors about the token from anything else that broke", () => {
+    const about = classifyJwtFailure(new errors.JWSInvalid("no JWS"), "t");
+    const broke = classifyJwtFailure(new Error("disk I/O error"), "t");
+    expect([about.reason, broke.reason]).toEqual(["malformed", "malformed"]);
+    expect([about, broke].map(tokenCheckFailed)).toEqual([false, true]);
+    expect(tokenCheckFailed(new TypeError("no function"))).toBe(true);
   });
 });

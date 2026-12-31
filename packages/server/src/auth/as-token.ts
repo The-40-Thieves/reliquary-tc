@@ -4,8 +4,8 @@
 //
 // Stricter than the hand-minted path on purpose: the issuer is the AS's own, never the global
 // `auth.issuer` (that one belongs to `mint` keys), the JOSE `typ` is `at+jwt`, and `client_id`,
-// `aud` (exactly the protected resource, or one of its profile URLs: auth/resource-set.ts), `iss` and `jti` are all required, so an `as` key can
-// never be made to vouch for a token that is not an access token for THIS resource.
+// `aud` (exactly one of the addresses the endpoint lists), `iss` and `jti` are all required, so an `as`
+// key can never be made to vouch for a token that is not an access token for one of THOSE addresses.
 //
 // Cross-slice contract: the issuing path (slice S5) must sign every access token with header
 // `typ: "at+jwt"` and claims iss, sub, aud, client_id, scope, iat, exp, jti, or this verifier
@@ -20,13 +20,12 @@ import {
   type JwtIdentity,
   type RevocationOpts,
 } from "./jwt";
-import { allowedResources } from "./resource-set";
 
 export interface AsTokenRules {
   /** `auth.as.issuer`: the one issuer an `as` key's tokens may carry. */
   issuer: string;
-  /** `auth.resource`: an `as` key's tokens carry it or one of its profile URLs (`allowedResources`). */
-  resource: string;
+  /** The addresses an `as` key's tokens may be bound to. A token carries exactly one. */
+  audiences: readonly string[];
   maxAgeSeconds?: number;
 }
 
@@ -53,17 +52,16 @@ export async function verifyAsToken(
   rules: AsTokenRules,
   revocation: RevocationOpts,
 ): Promise<JwtIdentity> {
-  const allowed = allowedResources(rules.resource);
   try {
     const { payload, protectedHeader } = await jwtVerify(token, key, {
       algorithms: [alg],
       typ: "at+jwt",
       issuer: rules.issuer,
-      audience: allowed,
+      audience: [...rules.audiences],
       requiredClaims: REQUIRED_CLAIMS,
     });
-    // jose accepts an audience LIST that merely contains the resource; the AS issues the string.
-    if (typeof payload.aud !== "string" || !allowed.includes(payload.aud)) {
+    // jose accepts an audience LIST that merely contains one of them; the AS issues the string.
+    if (typeof payload.aud !== "string" || !rules.audiences.includes(payload.aud)) {
       throw new AuthRejection("audience_mismatch");
     }
     // jose's requiredClaims proves PRESENCE only. The identity claims must also be the right type:

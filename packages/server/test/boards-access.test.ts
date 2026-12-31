@@ -2,10 +2,9 @@
 // edges a board grants (caravanserai design 0004, sections 2 to 4). Node-side: no board host runs
 // here; bun-smoke/boards-host.test.ts drives the real one.
 import { ServerConfigSchema } from "@the-40-thieves/reliquary-tc-shared";
-import { SignJWT } from "jose";
 import { describe, expect, it } from "vitest";
 import { FolderAcl } from "../src/acl";
-import { buildJwtVerifier } from "../src/auth/jwt-boot";
+import { buildBoardsVerifier, buildJwtVerifier } from "../src/auth/jwt-boot";
 import {
   allBoardResources,
   allowedResources,
@@ -15,17 +14,30 @@ import {
   namesABoard,
 } from "../src/auth/resource-set";
 import type { TokenVerifier, VerifiedIdentity } from "../src/auth/verifier";
-import { boardEdges, boardRole, type HostedBoard, personaBoardAccess } from "../src/boards/access";
-import { type BoardRoutesOptions, boardRoutes, namedBoards } from "../src/boards/routes";
+import {
+  type BoardCaller,
+  type BoardEndpoint,
+  boardEdges,
+  boardRole,
+  type HostedBoard,
+  personaBoardAccess,
+} from "../src/boards/access";
+import {
+  BOARD,
+  call,
+  fakeHost,
+  HOME,
+  hostedBoard,
+  MCP,
+  OTHER,
+  R,
+  routesOver,
+  rpc,
+  SECRET,
+  token,
+} from "./boards-harness";
 
-const SECRET = "s".repeat(48);
-const R = "https://boards.test/mcp";
-const BOARD = "01J0000000000000000000000A";
-const HOME = `https://boards.test/boards/${BOARD}`;
-const MCP = `${HOME}/mcp`;
-const OTHER = "01J0000000000000000000000B";
-
-const board: HostedBoard = { id: BOARD, vault: "team", folder: "coord", approval: [], peers: [] };
+const board = hostedBoard(BOARD, "team");
 
 // The team vault lets writers into coord/ and nobody into secret/.
 const acls: Record<string, FolderAcl> = {
@@ -78,6 +90,31 @@ describe("boards config", () => {
   it("refuses boards without auth.resource or outside jwt", () => {
     expect(issues(config({}, { resource: undefined })).join()).toMatch(/auth.resource/);
     expect(issues(config({}, { mode: "none" })).join()).toMatch(/auth.mode "jwt"/);
+  });
+
+  it.each([
+    "https://boards.test",
+    "https://boards.test:8443/a/b",
+    "http://localhost:3000/mcp",
+    "http://127.0.0.1/mcp",
+    "http://[::1]:3000",
+  ])("accepts boards on the origin of auth.resource %s", (resource) => {
+    expect(issues(config({}, { resource }))).toEqual([]);
+  });
+
+  it.each(["http://host.example/mcp", "http://127.0.0.2/mcp", "ftp://boards.test/mcp"])(
+    "refuses boards on the origin of auth.resource %s, which is fine without boards",
+    (resource) => {
+      const [message, ...more] = issues(config({}, { resource }));
+      expect(message).toMatch(/boards need auth\.resource to be an https URL/);
+      expect(message).toContain(`"${resource}"`);
+      expect(more).toEqual([]);
+      expect(issues(config({ boards: undefined }, { resource }))).toEqual([]);
+    },
+  );
+
+  it("says only that auth.resource is no URL when it is none", () => {
+    expect(issues(config({}, { resource: "boards.test" })).join()).not.toMatch(/boards need/);
   });
 
   it("refuses an unknown vault and a repeated id", () => {
@@ -211,22 +248,6 @@ describe("board roles and edges", () => {
   });
 });
 
-async function token(
-  claims: Record<string, unknown>,
-  aud: string | string[] | null = HOME,
-): Promise<string> {
-  const now = Math.floor(Date.now() / 1000);
-  return new SignJWT({
-    ...(aud === null ? {} : { aud }),
-    iat: now,
-    exp: now + 600,
-    sub: "someone",
-    ...claims,
-  })
-    .setProtectedHeader({ alg: "HS256", typ: "JWT" })
-    .sign(new TextEncoder().encode(SECRET));
-}
-
 describe("a board token at the vault endpoint", () => {
   /** What the verifier `/mcp` uses makes of a token for `aud`: its persona, or the refusal. */
   const atVault = async (aud: string | string[] | null, auth: Record<string, unknown> = {}) => {
@@ -267,16 +288,15 @@ describe("a board token at the vault endpoint", () => {
 
 describe("persona board access", () => {
   const parsed = ServerConfigSchema.parse(config());
-  const verifier = buildJwtVerifier({
-    ...parsed.auth,
-    audience: allBoardResources(R, [BOARD]),
-    resource: undefined,
-  });
+  const verifier = buildBoardsVerifier(parsed.auth, allBoardResources(R, [BOARD]));
   if (verifier === null) throw new Error("no verifier");
-  const access = personaBoardAccess(verifier, parsed.personas, parsed.boards?.hosted ?? [], aclFor);
+  const hosted = parsed.boards?.hosted ?? [];
+  const access = personaBoardAccess(verifier, R, parsed.personas, hosted, aclFor);
+  const callerOf = (bearer: string, endpoint: BoardEndpoint = "mcp", on = BOARD) =>
+    access.caller(bearer, { board: on, endpoint });
 
   it("speaks as the persona's configured agent, whatever the token claims", async () => {
-    const caller = await access.caller(await token({ persona: "writer", agent: "claude@cave" }));
+    const caller = await callerOf(await token({ persona: "writer", agent: "claude@cave" }));
     expect(caller).toMatchObject({ agent: "codex@cave", persona: "writer" });
     expect(caller && access.member(caller, BOARD)).toBe(true);
     expect(caller && access.member(caller, OTHER)).toBe(false);
@@ -284,93 +304,56 @@ describe("persona board access", () => {
 
   it("says when the token expires", async () => {
     const exp = Math.floor(Date.now() / 1000) + 300;
-    const caller = await access.caller(await token({ persona: "writer", exp }));
+    const caller = await callerOf(await token({ persona: "writer", exp }));
     expect(caller?.expiresAt).toBe(exp);
   });
 
   it("refuses a token without a persona, a persona without an agent, and an unknown persona", async () => {
-    expect(await access.caller(await token({ scope: "read:notes write:notes" }))).toBeUndefined();
-    expect(await access.caller(await token({ persona: "noAgent" }))).toBeUndefined();
-    expect(await access.caller(await token({ persona: "ghost" }))).toBeUndefined();
+    expect(await callerOf(await token({ scope: "read:notes write:notes" }))).toBeUndefined();
+    expect(await callerOf(await token({ persona: "noAgent" }))).toBeUndefined();
+    expect(await callerOf(await token({ persona: "ghost" }))).toBeUndefined();
   });
 
   it("refuses a token minted for the vault endpoint, or for a board that is not configured", async () => {
     for (const aud of [R, ...allBoardResources(R, [OTHER])])
-      expect(await access.caller(await token({ persona: "writer" }, aud))).toBeUndefined();
+      for (const on of [BOARD, OTHER])
+        expect(await callerOf(await token({ persona: "writer" }, aud), "mcp", on)).toBeUndefined();
+  });
+
+  it("takes a token at the endpoints its address is good at", async () => {
+    const taken = async (aud: string) => {
+      const bearer = await token({ persona: "writer" }, aud);
+      const asked: [BoardEndpoint, string][] = [
+        ["mcp", BOARD],
+        ["home", BOARD],
+        ["mcp", OTHER],
+        ["home", OTHER],
+      ];
+      return Promise.all(asked.map(async ([at, on]) => !!(await callerOf(bearer, at, on))));
+    };
+    expect(await taken(MCP)).toEqual([true, false, false, false]);
+    expect(await taken(HOME)).toEqual([true, true, false, false]);
   });
 
   it("admits a read-only persona as a member with no edges", async () => {
-    const caller = await access.caller(await token({ persona: "reader" }));
+    const caller = await callerOf(await token({ persona: "reader" }));
     expect(caller && access.member(caller, BOARD)).toBe(true);
   });
 
   it("refuses a persona of another vault", async () => {
-    const caller = await access.caller(await token({ persona: "elsewhere" }));
+    const caller = await callerOf(await token({ persona: "elsewhere" }));
     expect(caller === undefined || !access.member(caller, BOARD)).toBe(true);
-  });
-});
-
-describe("namedBoards", () => {
-  const post = (body: unknown) =>
-    new Request("http://x/boards/mcp", { method: "POST", body: JSON.stringify(body) });
-  const call = (name: string, args: unknown) => ({
-    jsonrpc: "2.0",
-    id: 1,
-    method: "tools/call",
-    params: { name, arguments: args },
-  });
-
-  it("reads arguments.board and a send envelope's board, in batches too", async () => {
-    expect(await namedBoards(post(call("ready", { board: BOARD })))).toEqual([BOARD]);
-    expect(await namedBoards(post(call("send", { envelope: { board: OTHER } })))).toEqual([OTHER]);
-    expect(
-      await namedBoards(post(call("send", { envelope: JSON.stringify({ board: OTHER }) }))),
-    ).toEqual([OTHER]);
-    expect(
-      await namedBoards(
-        post([
-          call("inbox", { board: BOARD }),
-          call("send", { board: BOARD, envelope: { board: OTHER } }),
-        ]),
-      ),
-    ).toEqual([BOARD, BOARD, OTHER]);
-  });
-
-  it("names nothing for other methods or an unreadable body", async () => {
-    expect(await namedBoards(post({ jsonrpc: "2.0", id: 1, method: "tools/list" }))).toEqual([]);
-    expect(await namedBoards(new Request("http://x", { method: "POST", body: "{" }))).toEqual([]);
   });
 });
 
 describe("board MCP failures", () => {
   /** What the endpoint reports for one `ready` call whose token check or host fails. */
-  const reported = async (caller: () => Promise<{ agent: string; persona: string }>) => {
+  const reported = async (caller: () => Promise<BoardCaller>) => {
     const during: string[] = [];
-    const routes = boardRoutes({
-      host: {
-        ready: () => Promise.reject(new Error("store unavailable")),
-      } as unknown as BoardRoutesOptions["host"],
-      access: { caller, member: () => true, mayWrite: () => true },
-      locator: (id) => `https://x/boards/${id}`,
-      home: () => Promise.resolve(undefined),
-      onError: (_error, what) => during.push(what),
-    });
-    await routes(
-      new Request("http://x/boards/mcp", {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          accept: "application/json, text/event-stream",
-          authorization: "Bearer t",
-        },
-        body: JSON.stringify({
-          jsonrpc: "2.0",
-          id: 1,
-          method: "tools/call",
-          params: { name: "ready", arguments: { board: BOARD } },
-        }),
-      }),
-    );
+    const host = fakeHost({ ready: () => Promise.reject(new Error("store unavailable")) });
+    const access = { caller, member: () => true, mayWrite: () => true };
+    const routes = routesOver(host, access, { onError: (_error, what) => during.push(what) });
+    await routes(rpc(`/boards/${BOARD}/mcp`, "t", call("ready", { board: BOARD })));
     return during;
   };
 
@@ -384,7 +367,7 @@ describe("board MCP failures", () => {
 describe("what one token may do over the board MCP endpoint", () => {
   const vaults = ["team", "ops"];
   const both = { vaults, scopes: ["read:notes", "write:notes"], agent: "codex@cave" };
-  const hosted: HostedBoard[] = [board, { ...board, id: OTHER, vault: "ops" }];
+  const hosted: HostedBoard[] = [board, hostedBoard(OTHER, "ops")];
   const as = { keyPurpose: "as", persona: "both", vault: "team" } as const;
   const READ = ["read:notes"];
   const WRITE = ["read:notes", "write:notes"];
@@ -398,13 +381,13 @@ describe("what one token may do over the board MCP endpoint", () => {
     complete: false,
   };
 
-  /** Tool calls as one request with a token verified as `id`: the status, each call's output, the
-   *  kinds that reached the board, and the reads that did with their arguments. `whoami` is the
-   *  host's answer to that call. */
+  /** Tool calls as one request to the MCP endpoint of board `on` with a token for that board, verified
+   *  as `id`: the status, each call's output, the kinds that reached the board, and the reads that did
+   *  with their arguments. `whoami` is the host's answer to that call. */
   const exchange = async (
     id: Partial<VerifiedIdentity>,
     calls: [string, object][],
-    whoami: object = { ok: WHO },
+    { whoami = { ok: WHO }, on = BOARD }: { whoami?: object; on?: string } = {},
   ) => {
     const sent: unknown[] = [];
     const asked: unknown[][] = [];
@@ -414,7 +397,7 @@ describe("what one token may do over the board MCP endpoint", () => {
         asked.push([name, ...args]);
         return Promise.resolve(answer);
       };
-    const host = {
+    const host = fakeHost({
       send: (_agent: string, envelope: { kind?: unknown }) => {
         sent.push(envelope.kind);
         return Promise.resolve({ ok: { receipt: "{}" } });
@@ -425,32 +408,16 @@ describe("what one token may do over the board MCP endpoint", () => {
       getCard: read("getCard"),
       listCards: read("listCards"),
       whoami: read("whoami", whoami),
-    };
+    });
     const verified = { caller: "someone", scopes: new Set(), ...id } as VerifiedIdentity;
     const verifier: TokenVerifier = { verify: () => Promise.resolve(verified) };
-    const routes = boardRoutes({
-      host: host as unknown as BoardRoutesOptions["host"],
-      access: personaBoardAccess(verifier, { both }, hosted, () => acls.team),
-      locator: (b) => `https://x/boards/${b}`,
-      home: () => Promise.resolve(undefined),
-    });
-    const messages = calls.map(([name, args], i) => ({
-      jsonrpc: "2.0",
-      id: i,
-      method: "tools/call",
-      params: { name, arguments: args },
-    }));
-    const res = await routes(
-      new Request("http://x/boards/mcp", {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          accept: "application/json, text/event-stream",
-          authorization: "Bearer t",
-        },
-        body: JSON.stringify(messages.length === 1 ? messages[0] : messages),
-      }),
-    );
+    const access = personaBoardAccess(verifier, R, { both }, hosted, () => acls.team);
+    const messages = calls.map(([name, args], i) => call(name, args, i));
+    const bearer = await token({}, HOME.replace(BOARD, on));
+    const res = await routesOver(
+      host,
+      access,
+    )(rpc(`/boards/${on}/mcp`, bearer, messages.length === 1 ? messages[0] : messages));
     const body = (await res?.json()) as Reply | Reply[];
     const out = [body].flat().map((r) => r.result?.structuredContent);
     return { status: res?.status, out, sent, asked };
@@ -458,10 +425,16 @@ describe("what one token may do over the board MCP endpoint", () => {
   type Reply = { result?: { structuredContent?: { error?: string } } };
 
   /** `exchange`, as each call's refusal code (undefined when it was let through). */
-  const calling = async (id: Partial<VerifiedIdentity>, ...calls: [string, object][]) => {
-    const { status, out, sent } = await exchange(id, calls);
+  const callingOn = async (
+    on: string,
+    id: Partial<VerifiedIdentity>,
+    ...calls: [string, object][]
+  ) => {
+    const { status, out, sent } = await exchange(id, calls, { on });
     return { status, refused: out.map((o) => o?.error), sent };
   };
+  const calling = (id: Partial<VerifiedIdentity>, ...calls: [string, object][]) =>
+    callingOn(BOARD, id, ...calls);
 
   const card = { board: BOARD, message_id: "m", card_id: "c", generation: 1 };
   const envelope = { board: BOARD, kind: "message" };
@@ -530,8 +503,7 @@ describe("what one token may do over the board MCP endpoint", () => {
   it("passes on a refusal of whoami as it is", async () => {
     const limited = { error: "rate_limited", message: "slow down" };
     const got = await exchange({ ...as, scopes: new Set(READ) }, [["whoami", { board: BOARD }]], {
-      ...limited,
-      status: 429,
+      whoami: { ...limited, status: 429 },
     });
     expect(got.out).toEqual([expect.objectContaining(limited)]);
     expect(got.out[0]).not.toHaveProperty("edges");
@@ -558,16 +530,25 @@ describe("what one token may do over the board MCP endpoint", () => {
     ["a hand-minted token", { persona: "both", vault: "team" }],
   ])("keeps %s bound to one vault off another vault's board", async (_name, id) => {
     expect((await calling(id, ["ready", { board: BOARD }])).status).toBe(200);
-    expect((await calling(id, ["ready", { board: OTHER }])).status).toBe(401);
+    expect((await callingOn(OTHER, id, ["ready", { board: OTHER }])).status).toBe(401);
     const other = { ...envelope, board: OTHER };
-    expect(await calling(id, ["send", { envelope: other }])).toMatchObject({
-      status: 401,
-      sent: [],
-    });
+    const sent = await callingOn(OTHER, id, ["send", { envelope: other }]);
+    expect(sent).toMatchObject({ status: 401, sent: [] });
+  });
+
+  it("refuses a call that names another board than the address, also one the token may use", async () => {
+    const other = { ...envelope, board: OTHER };
+    const calls: [string, object][] = [
+      ["ready", { board: OTHER }],
+      ["send", { envelope: other }],
+      ["send", { envelope: JSON.stringify(other) }],
+    ];
+    const got = await calling({ persona: "both" }, ...calls);
+    expect(got).toEqual({ status: 200, refused: calls.map(() => "wrong_board"), sent: [] });
   });
 
   it("lets a token that names no vault use a board of any of its persona's vaults", async () => {
-    const got = await calling({ persona: "both" }, ["ready", { board: OTHER }]);
-    expect(got.status).toBe(200);
+    const got = await callingOn(OTHER, { persona: "both" }, ["ready", { board: OTHER }]);
+    expect(got).toMatchObject({ status: 200, refused: [undefined] });
   });
 });

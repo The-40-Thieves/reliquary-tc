@@ -10,8 +10,11 @@ import {
   type PersonasConfig,
   type ServerConfig,
 } from "@the-40-thieves/reliquary-tc-shared";
+import { decodeJwt, errors } from "jose";
 import type { FolderAcl } from "../acl";
+import { AuthRejection, type AuthRejectionReason } from "../auth/jwt";
 import { narrowToTokenScopes, resolvePersona } from "../auth/persona";
+import { boardResources } from "../auth/resource-set";
 import type { TokenVerifier } from "../auth/verifier";
 import { evaluatePathAcl, pathScopesSatisfied } from "../vault/acl-path";
 import { normalizeVaultPath } from "../vault/paths";
@@ -29,14 +32,24 @@ export interface BoardCaller {
   scopes?: ReadonlySet<string>;
   /** The one vault the token is bound to. Unset: any of the persona's vaults. */
   vault?: string;
-  /** When the token expires, in seconds since the Unix epoch. A wake stream closes then. */
+  /** When the token expires, in seconds since the Unix epoch. A wake stream closes then, and an
+   *  inbox call stops waiting. */
   expiresAt?: number;
 }
 
+/** The two places a board takes tokens at: its MCP endpoint, and its home (A2A and the wake stream). */
+export type BoardEndpoint = "mcp" | "home";
+
 /** How a host decides who a token is and whether it may use a board. */
 export interface BoardAccess {
-  /** The caller a bearer token speaks as, or undefined to refuse it. */
-  caller(token: string): Promise<BoardCaller | undefined>;
+  /**
+   * The caller a bearer token speaks as at one endpoint of a board, or undefined to refuse it. Throws
+   * when the check itself fails, which says nothing about the token.
+   */
+  caller(
+    token: string,
+    at: { board: string; endpoint: BoardEndpoint },
+  ): Promise<BoardCaller | undefined>;
   /** Whether `caller` may use `board` at all (read its inbox, ready list, wake stream). */
   member(caller: BoardCaller, board: string): boolean;
   /**
@@ -44,6 +57,20 @@ export interface BoardAccess {
    * token of its persona; this is what one token may do, which can be less.
    */
   mayWrite(caller: BoardCaller, board: string): boolean;
+}
+
+/**
+ * The token check of the board package's handlers (`authenticate`): the caller, when it may use the
+ * board, or undefined to refuse the token. They read its `agent` and `expiresAt`.
+ */
+export async function memberAt(
+  access: BoardAccess,
+  token: string,
+  board: string,
+  endpoint: BoardEndpoint,
+): Promise<BoardCaller | undefined> {
+  const caller = await access.caller(token, { board, endpoint });
+  return caller !== undefined && access.member(caller, board) ? caller : undefined;
 }
 
 /** What a persona may do on a board: send (write), only read, or nothing. */
@@ -116,14 +143,38 @@ export function boardEdges(
   return rows;
 }
 
+/** The reasons that say the check itself failed. Every other one is about the token. */
+const CHECK_FAILURES: ReadonlySet<AuthRejectionReason> = new Set([
+  "idp_unavailable",
+  "registry_lost",
+  "misconfigured",
+]);
+
 /**
- * Board access from this server's own verifier and personas (design 0004 section 3). `verifier`
- * must be bound to the boards' own addresses, so a token minted for the vault endpoint never verifies.
- * Every verifier failure refuses, as on `/mcp`, and as there an authorization-server token narrows
- * its persona's scopes while a hand-minted one gets all of them.
+ * True when a verifier threw `e` without deciding about the token: its keys or the registry were not
+ * to be had, or something else broke. The endpoints then answer 503, so that a client keeps its
+ * token and tries again.
+ */
+export function tokenCheckFailed(e: unknown): boolean {
+  if (!(e instanceof AuthRejection)) return true;
+  if (CHECK_FAILURES.has(e.reason)) return true;
+  // `classifyJwtFailure` calls whatever it does not know `malformed`; of those, only jose's own errors
+  // are about the token.
+  return (
+    e.reason === "malformed" && e.cause !== undefined && !(e.cause instanceof errors.JOSEError)
+  );
+}
+
+/**
+ * Board access from this server's own verifier and personas (design 0004 section 3). `verifier` is
+ * `buildBoardsVerifier`'s, bound to the addresses of all boards; which of them a token names is
+ * checked here against the board and endpoint of the request. `resource` is `auth.resource`. As on
+ * `/mcp`, an authorization-server token narrows its persona's scopes while a hand-minted one gets all
+ * of them.
  */
 export function personaBoardAccess(
   verifier: TokenVerifier,
+  resource: string,
   personas: Personas,
   hosted: readonly HostedBoard[],
   aclFor: (vault: string) => FolderAcl | undefined,
@@ -136,14 +187,23 @@ export function personaBoardAccess(
     if (caller.vault !== undefined && caller.vault !== hostedBoard.vault) return "none";
     return boardRole(persona, hostedBoard, aclFor, caller.scopes);
   };
+  /** Whether a verified token names an address that is good at `at`. The home locator is good at every
+   *  endpoint of the board, the MCP endpoint's address only there (caravanserai spec section 14). */
+  const bound = (token: string, at: { board: string; endpoint: BoardEndpoint }): boolean => {
+    const named = [decodeJwt(token).aud ?? []].flat();
+    const { home, mcp } = boardResources(resource, at.board);
+    return named.includes(home) || (at.endpoint === "mcp" && named.includes(mcp));
+  };
   return {
-    async caller(token) {
+    async caller(token, at) {
       let verified: Awaited<ReturnType<TokenVerifier["verify"]>>;
       try {
         verified = await verifier.verify(token);
-      } catch {
+      } catch (e) {
+        if (tokenCheckFailed(e)) throw e;
         return undefined;
       }
+      if (!bound(token, at)) return undefined;
       if (verified.persona === undefined) return undefined;
       const resolved = resolvePersona(verified.persona, verified.vault, personas);
       if (!resolved.ok) return undefined;

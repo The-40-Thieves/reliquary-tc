@@ -4,7 +4,7 @@
 import { trace } from "@opentelemetry/api";
 import type { ServerConfig } from "@the-40-thieves/reliquary-tc-shared";
 import { version as VERSION } from "../../package.json";
-import { buildJwtVerifier } from "../auth/jwt-boot";
+import { buildBoardsVerifier } from "../auth/jwt-boot";
 import type { AuthRegistry } from "../auth/registry";
 import { allBoardResources } from "../auth/resource-set";
 import { openConfiguredDatabase } from "../db/open";
@@ -33,13 +33,8 @@ export async function openBoards(
     throw new Error("boards need auth.resource, so board tokens can be bound to a board's address");
   }
   const ids = (config.boards?.hosted ?? []).map((b) => b.id);
-  // No `resource`: it is what a token of the authorization server is checked against, and it names the
-  // vault endpoint. So this verifier takes hand-minted and external tokens only.
-  const verifier = buildJwtVerifier(
-    { ...config.auth, audience: allBoardResources(resource, ids), resource: undefined },
-    authRegistry,
-    oauthDb,
-  );
+  const addresses = allBoardResources(resource, ids);
+  const verifier = buildBoardsVerifier(config.auth, addresses, authRegistry, oauthDb);
   if (verifier === null) throw new Error("boards need auth.mode 'jwt' with a signing key");
   const authDb = await openConfiguredDatabase(config, "auth.db", { ownerOnly: true });
   try {

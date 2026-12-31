@@ -11,11 +11,18 @@ import type { ServerConfig } from "@the-40-thieves/reliquary-tc-shared";
 import type { FolderAcl } from "../acl";
 import { boardApprovalGate } from "../auth/board-approvals";
 import { type BoardKeyStore, boardKeyStore, hostKeyStore } from "../auth/board-keys";
+import { isPrmConfigured } from "../auth/protected-resource";
 import { authKeysDir, BOARD_KEY_FILE_PREFIX } from "../auth/registry-markers";
 import { boardResources } from "../auth/resource-set";
 import type { TokenVerifier } from "../auth/verifier";
 import type { Database } from "../db/types";
-import { type BoardAccess, boardEdges, type HostedBoard, personaBoardAccess } from "./access";
+import {
+  type BoardAccess,
+  boardEdges,
+  type HostedBoard,
+  memberAt,
+  personaBoardAccess,
+} from "./access";
 import type { Host } from "./board-package.js";
 import { boardsDir } from "./paths";
 import { boardRoutes } from "./routes";
@@ -38,6 +45,8 @@ export interface OpenBoardHostOptions {
   policy: (board: string) => Policy;
   access: BoardAccess;
   locator: (board: string) => string;
+  /** See `BoardRoutesOptions.mcpResource`. */
+  mcpResource?: (board: string) => string;
   keys?: BoardKeyStore;
   /** Traces board tool calls and writes. Unset: the board package looks for a global one. */
   tracer?: Tracer | undefined;
@@ -65,18 +74,14 @@ export async function openBoardHost(o: OpenBoardHostOptions): Promise<StartedBoa
   const wake = wakeHandler({
     host,
     onError: (error, during) => report(`wake ${during}`)(error),
-    async authenticate(token, board) {
-      const caller = await o.access.caller(token);
-      if (caller === undefined || !o.access.member(caller, board)) return undefined;
-      const { agent, expiresAt } = caller;
-      return { agent, ...(expiresAt !== undefined ? { expiresAt } : {}) };
-    },
+    authenticate: (token, board) => memberAt(o.access, token, board, "home"),
   });
   return {
     fetch: boardRoutes({
       host,
       access: o.access,
       locator: o.locator,
+      ...(o.mcpResource ? { mcpResource: o.mcpResource } : {}),
       home: homeHandler(host, {
         onError: (error, board) => o.onError?.(error, `home ${board}`),
       }),
@@ -91,7 +96,7 @@ export async function openBoardHost(o: OpenBoardHostOptions): Promise<StartedBoa
 
 export interface StartBoardsOptions {
   config: ServerConfig;
-  /** A verifier bound to the boards' own addresses (`allBoardResources`). */
+  /** `buildBoardsVerifier`'s, for the addresses of `config.boards`. */
   verifier: TokenVerifier;
   /** auth.db, where held writes and their decisions live. */
   authDb: Database;
@@ -162,8 +167,11 @@ export async function startBoards(o: StartBoardsOptions): Promise<StartedBoards>
   const started = await openBoardHost({
     dir,
     policy,
-    access: personaBoardAccess(o.verifier, o.config.personas, boards.hosted, o.aclFor),
+    access: personaBoardAccess(o.verifier, resource, o.config.personas, boards.hosted, o.aclFor),
     locator: (board) => boardResources(resource, board).home,
+    ...(isPrmConfigured(o.config.auth)
+      ? { mcpResource: (board: string) => boardResources(resource, board).mcp }
+      : {}),
     keys: boardKeyStore(keysDir),
     tracer: o.tracer,
     ...(o.onError ? { onError: o.onError } : {}),

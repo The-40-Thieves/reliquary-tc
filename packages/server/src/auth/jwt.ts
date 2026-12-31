@@ -3,6 +3,7 @@ import {
   createLocalJWKSet,
   createRemoteJWKSet,
   decodeJwt,
+  errors,
   jwtVerify,
   type RemoteJWKSetOptions,
 } from "jose";
@@ -76,6 +77,12 @@ function peek(token: string): { caller: string | null; expStillFuture: boolean }
   }
 }
 
+const KEY_SET_FAILURES: ReadonlySet<string | undefined> = new Set([
+  errors.JWKSTimeout.code,
+  errors.JWKSInvalid.code,
+  errors.JOSEError.code,
+]);
+
 /** Map a jose verification failure onto a typed reason. Anything unrecognized stays `malformed`
  *  rather than being guessed at — a wrong reason in a log is worse than a vague one. */
 export function classifyJwtFailure(err: unknown, token: string): AuthRejection {
@@ -89,8 +96,8 @@ export function classifyJwtFailure(err: unknown, token: string): AuthRejection {
   const claim = (err as { claim?: string })?.claim;
 
   let reason: AuthRejectionReason = "malformed";
-  // jose gave up waiting for the remote key set (only a remote fetch raises this).
-  if (code === "ERR_JWKS_TIMEOUT") reason = "idp_unavailable";
+  // No key set to check with. jose uses its generic code only for an answer that is no 200 with JSON.
+  if (KEY_SET_FAILURES.has(code)) reason = "idp_unavailable";
   else if (code === "ERR_JWT_EXPIRED") reason = "token_expired";
   else if (code === "ERR_JWS_SIGNATURE_VERIFICATION_FAILED") reason = "bad_signature";
   else if (code === "ERR_JOSE_ALG_NOT_ALLOWED") reason = "unsupported_alg";

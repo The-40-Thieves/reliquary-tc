@@ -11,7 +11,7 @@ import {
 } from "./protected-resource";
 import type { AuthRegistry } from "./registry";
 import { allowedResources, namesABoard } from "./resource-set";
-import { createTokenVerifier, type TokenVerifier } from "./verifier";
+import { createTokenVerifier, type TokenVerifier, type TokenVerifierOptions } from "./verifier";
 
 /** The missing-audience deprecation line, once per call. `buildJwtVerifier` emits it; so does a boot
  *  that builds no verifier (stdio only), which would otherwise never say it. */
@@ -62,12 +62,6 @@ export function buildJwtVerifier(
   registry?: AuthRegistry,
   oauthDb?: Database,
 ): TokenVerifier | null {
-  if (auth.mode !== "jwt") return null;
-  const jwks =
-    auth.jwks ??
-    (auth.jwksFile
-      ? (JSON.parse(readFileSync(auth.jwksFile, "utf8")) as Record<string, unknown>)
-      : undefined);
   // THE-456: bind the token audience. An explicit auth.audience wins; otherwise, when PRM is
   // configured or a JWKS verifies the tokens, default it to the canonical `resource` URI (RFC 9728
   // / MCP 2025-11-25 require a protected resource to accept only tokens whose aud is itself).
@@ -75,16 +69,50 @@ export function buildJwtVerifier(
   // set `allowMissingAudience`.
   const audience = verifierAudience(auth);
   warnJwksWithoutAudience(auth);
+  const verifier = verifierFor(auth, { audience }, registry, oauthDb);
+  return verifier && refusingBoardTokens(verifier, auth.resource, audience);
+}
+
+/**
+ * The verifier of the coordination boards' endpoints: the key sources and rules of
+ * `buildJwtVerifier`, for tokens bound to one of `audiences`, the boards' own addresses, instead of
+ * the vault endpoint. They are always checked, also where `/mcp` binds no audience, and are the only
+ * ones the authorization server's tokens may carry here.
+ */
+export function buildBoardsVerifier(
+  auth: ServerConfig["auth"],
+  audiences: readonly string[],
+  registry?: AuthRegistry,
+  oauthDb?: Database,
+): TokenVerifier | null {
+  const bound = { audience: [...audiences], asAudiences: audiences };
+  return verifierFor(auth, bound, registry, oauthDb);
+}
+
+/** The `auth.mode: jwt` verifier over every key source `auth` configures, for the audiences in `bound`.
+ *  Null in another mode, or without a key source. */
+function verifierFor(
+  auth: ServerConfig["auth"],
+  bound: Pick<TokenVerifierOptions, "audience" | "asAudiences">,
+  registry: AuthRegistry | undefined,
+  oauthDb: Database | undefined,
+): TokenVerifier | null {
+  if (auth.mode !== "jwt") return null;
+  const jwks =
+    auth.jwks ??
+    (auth.jwksFile
+      ? (JSON.parse(readFileSync(auth.jwksFile, "utf8")) as Record<string, unknown>)
+      : undefined);
   // A remote key set (`jwksUri`) is a key source on its own: leaving it out returned no verifier for
   // a config whose only key source is the URL, which the edge then reported as "no verifier".
   if (!(auth.jwtSecret || jwks || auth.jwksUri || registry)) return null;
-  const verifier = createTokenVerifier({
+  return createTokenVerifier({
+    ...bound,
     secret: auth.jwtSecret,
     jwks,
     jwksUri: auth.jwksUri,
     algorithms: auth.algorithms,
     maxAgeSeconds: auth.tokenTtlSeconds,
-    audience,
     issuer: auth.issuer,
     registry,
     pendingRevocation: oauthDb
@@ -93,10 +121,10 @@ export function buildJwtVerifier(
       : undefined,
     requireJti: auth.requireJti,
     // A token signed by an `as`-purpose registry key is verified only when the bundled authorization
-    // server is enabled: its issuer comes from `auth.as`, the audience from `auth.resource`. With the
-    // AS off, no `as` key's token verifies (`misconfigured`), whatever the registry holds.
+    // server is enabled: its issuer comes from `auth.as`, the audience from `bound`, else from
+    // `auth.resource`. With the AS off, no `as` key's token verifies (`misconfigured`), whatever the
+    // registry holds.
     asIssuer: enabledAs(auth)?.issuer,
     resource: auth.resource,
   });
-  return refusingBoardTokens(verifier, auth.resource, audience);
 }

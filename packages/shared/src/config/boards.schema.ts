@@ -85,10 +85,24 @@ interface BoardsContext {
   personas?: Record<string, { agent?: string }>;
 }
 
+/** The hosts the board package takes an http address on. */
+const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/** Whether a board can have its addresses on the origin of `resource`. */
+function hasBoardOrigin(resource: string): boolean {
+  try {
+    const { protocol, hostname } = new URL(resource);
+    return protocol === "https:" || (protocol === "http:" && LOOPBACK.has(hostname));
+  } catch {
+    // No URL at all: `auth.resource`'s own check has said so.
+    return true;
+  }
+}
+
 /**
- * Cross-section checks for `boards`: board tokens are audience-bound to `{auth.resource}/boards`
- * and verified as `/mcp` tokens are, so boards need `auth.mode: jwt` with `auth.resource`; each
- * board names a configured vault; ids are unique.
+ * Cross-section checks for `boards`: board tokens are bound to the board's addresses on the origin
+ * of `auth.resource` and verified as `/mcp` tokens are, so boards need `auth.mode: jwt` with
+ * `auth.resource`, on an origin a board can have; each board names a configured vault; ids are unique.
  */
 export function refineBoards(cfg: BoardsContext, ctx: z.RefinementCtx): void {
   if (cfg.boards === undefined) return;
@@ -96,7 +110,14 @@ export function refineBoards(cfg: BoardsContext, ctx: z.RefinementCtx): void {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
       path: ["boards"],
-      message: `boards need auth.mode "jwt" with auth.resource set: board tokens are bound to {auth.resource}/boards and checked by this server's own verifier. auth.mode is "${cfg.auth.mode}"${cfg.auth.resource === undefined ? " and auth.resource is not set" : ""}.`,
+      message: `boards need auth.mode "jwt" with auth.resource set: board tokens are bound to a board's address, {origin of auth.resource}/boards/{id}, and checked by this server's own verifier. auth.mode is "${cfg.auth.mode}"${cfg.auth.resource === undefined ? " and auth.resource is not set" : ""}.`,
+    });
+  }
+  if (cfg.auth.resource !== undefined && !hasBoardOrigin(cfg.auth.resource)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["auth", "resource"],
+      message: `boards need auth.resource to be an https URL, or an http URL on localhost, 127.0.0.1 or [::1]: the boards' addresses are on its origin. It is "${cfg.auth.resource}".`,
     });
   }
   const vaults = new Set(cfg.vaults.map((v) => v.id));

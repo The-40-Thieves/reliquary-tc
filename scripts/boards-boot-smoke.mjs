@@ -96,8 +96,9 @@ async function problem() {
     if (Date.now() >= deadline) return `nothing answered on ${origin} within ${START_LIMIT_MS} ms`;
     await new Promise((wait) => setTimeout(wait, 250));
   }
-  const mcp = await fetch(`${origin}/boards/mcp`, { method: "POST", body: "{}" });
-  return mcp.status === 401 ? undefined : `/boards/mcp without a token answered ${mcp.status}`;
+  const path = `/boards/${BOARD}/mcp`;
+  const mcp = await fetch(`${origin}${path}`, { method: "POST", body: "{}" });
+  return mcp.status === 401 ? undefined : `${path} without a token answered ${mcp.status}`;
 }
 
 const found = await problem();

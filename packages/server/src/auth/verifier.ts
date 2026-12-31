@@ -13,6 +13,7 @@ import {
 } from "./jwt";
 import { boundedJwksFetch } from "./oidc-discovery";
 import type { AuthRegistry } from "./registry";
+import { allowedResources } from "./resource-set";
 import { importVerificationKey } from "./signing-keys";
 
 /** Result of verifying a bearer token: caller identity + granted scopes. */
@@ -104,11 +105,22 @@ export interface TokenVerifierOptions {
    *  apart from `issuer` above, which binds hand-minted (`mint`) tokens only. Absent -> every `as`
    *  token is refused `misconfigured`. */
   asIssuer?: string;
-  /** `auth.resource`: the audience a token signed by an `as` key must carry, exactly. Distinct from
-   *  `audience` (which an operator may override for hand-minted tokens). Absent -> every `as`
-   *  token is refused `misconfigured`. */
+  /** `auth.resource`, from which `asAudiences` comes unless it is given. */
   resource?: string;
+  /** The audiences a token signed by an `as` key may carry, exactly one of them. Distinct from
+   *  `audience` (which an operator may override for hand-minted tokens). Default: `resource` and its
+   *  profile URLs (`allowedResources`). With neither, every `as` token is refused `misconfigured`. */
+  asAudiences?: readonly string[];
   pendingRevocation?: (jti: string) => boolean;
+}
+
+/** The protected header. jose throws a plain TypeError for text that is no JWT: a bad token. */
+function headerOf(token: string): ReturnType<typeof decodeProtectedHeader> {
+  try {
+    return decodeProtectedHeader(token);
+  } catch {
+    throw new AuthRejection("malformed");
+  }
 }
 
 /**
@@ -146,9 +158,11 @@ export function createTokenVerifier(o: TokenVerifierOptions): TokenVerifier {
         });
   const registry = o.registry;
   const revocation = revocationOptsFor(registry, o.requireJti);
+  const asAudiences =
+    o.asAudiences ?? (o.resource === undefined ? undefined : allowedResources(o.resource));
   return {
     verify: async (token) => {
-      const header = decodeProtectedHeader(token);
+      const header = headerOf(token);
       if (header.alg === "HS256") {
         // One allowlist for every path: `auth.algorithms` that leaves HS256 out refuses it here too,
         // before any key lookup, whichever key (config secret, registry) would have verified it.
@@ -157,7 +171,8 @@ export function createTokenVerifier(o: TokenVerifierOptions): TokenVerifier {
         }
         // With a registry the key comes from it (config secret included, while the `config` key is
         // live); without one the configured secret is the only key there is.
-        if (!o.secret && !registry) throw new Error("HS256 token but no jwtSecret configured");
+        // Nothing here ever verified such a token, so it is a bad one, not a check that failed.
+        if (!o.secret && !registry) throw new AuthRejection("malformed");
         return verifyJwt(
           token,
           registry ? (h) => registry.verificationKey(h.kid) : (o.secret as string),
@@ -188,14 +203,14 @@ export function createTokenVerifier(o: TokenVerifierOptions): TokenVerifier {
         // code does not know is refused rather than defaulted to the looser set.
         switch (material.purpose) {
           case "as":
-            if (o.asIssuer === undefined || o.resource === undefined) {
+            if (o.asIssuer === undefined || asAudiences === undefined) {
               throw new AuthRejection("misconfigured");
             }
             return verifyAsToken(
               token,
               key,
               material.alg,
-              { issuer: o.asIssuer, resource: o.resource, maxAgeSeconds: o.maxAgeSeconds },
+              { issuer: o.asIssuer, audiences: asAudiences, maxAgeSeconds: o.maxAgeSeconds },
               {
                 ...revocation,
                 isRevoked: (jti) =>
@@ -223,7 +238,8 @@ export function createTokenVerifier(o: TokenVerifierOptions): TokenVerifier {
           issuer: o.issuer,
         });
       }
-      if (!o.jwks) throw new Error(`${String(header.alg)} token but no JWKS configured`);
+      // As above: no key set, so no token of this algorithm is good here.
+      if (!o.jwks) throw new AuthRejection("malformed");
       return verifyJwtJwks(token, o.jwks, {
         ...revocation,
         maxAgeSeconds: o.maxAgeSeconds,

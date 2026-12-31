@@ -2,10 +2,7 @@
 // exchanges, refreshes and revokes for both, and only while the board is configured.
 import { decodeJwt } from "jose";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { FolderAcl } from "../src/acl";
 import { boardResources } from "../src/auth/resource-set";
-import { ToolRegistry } from "../src/mcp/registry";
-import { createHttpApp } from "../src/transports/http";
 import {
   authorize,
   CLIENT_ID,
@@ -23,10 +20,8 @@ import {
   tokenFields,
 } from "./as-flow-harness";
 import { ISSUER, Jar, SECRET } from "./as-operator-harness";
-import { openMemoryDb } from "./helpers";
+import { appWith, BOARD, OTHER } from "./boards-harness";
 
-const BOARD = "01J0000000000000000000000A";
-const OTHER = "01J0000000000000000000000B";
 const { home, mcp } = boardResources(RESOURCE, BOARD);
 
 let flow: Flow;
@@ -101,19 +96,8 @@ describe.each([
 it("the HTTP app issues for the boards it is given, and for none without them", async () => {
   /** Where authorize sends a request for the board's home: on to sign in, or back with an error. */
   const asked = async (boards?: { ids: string[]; fetch: () => Promise<null> }) => {
-    const { app, close } = createHttpApp({
-      name: "reliquary-tc",
-      version: "t",
-      registry: new ToolRegistry({ rootResolver: () => undefined }),
-      auth: flow.auth,
-      db: openMemoryDb(),
-      oauthDb: flow.db,
-      authRegistry: flow.registry,
-      vaultId: "v1",
-      acl: new FolderAcl({ readOnly: false, defaultScopes: [], rules: [] }),
-      enableDnsRebindingProtection: false,
-      boards,
-    });
+    const stores = { registry: flow.registry, oauthDb: flow.db };
+    const { app, close } = appWith(flow.auth, boards, stores);
     const { challenge } = pkce();
     const res = await authorize({ ...flow, app }, new Jar(), challenge, { resource: home });
     await close();
