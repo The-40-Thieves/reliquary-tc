@@ -7,11 +7,11 @@
 // next identical retry consumes the decision: it commits when approved and is refused when denied.
 // A decision answers one retry and expires after 24 hours; after either, the envelope is held again.
 //
-// What is held is bounded: a sender has at most MAX_OPEN_HOLDS writes waiting on a board, of at most
-// MAX_HELD_BYTES each, and an undecided hold is dropped after 30 days. A write past a limit is
-// refused, not held, and the server log says why: the board answers the sender `approval_denied`, as
-// for a write a human denied. Every decision is also recorded in board_decisions, which outlives
-// the hold.
+// What is held is bounded: a sender has at most MAX_OPEN_HOLDS writes waiting on a board, for a
+// decision or for the retry that uses it, of at most MAX_HELD_BYTES each, and an undecided hold is
+// dropped after 30 days. A write past a limit is refused, not held, and the server log says why: the
+// board answers the sender `approval_denied`, as for a write a human denied. Every decision is also
+// recorded in board_decisions, which outlives the hold.
 //
 // The agent cannot decide: nothing here reachable by a board write writes a decision. The reference
 // is H(stored envelope) (caravanserai spec section 3), so an approval covers exactly the bytes the
@@ -20,6 +20,7 @@ import { createHash } from "node:crypto";
 import type { AuditEvent } from "../audit";
 import { inWriteTransaction } from "../db/txn";
 import type { Database } from "../db/types";
+import { encodeGitDiagnostic } from "../git-sync/diagnostics";
 import { canonicalJson } from "../hash";
 
 /** The approval gate's answer, in the shape the board host's policy returns. `reason` is set when a
@@ -46,7 +47,7 @@ export interface BoardHold {
   decidedBy: string | null;
   consumedAt: number | null;
   /** The held envelope's RFC 8785 bytes, which hash to `ref`. Null only on a row held before the
-   *  column existed and not retried since. */
+   *  column existed and not retried since, or larger than MAX_HELD_BYTES. */
   envelope: string | null;
 }
 
@@ -75,10 +76,14 @@ export interface BoardDecisionRecord {
 export const BOARD_DECISION_TTL_MS = 24 * 60 * 60 * 1000;
 /** How long an undecided hold waits, and a decided one is kept. */
 export const BOARD_HOLD_TTL_MS = 30 * 24 * 60 * 60 * 1000;
-/** Open holds one sender may have on one board. */
+/** Holds one sender may have on one board, until a retry uses their decision. */
 export const MAX_OPEN_HOLDS = 50;
 /** The largest envelope that is held, in bytes of its RFC 8785 form. */
 export const MAX_HELD_BYTES = 64 * 1024;
+/** How long a log line about a refused write is not repeated. */
+const LOG_REPEAT_MS = 60 * 60 * 1000;
+/** Different log lines about refused writes in that time. */
+const MAX_LOG_LINES = 100;
 const REF = /^sha256:[0-9a-f]{64}$/;
 
 const COLUMNS = `ref, board, sender, message_id AS messageId, kind, held_at AS heldAt,
@@ -114,36 +119,56 @@ function liveDecision(hold: BoardHold, t: number): boolean {
   );
 }
 
-/** The hold `ref` names, unless it is old enough to be dropped. */
-function readHold(db: Database, ref: string, t: number): BoardHold | undefined {
-  return db
-    .prepare(
-      `SELECT ${COLUMNS} FROM board_holds WHERE ref = ? AND COALESCE(decided_at, held_at) > ?`,
-    )
-    .get(ref, t - BOARD_HOLD_TTL_MS) as BoardHold | undefined;
+/** The hold `ref` names. Deletes every expired hold first, so it never returns one. */
+function currentHold(db: Database, ref: string, t: number): BoardHold | undefined {
+  db.prepare("DELETE FROM board_holds WHERE COALESCE(decided_at, held_at) <= ?").run(
+    t - BOARD_HOLD_TTL_MS,
+  );
+  return db.prepare(`SELECT ${COLUMNS} FROM board_holds WHERE ref = ?`).get(ref) as
+    | BoardHold
+    | undefined;
 }
+
+const fitsHold = (bytes: string) => Buffer.byteLength(bytes, "utf8") <= MAX_HELD_BYTES;
 
 /** Why a write cannot be held now, or undefined when it can. */
 function holdRefusal(
   db: Database,
   write: { board: string; sender: string; bytes: string },
-  t: number,
 ): string | undefined {
-  if (Buffer.byteLength(write.bytes, "utf8") > MAX_HELD_BYTES) {
+  if (!fitsHold(write.bytes)) {
     return `a write that waits for a decision may have at most ${MAX_HELD_BYTES} bytes`;
   }
+  // A decided hold counts until its decision is used: unused, it waits for a decision again.
   const { n } = db
-    .prepare(`SELECT COUNT(*) AS n FROM board_holds WHERE board = ? AND sender = ? AND ${OPEN}`)
-    .get(write.board, write.sender, ...openAt(t)) as { n: number };
+    .prepare(
+      "SELECT COUNT(*) AS n FROM board_holds WHERE board = ? AND sender = ? AND consumed_at IS NULL",
+    )
+    .get(write.board, write.sender) as { n: number };
   return n < MAX_OPEN_HOLDS
     ? undefined
-    : `the sender already has ${n} writes on this board waiting for a decision, and the limit is ${MAX_OPEN_HOLDS} writes`;
+    : `the sender has reached the limit of ${MAX_OPEN_HOLDS} writes on this board that wait for a decision or for the retry that uses it`;
+}
+
+/** A value from an envelope as a log line shows it: quoted, on one line, at most 200 characters. */
+const logged = (value: string) => encodeGitDiagnostic(JSON.stringify(value.slice(0, 200)));
+
+/** Passes a line on unless it was passed on in the last hour: a sender can retry a refused write
+ *  at any rate. The number of different lines in an hour is bounded too. */
+function withoutRepeats(warn: (line: string) => void): (line: string, t: number) => void {
+  const written = new Map<string, number>();
+  return (line, t) => {
+    for (const [old, at] of written) if (at <= t - LOG_REPEAT_MS) written.delete(old);
+    if (written.has(line) || written.size >= MAX_LOG_LINES) return;
+    written.set(line, t);
+    warn(line);
+  };
 }
 
 /**
  * The approval gate over `db` (auth.db). `holdKinds(board)` names the kinds that board holds for a
- * human; every other kind is allowed. `warn` takes one line for each write a limit refuses, and
- * defaults to stderr. Synchronous, as the board host requires.
+ * human; every other kind is allowed. `warn` takes a line when a limit refuses a write, the same
+ * line at most once an hour, and defaults to stderr. Synchronous, as the board host requires.
  */
 export function boardApprovalGate(
   db: Database,
@@ -154,7 +179,9 @@ export function boardApprovalGate(
   },
 ): (stored: unknown) => BoardApproval {
   const now = opts.now ?? Date.now;
-  const warn = opts.warn ?? ((line: string) => void process.stderr.write(`[boards] ${line}\n`));
+  const warn = withoutRepeats(
+    opts.warn ?? ((line) => void process.stderr.write(`[boards] ${line}\n`)),
+  );
   return (stored) => {
     const kind = text(stored, "kind");
     const board = text(stored, "board");
@@ -168,7 +195,7 @@ export function boardApprovalGate(
       // Read the clock once the write lock is held: a wait for it must not stretch a decision's
       // 24 hours.
       const t = now();
-      const hold = readHold(db, ref, t);
+      const hold = currentHold(db, ref, t);
       if (hold?.decision != null && liveDecision(hold, t)) {
         db.prepare("UPDATE board_holds SET consumed_at = ? WHERE ref = ?").run(t, ref);
         db.prepare(
@@ -176,28 +203,18 @@ export function boardApprovalGate(
         ).run(t, ref, hold.decidedAt);
         return { approval: hold.decision };
       }
-      if (hold?.decision === null) {
-        if (hold.envelope === null) {
+      if (hold?.consumedAt === null) {
+        // Already open: undecided, or its decision expired unused. It keeps its place in the list.
+        if (hold.envelope === null && fitsHold(bytes)) {
           // Held before the envelope column existed: the same ref, so the same bytes.
           db.prepare("UPDATE board_holds SET envelope = ? WHERE ref = ?").run(bytes, ref);
         }
         return { approval: "hold", ref };
       }
-      if (hold?.consumedAt === null) {
-        // The decision expired unused, so the hold is already open and counted: no limit applies.
-        db.prepare(
-          `UPDATE board_holds SET held_at = ?, decision = NULL, decided_at = NULL,
-             decided_by = NULL, envelope = ? WHERE ref = ?`,
-        ).run(t, bytes, ref);
-        return { approval: "hold", ref };
-      }
       // A new hold, or one whose decision was used and that waits for a new one.
-      const reason = holdRefusal(db, { board, sender, bytes }, t);
+      const reason = holdRefusal(db, { board, sender, bytes });
       if (reason !== undefined) return { approval: "deny", reason };
-      db.prepare("DELETE FROM board_holds WHERE ref = ? OR COALESCE(decided_at, held_at) <= ?").run(
-        ref,
-        t - BOARD_HOLD_TTL_MS,
-      );
+      db.prepare("DELETE FROM board_holds WHERE ref = ?").run(ref);
       db.prepare(
         `INSERT INTO board_holds (ref, board, sender, message_id, kind, held_at, envelope)
          VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -205,7 +222,10 @@ export function boardApprovalGate(
       return { approval: "hold", ref };
     });
     if (answer.approval === "deny" && answer.reason !== undefined) {
-      warn(`refused a ${kind} write from ${sender} on board ${board}: ${answer.reason}`);
+      warn(
+        `refused a ${logged(kind)} write from ${logged(sender)} on board ${logged(board)}: ${answer.reason}. The same refusal is logged at most once an hour`,
+        now(),
+      );
     }
     return answer;
   };
@@ -214,6 +234,7 @@ export function boardApprovalGate(
 /**
  * Decide a held write, and record the decision. Refuses a reference that names no hold, or a hold
  * whose decision still answers the next retry. A decision that was used or expired can be replaced.
+ * Deciding a used hold again makes it wait again, also when its sender is at MAX_OPEN_HOLDS.
  */
 export function decideBoardHold(
   db: Database,
@@ -226,7 +247,7 @@ export function decideBoardHold(
   return inWriteTransaction(db, "board_approval", () => {
     // As in the gate: the clock is read once the write lock is held.
     const t = now();
-    const hold = readHold(db, ref, t);
+    const hold = currentHold(db, ref, t);
     if (hold === undefined) throw new Error(`no held board write has reference ${ref}`);
     if (liveDecision(hold, t)) {
       throw new Error(`held board write ${ref} is already decided (${hold.decision})`);

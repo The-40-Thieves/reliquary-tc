@@ -3,7 +3,7 @@
 // note review pages; the envelope is shown exactly, every string made visible (controls and
 // invisible characters as escapes), so the operator sees the bytes the approval covers.
 import { escapeHtml } from "./as-pages";
-import type { BoardHold, BoardHoldCount } from "./board-approvals";
+import { type BoardHold, type BoardHoldCount, MAX_HELD_BYTES } from "./board-approvals";
 import { visibleText } from "./review-inert-text";
 import { utcTimeTag } from "./review-outcome";
 import { type DecisionPageBinding, renderDecisionPanel } from "./review-page";
@@ -64,7 +64,7 @@ ${links.length ? `<nav aria-label="Pages"><ul>${links.join("")}</ul></nav>` : ""
 /** The envelope as indented JSON, each line made visible. */
 function envelopeText(hold: BoardHold): string {
   if (hold.envelope === null)
-    return "<p>The envelope is not stored for this hold yet. It is stored when the sender retries.</p>";
+    return `<p>The envelope is not stored for this hold. It is stored when the sender retries, if it has at most ${MAX_HELD_BYTES} bytes.</p>`;
   const pretty = JSON.stringify(JSON.parse(hold.envelope), null, 2);
   return `<pre dir="ltr">${pretty.split("\n").map(visibleText).join("\n")}</pre>`;
 }

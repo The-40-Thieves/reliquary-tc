@@ -172,6 +172,19 @@ describe("/oauth/review/board", () => {
     expect(seen).toEqual(listBoardHolds(f.holds).map((h) => h.ref));
   });
 
+  it("limits an operator's list requests in total, whatever page they ask for", async () => {
+    const f = await composition();
+    const statuses: number[] = [];
+    for (let i = 0; i < 25; i++) {
+      const after = `${i}.${"0".repeat(64)}`;
+      const res = await f.app.request(`${f.rp.origin}/oauth/review/board?after=${after}`, {
+        headers: f.browser,
+      });
+      statuses.push(res.status);
+    }
+    expect(statuses).toEqual([...Array.from({ length: 24 }, () => 200), 429]);
+  });
+
   it("refuses an agent's bearer token: no session, 404, nothing decided", async () => {
     const f = await composition();
     const html = await present(f);

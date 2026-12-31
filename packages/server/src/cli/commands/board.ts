@@ -31,13 +31,18 @@ import { auditAuthEvent } from "./auth-audit";
 
 const iso = (t: number | null) => (t === null ? "-" : new Date(t).toISOString());
 
-/** The system account that runs the command: the operator, as far as the command can know. */
+/** The system account that runs the command: the operator, as far as the command can know. The user
+ *  id is what tells accounts apart: one with no passwd entry has no name, and Bun reads the name from
+ *  the environment. Windows has no user id. */
 function systemAccount(): string {
+  let name = "unknown";
   try {
-    return userInfo().username;
+    name = userInfo().username;
   } catch {
-    return "unknown"; // a container user with no passwd entry
+    // no passwd entry
   }
+  const uid = process.geteuid?.();
+  return uid === undefined ? name : `${name} (uid ${uid})`;
 }
 
 function stateOf(h: BoardHold, now: number): string {

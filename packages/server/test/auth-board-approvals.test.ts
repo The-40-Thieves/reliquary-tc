@@ -126,9 +126,7 @@ describe("boardApprovalGate", () => {
     decideBoardHold(f.db, ref, "allow", { by: "cli", how: "cli", now: () => T0 });
     f.clock.t = T0 + DAY + 1;
     expect(f.gate(envelope())).toEqual({ approval: "hold", ref });
-    expect(listBoardHolds(f.db).map((h) => [h.ref, h.decision, h.heldAt])).toEqual([
-      [ref, null, T0 + DAY + 1],
-    ]);
+    expect(listBoardHolds(f.db, { now: f.clock.t }).map((h) => h.ref)).toEqual([ref]);
   });
 
   it("stores the held envelope's canonical bytes, which hash to its reference", () => {
@@ -266,8 +264,10 @@ describe("limits on held writes", () => {
     expect(listBoardHolds(f.db, { all: true })).toHaveLength(MAX_OPEN_HOLDS);
     // A write already held keeps its hold.
     expect(f.gate(envelope({ message_id: "fill-0" }))).toEqual({ approval: "hold", ref: first });
-    // A decision makes room.
+    // A decided write keeps its place until a retry uses the decision: unused, it waits again.
     decideBoardHold(f.db, first, "deny", { by: "cli", how: "cli", now: () => f.clock.t });
+    expect(f.gate(next)).toMatchObject({ approval: "deny" });
+    expect(f.gate(envelope({ message_id: "fill-0" }))).toEqual({ approval: "deny" });
     expect(f.gate(next)).toMatchObject({ approval: "hold" });
   });
 
@@ -288,34 +288,55 @@ describe("limits on held writes", () => {
     const f = fixture();
     const { ref } = f.gate(envelope()) as { ref: string };
     decideBoardHold(f.db, ref, "allow", { by: "cli", how: "cli", now: () => T0 });
-    fill(f, MAX_OPEN_HOLDS);
+    fill(f, MAX_OPEN_HOLDS - 1);
     // The decision still answers its one retry.
     expect(f.gate(envelope())).toEqual({ approval: "allow" });
+    expect(f.gate(envelope({ message_id: "last" }))).toMatchObject({ approval: "hold" });
     expect(f.gate(envelope())).toMatchObject({ approval: "deny" });
     // The refused retry removed nothing.
     expect(listBoardHolds(f.db, { all: true })).toHaveLength(MAX_OPEN_HOLDS + 1);
   });
 
-  it("keeps a hold whose decision expired unused, also when the sender is at the limit", () => {
+  it("keeps a hold whose decision expired unused, and never has more than the limit waiting", () => {
     const f = fixture();
     const { ref } = f.gate(envelope()) as { ref: string };
     decideBoardHold(f.db, ref, "allow", { by: "cli", how: "cli", now: () => T0 });
-    fill(f, MAX_OPEN_HOLDS);
+    fill(f, MAX_OPEN_HOLDS - 1);
+    expect(f.gate(envelope({ message_id: "over" }))).toMatchObject({ approval: "deny" });
     f.clock.t = T0 + DAY + 1;
-    expect(countBoardHolds(f.db, f.clock.t)[0]?.held).toBe(MAX_OPEN_HOLDS + 1);
+    expect(countBoardHolds(f.db, f.clock.t)[0]?.held).toBe(MAX_OPEN_HOLDS);
     expect(f.gate(envelope())).toEqual({ approval: "hold", ref });
-    expect(countBoardHolds(f.db, f.clock.t)[0]?.held).toBe(MAX_OPEN_HOLDS + 1);
-    expect(openBoardHold(f.db, ref, f.clock.t)).toMatchObject({
-      heldAt: f.clock.t,
-      decision: null,
-      decidedAt: null,
-      decidedBy: null,
-    });
+    expect(countBoardHolds(f.db, f.clock.t)[0]?.held).toBe(MAX_OPEN_HOLDS);
     decideBoardHold(f.db, ref, "allow", { by: "cli", how: "cli", now: () => f.clock.t });
     expect(f.gate(envelope())).toEqual({ approval: "allow" });
   });
 
-  it("writes one log line for each write a limit refuses, and none for a denied one", () => {
+  it("does not move a hold in the list when it is sent again after its decision expired", () => {
+    const f = fixture();
+    const [first, second] = fill(f, 2) as [string, string];
+    decideBoardHold(f.db, first, "allow", { by: "cli", how: "cli", now: () => f.clock.t });
+    f.clock.t += DAY + 1;
+    const listed = () => listBoardHolds(f.db, { now: f.clock.t }).map((h) => h.ref);
+    expect(listed()).toEqual([first, second]);
+    expect(f.gate(envelope({ message_id: "fill-0" }))).toEqual({ approval: "hold", ref: first });
+    expect(listed()).toEqual([first, second]);
+  });
+
+  it("keeps a hold decidable when its decision expires after the write's own 30 days", () => {
+    const f = fixture();
+    const { ref } = f.gate(envelope()) as { ref: string };
+    decideBoardHold(f.db, ref, "allow", { by: "cli", how: "cli", now: () => T0 + 29.5 * DAY });
+    f.clock.t = T0 + 31 * DAY;
+    expect(f.gate(envelope())).toEqual({ approval: "hold", ref });
+    // The same hold, not a new one with the same reference.
+    expect(openBoardHold(f.db, ref, f.clock.t)).toMatchObject({ ref, heldAt: T0 });
+  });
+
+  const about = (sender: string) => `"card.complete" write from "${sender}" on board "${BOARD}"`;
+  const large = (over: Record<string, unknown> = {}) =>
+    envelope({ payload: { note: "x".repeat(MAX_HELD_BYTES) }, ...over });
+
+  it("logs a write a limit refuses, and not a denied one", () => {
     const f = fixture();
     const [first] = fill(f, MAX_OPEN_HOLDS) as [string];
     decideBoardHold(f.db, first, "deny", { by: "cli", how: "cli", now: () => f.clock.t });
@@ -323,12 +344,83 @@ describe("limits on held writes", () => {
     fill(f, 1, { message_id: "last" });
     expect(f.warnings).toEqual([]);
     f.gate(envelope({ message_id: "over" }));
-    f.gate(envelope({ sender: "carol", payload: { note: "x".repeat(MAX_HELD_BYTES) } }));
-    const from = (sender: string) => `card.complete write from ${sender} on board ${BOARD}`;
+    f.gate(large({ sender: "carol" }));
     expect(f.warnings).toEqual([
-      expect.stringMatching(new RegExp(`${from("alice")}.*${MAX_OPEN_HOLDS} writes`)),
-      expect.stringMatching(new RegExp(`${from("carol")}.*${MAX_HELD_BYTES} bytes`)),
+      expect.stringContaining(about("alice")),
+      expect.stringContaining(about("carol")),
     ]);
+    expect(f.warnings[0]).toContain(`${MAX_OPEN_HOLDS} writes`);
+    expect(f.warnings[1]).toContain(`${MAX_HELD_BYTES} bytes`);
+  });
+
+  it("logs the same refusal at most once an hour", () => {
+    const f = fixture();
+    for (let i = 0; i < 5; i++) f.gate(large({ message_id: `m${i}` }));
+    expect(f.warnings).toHaveLength(1);
+    f.gate(large({ sender: "carol" }));
+    expect(f.warnings).toHaveLength(2);
+    f.clock.t += 60 * 60 * 1000;
+    f.gate(large());
+    f.gate(large());
+    expect(f.warnings).toHaveLength(3);
+  });
+
+  it("logs a bounded number of different refusals in an hour", () => {
+    const f = fixture();
+    for (let i = 0; i < 150; i++) f.gate(large({ sender: `s${i}` }));
+    expect(f.warnings).toHaveLength(100);
+    f.clock.t += 60 * 60 * 1000;
+    f.gate(large({ sender: "s149" }));
+    expect(f.warnings).toHaveLength(101);
+  });
+
+  it("logs a refusal as one short line, whatever the envelope's values contain", () => {
+    const f = fixture();
+    f.gate(large({ sender: 'a"\n[boards] b\u0085\u2028\u202e', board: "b".repeat(5000) }));
+    expect(f.warnings).toHaveLength(1);
+    expect(f.warnings[0]).toContain('from "a\\"\\n[boards] b\\u0085\\u2028\\u202e" on board');
+    expect(f.warnings[0]).not.toMatch(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u);
+    expect(f.warnings[0]?.length).toBeLessThan(600);
+  });
+
+  it("deletes expired holds whenever the gate or a decision runs, not only for a new hold", () => {
+    const f = fixture();
+    const recorded = () => listBoardHolds(f.db, { all: true }).map((h) => h.ref);
+    const { ref: old } = f.gate(envelope({ message_id: "old" })) as { ref: string };
+    f.clock.t = T0 + 20 * DAY;
+    const { ref: kept } = f.gate(envelope()) as { ref: string };
+    f.clock.t = T0 + 30 * DAY;
+    expect(recorded()).toEqual([old, kept]);
+    expect(f.gate(envelope())).toEqual({ approval: "hold", ref: kept }); // a retry
+    expect(recorded()).toEqual([kept]);
+    f.clock.t = T0 + 50 * DAY;
+    expect(f.gate(large())).toMatchObject({ approval: "deny" }); // a refusal
+    expect(recorded()).toEqual([]);
+
+    const { ref: older } = f.gate(envelope()) as { ref: string };
+    f.clock.t += DAY;
+    const { ref: newer } = f.gate(envelope({ message_id: "m2" })) as { ref: string };
+    f.clock.t += 29 * DAY;
+    expect(recorded()).toEqual([older, newer]);
+    decideBoardHold(f.db, newer, "deny", { by: "cli", how: "cli", now: () => f.clock.t });
+    expect(recorded()).toEqual([newer]);
+  });
+
+  it("stores the missing envelope of an older hold on a retry only up to the size limit", () => {
+    const f = fixture();
+    const add = f.db.prepare(
+      `INSERT INTO board_holds (ref, board, sender, message_id, kind, held_at)
+       VALUES (?, ?, 'alice', 'm1', 'card.complete', ?)`,
+    );
+    for (const [stored, bytes] of [
+      [envelope(), canonicalJson(envelope())],
+      [large(), null],
+    ] as const) {
+      const ref = boardEnvelopeRef(stored);
+      add.run(ref, BOARD, T0);
+      expect(f.gate(stored)).toEqual({ approval: "hold", ref });
+      expect(openBoardHold(f.db, ref, T0)?.envelope).toBe(bytes);
+    }
   });
 
   it("makes room when undecided holds expire", () => {

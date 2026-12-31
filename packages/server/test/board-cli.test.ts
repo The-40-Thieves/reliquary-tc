@@ -10,6 +10,12 @@ import { openDatabase } from "../src/db/open";
 import { provisionAuthDb } from "../src/db/provision";
 import { makeTempDir, rmTemp } from "./tmp";
 
+// The account that runs the tests may have no name, so the lookup is always replaced.
+vi.mock("node:os", async (original) => ({
+  ...(await original<typeof import("node:os")>()),
+  userInfo: vi.fn(() => ({ username: "operator" })),
+}));
+
 const dirs: string[] = [];
 afterAll(() => {
   for (const d of dirs.splice(0)) rmTemp(d);
@@ -140,10 +146,10 @@ describe("reliquary-tc board", () => {
     });
     await board({ kind: "board", sub: "deny", ref, configPath: d.configPath });
 
-    const who = userInfo().username;
+    const who = expect.stringMatching(/^operator( \(uid \d+\))?$/);
     const listed = await decisions(d.configPath);
     expect(listed).toContain(`${ref}\n  board ${envelope.board}  card.complete from alice`);
-    expect(listed).toContain(`by ${who} (cli)`);
+    expect(listed).toMatch(/ by operator( \(uid \d+\))? \(cli\), /);
     expect(listed).toMatch(/, used \d{4}-/);
     expect(JSON.parse(await decisions(d.configPath, { json: true }))).toMatchObject([
       { ref, board: envelope.board, decision: "allow", by: who, how: "cli" },
@@ -171,6 +177,34 @@ describe("reliquary-tc board", () => {
     } finally {
       cache.close?.();
     }
+  });
+
+  it("records the user id with the account name, also when the account has no name", async () => {
+    const d = deployment();
+    const geteuid = Object.getOwnPropertyDescriptor(process, "geteuid");
+    const asAccount = async (uid: number, message_id: string) => {
+      Object.defineProperty(process, "geteuid", { configurable: true, value: () => uid });
+      const stored = { ...envelope, message_id };
+      await withGate(d.cacheDir, (gate) => gate(stored));
+      const ref = boardEnvelopeRef(stored);
+      await board({ kind: "board", sub: "deny", ref, configPath: d.configPath });
+    };
+    try {
+      await asAccount(1000, "m1");
+      vi.mocked(userInfo).mockImplementation(() => {
+        throw new Error("uv_os_get_passwd returned ENOENT");
+      });
+      await asAccount(1001, "m2");
+      await asAccount(1002, "m3");
+    } finally {
+      vi.mocked(userInfo).mockReset();
+      if (geteuid) Object.defineProperty(process, "geteuid", geteuid);
+      else Reflect.deleteProperty(process, "geteuid");
+    }
+    const by = (JSON.parse(await decisions(d.configPath, { json: true })) as { by: string }[]).map(
+      (row) => row.by,
+    );
+    expect(by).toEqual(["operator (uid 1000)", "unknown (uid 1001)", "unknown (uid 1002)"]);
   });
 
   it("shows how many writes wait from each sender", async () => {
