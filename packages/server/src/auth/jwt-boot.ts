@@ -35,7 +35,9 @@ function refusingBoardTokens(
 ): TokenVerifier {
   if (resource === undefined) return verifier;
   const ofBoard = (a: string) => namesABoard(resource, a);
-  const own = vaultAudiences(resource, audience, boards);
+  // The names of `resource` stay this endpoint's next to an explicit `auth.audience`: the bundled
+  // authorization server binds its tokens to them, whatever that setting says.
+  const own = [audience, undefined].flatMap((a) => vaultAudiences(resource, a, boards));
   return {
     verify: async (token) => {
       const verified = await verifier.verify(token);

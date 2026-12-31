@@ -2,6 +2,7 @@
 // exchanges, refreshes and revokes for both, and only while the board is configured.
 import { decodeJwt } from "jose";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { buildJwtVerifier } from "../src/auth/jwt-boot";
 import { boardResources } from "../src/auth/resource-set";
 import {
   authorize,
@@ -49,6 +50,20 @@ describe.each([
       refreshFields(second.body.refresh_token as string, { resource }),
     );
     expect([third.res.status, audOf(third.body.access_token)]).toEqual([200, resource]);
+  });
+
+  it.each([
+    ["with another board", [OTHER]],
+    ["without boards", []],
+  ])("is a vault endpoint's own when that is its auth.resource, %s", async (_with, boards) => {
+    const { access } = await issue(flow, { resource });
+    // auth.audience is for other tokens: it does not replace the resource these are bound to.
+    for (const audience of [undefined, "reliquary", ["reliquary", RESOURCE]]) {
+      const auth = { ...flow.auth, resource, audience };
+      const verifier = buildJwtVerifier(auth, flow.registry, flow.db, boards);
+      const verified = await verifier?.verify(access as string);
+      expect(verified?.asResource, String(audience)).toBe(resource);
+    }
   });
 
   it("is not exchanged or refreshed for another resource", async () => {
