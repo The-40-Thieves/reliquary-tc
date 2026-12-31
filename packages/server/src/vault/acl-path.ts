@@ -14,6 +14,7 @@ import {
   foldPath,
   isDefaultDenied,
 } from "../acl";
+import { isLedgerPlace } from "../ledger/line";
 // GH #994 second security review, M1: `path` here is the caller-controlled (resolved but
 // unscanned) target of the op — memoryDefense has not run yet at this point in dispatch, and for
 // a hard-denied or whitelist-miss path this function is what throws. Sharing the same scanner
@@ -124,6 +125,7 @@ function whitelistDecision(
       matchedGlob: null,
     };
   if (op !== "read") {
+    if (isLedgerPlace(path)) return { allowed: false, deniedBy: `${op}_paths`, matchedGlob: null };
     const immutable = acl.immutableGlobFor(path);
     if (immutable !== null)
       return {
