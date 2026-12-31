@@ -16,6 +16,7 @@ import {
   redirectKey,
   redirectUriAllowed,
   scopesCovered,
+  splitScope,
 } from "./as-clients";
 import { noteClientUsed } from "./as-dcr";
 import {
@@ -273,8 +274,9 @@ export function mountAuthorizeRoutes(app: Hono, auth: AuthConfig, deps?: AsRoute
     if (step.kind === "reauth") return c.redirect(loginFor(handle, true), 303);
     if (step.kind === "remembered") {
       // A GET is reachable from any site's link with the Lax session cookie attached, so outside
-      // `silent` it only renders a page whose token-bound POST does the issuing.
-      if (rememberedMode(pending) === "silent")
+      // `silent` it only renders a page whose token-bound POST does the issuing. `ask` is set where
+      // an approval was sent back to be asked again: that always renders a page.
+      if (rememberedMode(pending) === "silent" && c.req.query("ask") !== "1")
         return issueRemembered(c, handle, pending, session, step.grant);
       allowRedirectTo(c, pending);
       return html(
@@ -381,9 +383,14 @@ export function mountAuthorizeRoutes(app: Hono, auth: AuthConfig, deps?: AsRoute
       discardPending(db, handle, now());
       return deniedTo(c, pending, "access_denied", "this account may not grant those scopes");
     }
+    // The bounds may have been widened while the page was open: approve only what it showed. With
+    // nothing of that left (or no list at all), show what can be granted now instead.
+    const shown = splitScope(form.get("shown") ?? "");
+    const scopes = bounded.scopes.filter((s) => shown.includes(s));
+    if (scopes.length === 0) return c.redirect(`/oauth/consent?request=${handle}&ask=1`, 303);
     // `bounded.vault` is the concrete vault: a vault-bounded account never gets an unbound grant.
     return issue(c, handle, pending, session, {
-      scopes: bounded.scopes,
+      scopes,
       persona,
       vault: bounded.vault,
     });

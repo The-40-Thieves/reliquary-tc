@@ -314,18 +314,34 @@ export interface ConsentPage {
   seen: Seen;
 }
 
+/** The hidden fields that tell what the page stood for (`shown` on the full page, `remembered` on the
+ *  Continue page), as each browser last loaded it for a request. */
+const pageFields = new WeakMap<Jar, Map<string, Record<string, string>>>();
+
 export async function consentPage(flow: Flow, jar: Jar, handle: string): Promise<ConsentPage> {
   const seen = await get(flow, `/oauth/consent?request=${handle}`, jar);
   const request = /name="request" value="([^"]+)"/.exec(seen.text)?.[1] ?? "";
+  const hidden: Record<string, string> = {};
+  for (const [, name = "", value = ""] of seen.text.matchAll(
+    /name="(shown|remembered)" value="([^"]*)"/g,
+  )) {
+    hidden[name] = value;
+  }
+  const pages = pageFields.get(jar) ?? new Map<string, Record<string, string>>();
+  pageFields.set(jar, pages.set(handle, hidden));
   return { csrf: seen.csrf, request, seen };
 }
 
+/** Submit the form as a browser does: with the hidden fields of the page it loaded. */
 export const consentPost = (
   flow: Flow,
   jar: Jar,
   fields: Record<string, string>,
   extra: Parameters<typeof post>[4] = {},
-): Promise<Seen> => post(flow, "/oauth/consent", fields, jar, extra);
+): Promise<Seen> => {
+  const form = { ...pageFields.get(jar)?.get(fields.request ?? ""), ...fields };
+  return post(flow, "/oauth/consent", form, jar, extra);
+};
 
 export function codeOf(location: string | null): string {
   return new URL(location || "https://x.invalid/").searchParams.get("code") ?? "";

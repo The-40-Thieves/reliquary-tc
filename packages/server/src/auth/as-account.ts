@@ -3,7 +3,7 @@
 // blank value is an empty list, which allows nothing). They are read from the
 // row at the moment of every decision (consent approval, a remembered consent, the token exchange), never
 // copied into a grant or a code, so narrowing an account takes effect on everything not yet issued.
-import { grantsScope } from "@the-40-thieves/reliquary-tc-shared";
+import { grantsScope, parseScope } from "@the-40-thieves/reliquary-tc-shared";
 import type { Database } from "../db/types";
 
 export interface AccountBounds {
@@ -58,4 +58,36 @@ export function applyBounds(
   }
   const scopes = narrowScopes(bounds, want.scopes);
   return scopes.length === 0 ? { ok: false, reason: "scopes" } : { ok: true, scopes, vault };
+}
+
+/** `scopes` without each one that another entry covers (`read:notes` beside `read:*`). */
+const widest = (scopes: readonly string[]): string[] =>
+  scopes.filter(
+    (s, i) =>
+      !scopes.some(
+        (other, j) => j !== i && grantsScope([other], s) && (j < i || !grantsScope([s], other)),
+      ),
+  );
+
+/** What two scopes both cover, as a list of at most one: `*:notes` and `read:*` share `read:notes`. */
+function shared(a: string, b: string): string[] {
+  if (grantsScope([b], a)) return [a];
+  if (grantsScope([a], b)) return [b];
+  const [x, y] = [parseScope(a), parseScope(b)];
+  if (x.family === "*" && y.resource === "*") return [`${y.family}:${x.resource}`];
+  if (y.family === "*" && x.resource === "*") return [`${x.family}:${y.resource}`];
+  return [];
+}
+
+/**
+ * The widest scopes a token of a grant with `scopes` can carry under `bounds`. A sign-in that reuses
+ * the consent, or a refresh that names `scope`, may hold less than the grant row says (`read:notes` of
+ * `read:*`), so every part the grant and the bound share counts, not only the scopes either one lists.
+ */
+export function reachableScopes(
+  { scopes: allowed }: AccountBounds,
+  scopes: readonly string[],
+): string[] {
+  if (allowed === undefined) return widest(scopes);
+  return widest(scopes.flatMap((s) => allowed.flatMap((bound) => shared(s, bound))));
 }

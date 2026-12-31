@@ -663,12 +663,14 @@ The bundled server is off until you enable it. Set these in the config (every ke
   same `invalid_grant`. A refresh token belongs to the server secret that minted it: replacing the secret retires
   every family (the next use of any token is `invalid_grant` and revokes it). Revoking a family or a grant is
   recorded durably before the registry is told, so a busy token registry database cannot leave a revoked family's access tokens
-  live. The account's `scopes_allowed` / `vaults_allowed` are applied again at each refresh.
+  live. The account's `scopes_allowed` / `vaults_allowed` are applied again at each refresh. Approving grants only
+  scopes that the consent page listed and the account still allows: a bound widened while the page is open adds
+  nothing, and when only scopes the page did not list are left, the page is shown again.
   On the host, `reliquary-tc auth as vaults show|set|clear --user <name>` reads and writes `vaults_allowed`
   (`set --vaults <id>[,<id>...]` takes vault ids of the config; `clear` removes the bound). An account limited to
   exactly one vault has every grant approved without a persona bound to that vault. The command revokes and edits no
   grant: it prints what the new bound does to each live grant and needs `--yes` when one would stop, resume or issue for
-  another vault. A grant that stops gets `invalid_grant` at its next code exchange and every refresh and is asked for consent again; a grant that
+  another vault. A grant with a wildcard is judged by every scope inside it. A grant that stops gets `invalid_grant` at its next code exchange and every refresh and is asked for consent again; a grant that
   names no vault issues for the one allowed vault, or is refused while several are allowed. Access tokens already
   issued are not revoked and work until they expire (revoke the grant to end them at once).
   `reliquary-tc auth as scopes show|set|clear --user <name>` does the same for `scopes_allowed`. `set --scopes
