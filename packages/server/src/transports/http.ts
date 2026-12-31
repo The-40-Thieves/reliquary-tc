@@ -9,7 +9,12 @@ import type {
 import { type Context, Hono } from "hono";
 import type { FolderAcl } from "../acl";
 import "../auth/as-issuing";
-import { type AsRouteDeps, mountAsMetadata, mountAsRoutes } from "../auth/as-metadata";
+import {
+  type AsRouteDeps,
+  advertisedBoardScopes,
+  mountAsMetadata,
+  mountAsRoutes,
+} from "../auth/as-metadata";
 import { type AsOperatorDeps, mountAsOperator } from "../auth/as-operator";
 import { captureClientPeer, createClientIpResolver, type ForwardedHeader } from "../auth/client-ip";
 import { familyRevocationSink } from "../auth/family-revocation-telemetry";
@@ -460,9 +465,10 @@ export function createHttpApp(opts: HttpAppOptions): HttpApp {
     // folder rules, which decide the scopes, can be reloaded.
     const { boards } = opts;
     for (const { id, resource, path } of boardMetadataPaths(opts.auth, boards?.ids ?? [])) {
-      app.get(path, (c) =>
-        c.json(buildResourceMetadata(opts.auth, resource, boards?.scopes(id) ?? [])),
-      );
+      app.get(path, (c) => {
+        const scopes = advertisedBoardScopes(opts.auth, boards?.scopes(id) ?? []);
+        return c.json(buildResourceMetadata(opts.auth, resource, scopes));
+      });
     }
   }
 

@@ -8,7 +8,11 @@
 // method; ChatGPT needs `code_challenge_methods_supported: ["S256"]` and RFC 9207 `iss`
 // (`authorization_response_iss_parameter_supported`), and stops sending a `private_key_jwt`
 // assertion on every exchange when that method is simply not advertised.
-import type { PersonasConfig, ServerConfig } from "@the-40-thieves/reliquary-tc-shared";
+import {
+  grantsScope,
+  type PersonasConfig,
+  type ServerConfig,
+} from "@the-40-thieves/reliquary-tc-shared";
 import type { Context, Hono } from "hono";
 import type { Database } from "../db/types";
 import type { CimdSeams } from "./as-cimd";
@@ -122,6 +126,19 @@ export function advertisedScopes(
 ): string[] | undefined {
   if (auth.scopesSupported !== undefined) return auth.scopesSupported;
   return enabledAs(auth) === undefined ? undefined : [...DEFAULT_ADVERTISED_SCOPES];
+}
+
+/** The scopes the metadata of a hosted board lists. Of the `needed` ones, those `auth.scopesSupported`
+ *  covers: the bundled AS drops any other, and a consent with a dropped scope is not remembered. With
+ *  an external authorization server, what the vault endpoint's document lists. */
+export function advertisedBoardScopes(
+  auth: Pick<AuthConfig, "as" | "scopesSupported">,
+  needed: readonly string[],
+): readonly string[] | undefined {
+  if (enabledAs(auth) === undefined) return advertisedScopes(auth);
+  const { scopesSupported } = auth;
+  const listed = scopesSupported ? needed.filter((s) => grantsScope(scopesSupported, s)) : needed;
+  return listed.length > 0 ? listed : undefined;
 }
 
 /**

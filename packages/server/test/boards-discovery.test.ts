@@ -58,10 +58,11 @@ const personasOf = (): Record<string, Persona> => {
 };
 
 /** A server that hosts the boards, over the stores of a flow. The personas can be changed in place. */
-async function serving(o: { silent?: boolean; acl?: FolderAcl } = {}) {
+async function serving(o: { silent?: boolean; acl?: FolderAcl; scopesSupported?: string[] } = {}) {
   const base = await makeFlow({
     vaults: ["v1", "v2"],
     boards: [BOARD, OTHER],
+    ...(o.scopesSupported ? { scopesSupported: o.scopesSupported } : {}),
     ...(o.silent ? { as: { consent: { remembered: "silent" } } } : {}),
   });
   const personas = personasOf();
@@ -142,6 +143,34 @@ describe("the metadata of a board", () => {
     for (const path of [`/boards/${BOARD}`, `/boards/${BOARD}/mcp`]) {
       const doc = await metadataOf(await flow.app.request(`${WELL_KNOWN}${path}`));
       expect(doc.scopes_supported).toEqual(["read:notes", "write:notes", "read:coord"]);
+    }
+  });
+
+  it.each([
+    ["those of a board that it covers", ["read:*", "delete:notes"], ["read:notes", "read:coord"]],
+    ["none when it covers none", ["delete:notes"], undefined],
+  ])("lists of auth.scopesSupported %s", async (_what, scopesSupported, listed) => {
+    const { flow } = await serving({ acl: RULED, scopesSupported });
+    const doc = await metadataOf(await flow.app.request(`${WELL_KNOWN}/boards/${BOARD}/mcp`));
+    expect(doc.scopes_supported).toEqual(listed);
+  });
+
+  it.each([
+    ["lists no scopes of its own", undefined],
+    ["lists the operator's scopes", ["mcp:tools"]],
+  ])("%s for an external authorization server, as /mcp does", async (_what, scopesSupported) => {
+    const { flow } = await serving();
+    const external = {
+      ...flow.auth,
+      as: undefined,
+      jwtSecret: "s".repeat(48),
+      authorizationServers: ["https://idp.test"],
+      ...(scopesSupported ? { scopesSupported } : {}),
+    };
+    const app = boardServer(external, personasOf(), hosted);
+    for (const path of ["/mcp", `/boards/${BOARD}`, `/boards/${BOARD}/mcp`]) {
+      const doc = await metadataOf(await app.request(`${WELL_KNOWN}${path}`));
+      expect([path, doc.scopes_supported]).toEqual([path, scopesSupported]);
     }
   });
 
@@ -294,6 +323,15 @@ describe("a remembered consent", () => {
       expect(seen).toEqual(expected);
     },
   );
+
+  it("holds for a client that asks for what the board's metadata lists", async () => {
+    const { flow } = await serving({ silent: true, scopesSupported: ["read:notes"] });
+    const doc = await metadataOf(await flow.app.request(`${WELL_KNOWN}/boards/${BOARD}/mcp`));
+    const jar = new Jar();
+    const ask = () => toConsent(flow, jar, mcp, doc.scopes_supported.join(" "));
+    await (await ask()).answer({ persona: "writer" });
+    expect(codeOf((await ask()).page.res.headers.get("location"))).not.toBe("");
+  });
 
   /** What takes a persona its role on the board while the consent for it is remembered. */
   const LOSSES: [string, (p: Persona) => void][] = [
