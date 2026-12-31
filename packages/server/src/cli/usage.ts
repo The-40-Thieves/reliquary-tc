@@ -439,6 +439,27 @@ Usage:
   reliquary-tc auth as vaults clear --user <name> [--yes] [--config <path>] [--json]
                                           Remove the bound: the account may be granted any vault again.
                                           Needs --yes under the same rule.
+  reliquary-tc auth as scopes show --user <name> [--config <path>] [--json]
+                                          Show the scopes an account's grants are limited to
+                                          (unbounded, or a list), and whether the list names
+                                          admin:board.
+  reliquary-tc auth as scopes set --user <name> --scopes <scope>[,<scope>...] [--yes] [--config <path>] [--json]
+                                          Limit every grant of an account to these scopes: a full scope
+                                          (read:notes), a whole family (write:*) or *. The list is an
+                                          upper bound and adds no scope to a grant, so naming only one
+                                          scope stops clients that hold others. Prints what the bound
+                                          does to each live grant; none is revoked or edited. A change
+                                          that makes a live grant lose or regain a scope, stop or resume
+                                          needs --yes: without it nothing is changed and the exit code
+                                          is non-zero.
+                                          Deciding held board writes in the browser needs admin:board
+                                          named here; '*,admin:board' allows it and limits no grant.
+                                          The board pages can be used only while the server serves them.
+                                          Access tokens already issued work until they expire.
+  reliquary-tc auth as scopes clear --user <name> [--yes] [--config <path>] [--json]
+                                          Remove the bound: the account's grants are no longer limited,
+                                          and it may no longer decide held board writes. Needs --yes
+                                          under the same rule.
   reliquary-tc elicit [path] --hash <args_hash> [--hash <args_hash> ...] --tool <name>
                         [--vault <id>] [--caller <id>] [--state-fp <fp>] [--json]
                                           Mint a single-use HITL confirmation token bound to the

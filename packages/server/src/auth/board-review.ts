@@ -56,15 +56,16 @@ export interface BoardHoldPage {
   senders: BoardHoldCount[];
 }
 
+/** True when a scope bound lists `admin:board` by name. No bound (unbounded) does not grant it. */
+export const boundAllowsBoardReview = (scopes: readonly string[] | null | undefined): boolean =>
+  scopes?.includes(BOARD_REVIEW_SCOPE) ?? false;
+
 /** True when `sub` is an enabled account whose scope bound lists `admin:board` explicitly. */
 export function mayDecideBoardHolds(oauthDb: Database, sub: string): boolean {
   const row = oauthDb
     .prepare("SELECT scopes_allowed FROM users WHERE sub = ? AND disabled_at IS NULL")
     .get(sub) as { scopes_allowed: string | null } | undefined;
-  // NULL means unbounded, which does not grant admin:board; it must be listed.
-  const bound = row?.scopes_allowed;
-  if (!bound) return false;
-  return (allowedList(bound) ?? []).includes(BOARD_REVIEW_SCOPE);
+  return boundAllowsBoardReview(allowedList(row?.scopes_allowed ?? null));
 }
 
 export class BoardReviewDecisions {
