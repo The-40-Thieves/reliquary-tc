@@ -243,7 +243,7 @@ describe("starting the configured boards", () => {
   });
 
   // `card.expire` is the board's own and `card.notify` only an edge: neither is ever sent.
-  test.each(["mesage", "card.expire", "card.notify", "*"])(
+  test.each(["card.unknown", "card.expire", "card.notify", "*"])(
     "refuses the approval kind %s, and names the board and the kinds there are",
     async (kind) => {
       const options = await hosting(cacheDir, { id, approval: ["message", kind] });
