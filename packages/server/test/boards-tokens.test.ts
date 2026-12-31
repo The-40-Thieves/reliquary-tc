@@ -351,4 +351,4 @@ it("an inbox call stops waiting, and gets no messages, when its token expires", 
   expect(text).toContain("unauthenticated");
   expect(text).not.toContain("kept back");
   expect(ended).toBeGreaterThanOrEqual(exp * 1000);
-}, 6000);
+});
