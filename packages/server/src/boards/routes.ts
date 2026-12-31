@@ -81,13 +81,12 @@ export function boardRoutes(
   const mcp = (req: Request, board: string) => {
     // Of this one request. The core checks the token again after an inbox call that waited.
     let who: BoardCaller | undefined;
-    // The mount has applied this server's Origin rule. The board package has a list of its own, of
-    // loopback names unless it is given one, so it is given the name that was let through.
-    const page = URL.parse(req.headers.get("origin") ?? "")?.hostname;
+    // The mount has applied this server's Origin rule, and the board package has another one.
+    const headers = new Headers(req.headers);
+    headers.delete("origin");
     return mcpHandler({
       host: guardWrites(o.host, (on) => who !== undefined && o.access.mayWrite(who, on)),
       board,
-      allowedOriginHostnames: page ? [page] : [],
       ...(o.mcpResource ? { resource: o.mcpResource(board) } : {}),
       onError: (error, during) => o.onError?.(error, `mcp ${during}`),
       async authenticate(token, on) {
@@ -95,7 +94,7 @@ export function boardRoutes(
         who = caller;
         return caller;
       },
-    })(req);
+    })(new Request(req, { headers }));
   };
   return async (req, server) => {
     const board = BOARD_MCP_PATH.exec(new URL(req.url).pathname)?.[1];

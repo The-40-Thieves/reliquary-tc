@@ -121,12 +121,19 @@ describe("a request to a board from a page", () => {
     expect((await ask("/mcp", origin)).status).toBe(allowed ? 401 : 403);
   });
 
-  it("is let through from anywhere without the rebinding protection, as at /mcp", async () => {
-    const on = appOf({ enableDnsRebindingProtection: false });
-    const origin = "https://elsewhere.test";
-    expect((await ask("/mcp", origin, { on })).status).toBe(401);
-    for (const [, path, method, through] of PATHS)
-      expect((await ask(path, origin, { method, on })).status).toBe(through);
+  it.each(["https://elsewhere.test", "chrome-extension://abc", "file://", "null"])(
+    "is let through from %s without the rebinding protection, as at /mcp",
+    async (origin) => {
+      const on = appOf({ enableDnsRebindingProtection: false });
+      expect((await ask("/mcp", origin, { on })).status).toBe(401);
+      for (const [, path, method, through] of PATHS)
+        expect((await ask(path, origin, { method, on })).status).toBe(through);
+    },
+  );
+
+  it("is let through to the token check with a GET too", async () => {
+    const res = await ask(MCP_PATH, "https://boards.test", { method: "GET", bearer: "" });
+    expect(res.status).toBe(401);
   });
 
   it.each(["home", ".well-known/agent-card.json"])("reads %s from any page", async (path) => {
