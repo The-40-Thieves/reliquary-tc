@@ -130,7 +130,12 @@ export function mountBoardReviewRoutes(
       if (!release) return c.text("Review temporarily unavailable", 429);
       try {
         const form = await presentedForm(c);
-        if (!form || !browser.tokenValid(c, presentPurpose(form.ref), form.csrf, session))
+        // Asked again after the wait: at shutdown the pages close before auth.db does.
+        if (
+          !form ||
+          !available(c) ||
+          !browser.tokenValid(c, presentPurpose(form.ref), form.csrf, session)
+        )
           return missing(c);
         const now = browser.now();
         const hold = decisions.held(form.ref, session, now);

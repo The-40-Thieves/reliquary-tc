@@ -2,7 +2,7 @@
 // opens the hold, sees its envelope, approves with a passkey, and the board's identical retry
 // commits once. Anything without that operator's session (an agent's bearer token included) gets
 // 404 and decides nothing.
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   BOARD_DECISION_TTL_MS,
   boardApprovalGate,
@@ -52,7 +52,7 @@ async function composition(scopes: string | null = "admin:board") {
     cookie: `__Host-otc_as=${reviewer.sessionId}`,
     origin: rp.origin,
   };
-  return { ...reviewer, app: handle.app, cache, holds, gate, ref, browser };
+  return { ...reviewer, app: handle.app, close: handle.close, cache, holds, gate, ref, browser };
 }
 
 type Fixture = Awaited<ReturnType<typeof composition>>;
@@ -60,17 +60,22 @@ type Fixture = Awaited<ReturnType<typeof composition>>;
 const inbox = (f: Fixture, headers: Record<string, string> = f.browser) =>
   f.app.request(`${f.rp.origin}/oauth/review/board`, { headers });
 
-const postPresent = (f: Fixture, csrf: string) =>
+const postPresent = (f: Fixture, csrf: string, body?: ReadableStream) =>
   f.app.request(`${f.rp.origin}/oauth/review/board/present`, {
     method: "POST",
     headers: { ...f.browser, "content-type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ ref: f.ref, csrf }),
+    body: body ?? new URLSearchParams({ ref: f.ref, csrf }),
+    ...(body ? { duplex: "half" } : {}),
   });
 
+const csrfOf = (list: string) => /name="csrf" value="([A-Za-z0-9_-]{43})"/.exec(list)?.[1] ?? "";
+
+/** The page of note reviews, which links to the held board writes. */
+const notes = async (f: Fixture) =>
+  (await f.app.request(`${f.rp.origin}/oauth/review`, { headers: f.browser })).text();
+
 async function present(f: Fixture): Promise<string> {
-  const list = await (await inbox(f)).text();
-  const csrf = /name="csrf" value="([A-Za-z0-9_-]{43})"/.exec(list)?.[1] ?? "";
-  const page = await postPresent(f, csrf);
+  const page = await postPresent(f, csrfOf(await (await inbox(f)).text()));
   expect(page.status).toBe(200);
   return page.text();
 }
@@ -165,7 +170,7 @@ describe("/oauth/review/board", () => {
     const list = async () => (await inbox(f)).text();
     // Opened before the decision, so its tokens are good ones.
     const opened = await present(f);
-    const csrf = /name="csrf" value="([^"]+)"/.exec(await list())?.[1] ?? "";
+    const csrf = csrfOf(await list());
     const { ref: other } = f.gate({ ...envelope, message_id: "m2" }) as { ref: string };
     decideBoardHold(f.holds, f.ref, "allow", { by: "root", how: "cli" });
 
@@ -249,6 +254,27 @@ describe("/oauth/review/board", () => {
   it("is not offered to an operator without admin:board", async () => {
     const f = await composition("read:notes write:notes");
     expect((await inbox(f)).status).toBe(404);
+    expect(await notes(f)).not.toContain("/oauth/review/board");
+  });
+
+  it("is linked from the note reviews for an operator who may use it", async () => {
+    const link = '<a href="/oauth/review/board">Held board writes</a>';
+    expect(await notes(await composition())).toContain(link);
+  });
+
+  it("reads no hold for a form that arrives after the pages have closed", async () => {
+    const f = await composition();
+    const form = new URLSearchParams({ ref: f.ref, csrf: csrfOf(await (await inbox(f)).text()) });
+    const { readable, writable } = new TransformStream();
+    const answer = postPresent(f, "", readable);
+    await new Promise(setImmediate);
+    await f.close();
+    const read = vi.spyOn(f.holds, "prepare");
+    const writer = writable.getWriter();
+    await writer.write(new TextEncoder().encode(form.toString()));
+    await writer.close();
+    expect((await answer).status).toBe(404);
+    expect(read).not.toHaveBeenCalled();
   });
 
   it("is not mounted without the board holds database", async () => {

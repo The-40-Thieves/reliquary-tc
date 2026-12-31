@@ -4,7 +4,7 @@ import { enabledAs } from "../auth/as-metadata";
 import { relyingPartyOf } from "../auth/as-passkey";
 import type { ReviewCallerIdentity } from "../auth/as-review-identity";
 import { createAsBrowser } from "../auth/as-session";
-import { BoardReviewDecisions } from "../auth/board-review";
+import { BoardReviewDecisions, mayDecideBoardHolds } from "../auth/board-review";
 import type { PendingReviewStore } from "../auth/review-pending";
 import type { Database } from "../db/types";
 import { mountBoardReviewRoutes } from "./board-review-routes";
@@ -31,7 +31,7 @@ export function mountHttpReviewBrowser(
   requesterOf?: (c: Context) => Promise<(() => ReviewCallerIdentity | undefined) | undefined>,
 ) {
   if (!options) return undefined;
-  const { store, active } = options;
+  const { store, active, boardHolds } = options;
   const issuer = enabledAs(auth)?.issuer;
   const current = () =>
     auth.mode === "jwt" &&
@@ -48,21 +48,24 @@ export function mountHttpReviewBrowser(
     !closed && current() && c.req.header("host")?.toLowerCase() === browser.issuer.host;
   // These routes have their own smaller presentation/body guards and ingress
   // budget, registered ahead of the generic OAuth body-buffering middleware.
-  const routes = mountPrivateReviewRoutes(app, browser, store, sourceOf, available, requesterOf);
+  const routes = mountPrivateReviewRoutes(
+    app,
+    browser,
+    store,
+    sourceOf,
+    available,
+    requesterOf,
+    (sub) => boardHolds !== undefined && mayDecideBoardHolds(db, sub),
+  );
   if (!routes) return undefined;
   const board =
-    options.boardHolds === undefined
+    boardHolds === undefined
       ? undefined
       : mountBoardReviewRoutes(
           app,
           browser,
           db,
-          new BoardReviewDecisions(
-            db,
-            options.boardHolds,
-            relyingPartyOf(browser.issuer.href),
-            auditDb,
-          ),
+          new BoardReviewDecisions(db, boardHolds, relyingPartyOf(browser.issuer.href), auditDb),
           available,
         );
   return {

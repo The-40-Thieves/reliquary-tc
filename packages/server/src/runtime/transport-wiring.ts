@@ -354,6 +354,7 @@ export async function wireTransports(deps: TransportWiringDeps): Promise<Transpo
                     privateReviewBrowser: {
                       store: managedReviews.store,
                       active: managedReviews.isAvailable,
+                      ...(boards ? { boardHolds: boards.holds } : {}),
                     },
                   }
                 : {}),

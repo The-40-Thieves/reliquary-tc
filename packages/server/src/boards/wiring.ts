@@ -20,6 +20,8 @@ export interface OpenedBoards {
   ids: readonly string[];
   signIn: BoardSignIn;
   started: StartedBoards;
+  /** auth.db, open until `close()`: the held writes the review pages decide. */
+  holds: Database;
   close(): Promise<void>;
 }
 
@@ -60,6 +62,7 @@ export async function openBoards(
       ids,
       signIn: boardSignIn(resource, config.personas, hosted, aclFor),
       started,
+      holds: authDb,
       close: async () => {
         try {
           await started.close();

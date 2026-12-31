@@ -86,6 +86,8 @@ const states: Record<string, () => string> = {
     renderDecisionReviewPage(input("Old\n", "[REDACTED]\n", HOSTILE, 2), BINDING, NOW),
   "inbox with reviews": () => renderReviewInboxPage(PENDING_ROWS),
   "empty inbox": () => renderReviewInboxPage([]),
+  "inbox with a link to held board writes": () =>
+    renderReviewInboxPage(PENDING_ROWS, [], "/oauth/review/board"),
   "inbox with reviews and recent decisions": () =>
     renderReviewInboxPage(PENDING_ROWS, DECIDED_ROWS),
   "inbox with recent decisions only": () => renderReviewInboxPage([], DECIDED_ROWS),
