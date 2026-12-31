@@ -10,10 +10,8 @@ import { type A2aOptions, a2aHandler } from "@the-40-thieves/caravanserai-core/a
 import { type McpOptions, mcpHandler } from "@the-40-thieves/caravanserai-core/mcp";
 import { envelopeBoard } from "@the-40-thieves/caravanserai-core/tools";
 import { type BoardAccess, type BoardCaller, memberAt } from "./access";
+import { BOARD_MCP_PATH } from "./paths";
 import { standingMemberAt } from "./standing";
-
-/** A board's MCP endpoint. */
-const MCP_PATH = /^\/boards\/([0-9A-HJKMNP-TV-Z]{26})\/mcp$/;
 
 /** A fetch handler that answers its own paths and resolves to undefined for any other. */
 type PartialFetch = (req: Request) => Promise<Response | undefined>;
@@ -83,9 +81,13 @@ export function boardRoutes(
   const mcp = (req: Request, board: string) => {
     // Of this one request. The core checks the token again after an inbox call that waited.
     let who: BoardCaller | undefined;
+    // The mount has applied this server's Origin rule. The board package has a list of its own, of
+    // loopback names unless it is given one, so it is given the name that was let through.
+    const page = URL.parse(req.headers.get("origin") ?? "")?.hostname;
     return mcpHandler({
       host: guardWrites(o.host, (on) => who !== undefined && o.access.mayWrite(who, on)),
       board,
+      allowedOriginHostnames: page ? [page] : [],
       ...(o.mcpResource ? { resource: o.mcpResource(board) } : {}),
       onError: (error, during) => o.onError?.(error, `mcp ${during}`),
       async authenticate(token, on) {
@@ -96,7 +98,7 @@ export function boardRoutes(
     })(req);
   };
   return async (req, server) => {
-    const board = MCP_PATH.exec(new URL(req.url).pathname)?.[1];
+    const board = BOARD_MCP_PATH.exec(new URL(req.url).pathname)?.[1];
     if (board !== undefined) return mcp(req, board);
     const home = await o.home(req);
     if (home !== undefined) return home;

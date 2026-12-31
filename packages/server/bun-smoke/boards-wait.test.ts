@@ -211,3 +211,36 @@ describe("a caller that is no longer good", () => {
     steady.stream.ws.close();
   }, 15_000);
 });
+
+describe("a wake stream asked for by a page", () => {
+  /** "open", or "refused" when the server did not upgrade the request; a refused token is upgraded and
+   *  then closed with 4401. */
+  const ask = async (origin: string, how: "header" | "query", bearer: string) => {
+    const query = how === "query" ? `&token=${bearer}` : "";
+    const url = `${at.origin.replace("http", "ws")}/boards/${board}/partyline/wake/steady@cave?v=1${query}`;
+    const headers = { origin, ...(how === "header" ? { authorization: `Bearer ${bearer}` } : {}) };
+    const ws = new WebSocket(url, { headers } as never);
+    try {
+      return await new Promise<string>((done) => {
+        ws.addEventListener("message", () => done("open"));
+        ws.addEventListener("close", (e) => done(e.code === 4401 ? "bad token" : "refused"));
+        ws.addEventListener("open", () => ws.send("ping"));
+      });
+    } finally {
+      ws.close();
+    }
+  };
+
+  test.each(["header", "query"] as const)(
+    "with the token in the %s",
+    async (how) => {
+      const good = await jwt("steady");
+      expect(await ask(at.origin, how, good)).toBe("open");
+      expect(await ask(at.origin, how, "no-token")).toBe("bad token");
+      for (const origin of ["https://elsewhere.test", "null"])
+        for (const bearer of [good, "no-token"])
+          expect([origin, await ask(origin, how, bearer)]).toEqual([origin, "refused"]);
+    },
+    10_000,
+  );
+});

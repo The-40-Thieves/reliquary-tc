@@ -461,6 +461,8 @@ export function createHttpApp(opts: HttpAppOptions): HttpApp {
       fetch: opts.boards.fetch,
       enableDnsRebindingProtection: opts.enableDnsRebindingProtection,
       allowedHosts: opts.allowedHosts,
+      allowedOrigins: opts.allowedOrigins,
+      corsOrigins,
     });
   }
   // One client-address rule for every per-source limit the AS mounts below.

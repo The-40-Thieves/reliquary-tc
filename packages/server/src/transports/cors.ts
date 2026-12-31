@@ -4,17 +4,20 @@
 
 import type { MiddlewareHandler } from "hono";
 import type { ReviewCallerIdentity } from "../auth/as-review-identity";
+import { BOARD_MCP_PATH } from "../boards/paths";
 
-/** The routes a browser client calls with fetch: the MCP endpoint, every `/.well-known/*` metadata
- *  document, and the authorization server's token, registration and revocation endpoints. The
- *  browser-navigation pages (authorize, login, consent, setup, account) are deliberately absent:
- *  they are top-level navigations, and CORS there would only widen the surface. */
+/** The routes a browser client calls with fetch: the MCP endpoint, that of each hosted board, every
+ *  `/.well-known/*` metadata document, and the authorization server's token, registration and
+ *  revocation endpoints. The browser-navigation pages (authorize, login, consent, setup, account)
+ *  are deliberately absent: they are top-level navigations, and CORS there would only widen the
+ *  surface. */
 const OAUTH_API_PATHS = new Set(["/oauth/token", "/oauth/register", "/oauth/revoke"]);
 
 export function isCorsPath(path: string): boolean {
   return (
     path === "/mcp" ||
     /^\/mcp\/[^/]+$/.test(path) ||
+    BOARD_MCP_PATH.test(path) ||
     path.startsWith("/.well-known/") ||
     OAUTH_API_PATHS.has(path)
   );

@@ -64,7 +64,7 @@ export function fakeHost(over: Record<string, unknown> = {}): Host {
 export const routesOver = (
   host: Host,
   access: BoardAccess,
-  more: Pick<BoardRoutesOptions, "mcpResource" | "onError"> = {},
+  more: Partial<Pick<BoardRoutesOptions, "mcpResource" | "onError" | "home" | "wake">> = {},
 ) =>
   boardRoutes({
     host,
@@ -117,6 +117,7 @@ export const appWith = (
   boards: Parameters<typeof createHttpApp>[0]["boards"],
   { registry, oauthDb }: Stores = {},
   personas?: PersonasConfig,
+  more: Partial<Parameters<typeof createHttpApp>[0]> = {},
 ) => {
   const db = openMemoryDb();
   provisionCacheDb(db);
@@ -133,6 +134,7 @@ export const appWith = (
     enableDnsRebindingProtection: false,
     ...(personas ? { personas } : {}),
     ...(boards ? { boards } : {}),
+    ...more,
   });
 };
 

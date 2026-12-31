@@ -1,10 +1,10 @@
 // Coordination boards (caravanserai design 0004 section 2): MCP, A2A, the Agent Card, the home
 // record and the wake stream under /boards, never sharing /mcp. The board package checks tokens
-// itself (bound to the boards' own addresses); this edge adds the Host guard /mcp has, and bounds on
-// the request body.
+// itself (bound to the boards' own addresses); this edge adds the Host and Origin guard /mcp has,
+// and bounds on the request body.
 import type { Hono } from "hono";
 import { readBoundedBody } from "./bounded-body";
-import { isHostAllowed } from "./host-guard";
+import { isHostAllowed, isOriginAllowed } from "./host-guard";
 import { bearer } from "./http-auth";
 import { AUTHENTICATED_BODY_BOUNDS, type McpBodyBounds } from "./mcp-body";
 
@@ -22,7 +22,14 @@ export interface BoardsMountOptions {
   enableDnsRebindingProtection?: boolean | undefined;
   /** Extra Host header values accepted beyond loopback. */
   allowedHosts?: string[] | undefined;
+  /** Extra Origin header values accepted beyond the request's same origin. */
+  allowedOrigins?: string[] | undefined;
+  /** The exact browser origins of `transports.http.cors`. */
+  corsOrigins: ReadonlySet<string>;
 }
+
+/** A board's home record and its Agent Card: public documents, which any page may read. */
+const PUBLIC_PATH = /^\/boards\/[^/]+\/(?:home|\.well-known\/agent-card\.json)$/;
 
 /** The answer to a body that was not read whole. It closes the connection, as the rest may still come. */
 function refusedBody(status: 400 | 408 | 413, limit: number): Response {
@@ -39,11 +46,17 @@ function refusedBody(status: 400 | 408 | 413, limit: number): Response {
 
 export function mountBoards(app: Hono, o: BoardsMountOptions): void {
   app.all("/boards/*", async (c) => {
-    if (
-      o.enableDnsRebindingProtection !== false &&
-      !isHostAllowed(c.req.header("host") ?? "", o.allowedHosts)
-    ) {
-      return c.json({ error: "host_not_allowed", message: "host not allowed" }, 403);
+    if (o.enableDnsRebindingProtection !== false) {
+      const rawHost = c.req.header("host") ?? "";
+      if (!isHostAllowed(rawHost, o.allowedHosts))
+        return c.json({ error: "host_not_allowed", message: "host not allowed" }, 403);
+      const origin = c.req.header("origin");
+      if (
+        origin &&
+        !PUBLIC_PATH.test(new URL(c.req.url).pathname) &&
+        !isOriginAllowed(origin, rawHost, o.allowedOrigins, o.corsOrigins)
+      )
+        return c.json({ error: "origin_not_allowed", message: "origin not allowed" }, 403);
     }
     let req = c.req.raw;
     if (req.method === "POST") {

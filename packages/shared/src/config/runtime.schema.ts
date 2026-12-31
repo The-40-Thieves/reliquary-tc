@@ -73,7 +73,7 @@ export const HttpConfigSchema = z.object({
         )
         .default([])
         .describe(
-          "Exact web origins (scheme://host[:port]) whose browser pages may call the MCP endpoint, the OAuth token, registration and revocation endpoints, and the /.well-known metadata. Each is echoed back exactly, never as `*`, and no credentials are shared. Empty (the default) sends no CORS headers.",
+          "Exact web origins (scheme://host[:port]) whose browser pages may call the MCP endpoint, the MCP endpoints of hosted boards, the OAuth token, registration and revocation endpoints, and the /.well-known metadata. Each is echoed back exactly, never as `*`, and no credentials are shared. Empty (the default) sends no CORS headers.",
         ),
     })
     .prefault({})
