@@ -25,6 +25,8 @@ export interface AuthorizeRules {
   resolveClient: ClientResolver;
   /** `auth.resource`: the request may name it or any `allowedResources` member. */
   resource: string;
+  /** The ids of the configured boards: the request may name their addresses too. */
+  boards: readonly string[];
   scopesSupported: readonly string[] | undefined;
   /** The caller's address, for the per-source budget on metadata-document lookups. */
   source?: string | undefined;
@@ -106,7 +108,8 @@ function queryFault(
   const asked = once("resource");
   // The audience is the member of the derived set the client named (auth/resource-set.ts), so a token
   // for /mcp/essentials carries exactly that URL.
-  const resource = typeof asked === "string" ? matchResource(asked, rules.resource) : undefined;
+  const resource =
+    typeof asked === "string" ? matchResource(asked, rules.resource, rules.boards) : undefined;
   if (resource === undefined) {
     return {
       fault: {

@@ -1,12 +1,12 @@
-// Opening the configured boards at server start: a verifier of its own, bound to
-// {auth.resource}/boards so a vault-endpoint token never reaches a board (and a board token never
-// reaches /mcp), and an auth.db handle for the held writes a human decides.
+// Opening the configured boards at server start: a verifier of its own, bound to the boards' own
+// addresses so a vault-endpoint token never reaches a board (and a board token never reaches /mcp),
+// and an auth.db handle for the held writes a human decides.
 import { trace } from "@opentelemetry/api";
 import type { ServerConfig } from "@the-40-thieves/reliquary-tc-shared";
 import { version as VERSION } from "../../package.json";
 import { buildJwtVerifier } from "../auth/jwt-boot";
 import type { AuthRegistry } from "../auth/registry";
-import { boardsResource } from "../auth/resource-set";
+import { allBoardResources } from "../auth/resource-set";
 import { openConfiguredDatabase } from "../db/open";
 import { provisionAuthDb } from "../db/provision";
 import type { Database } from "../db/types";
@@ -15,6 +15,8 @@ import { TRACER_NAME } from "../otel/tracing";
 import { type StartedBoards, startBoards } from "./start";
 
 export interface OpenedBoards {
+  /** The configured board ids. */
+  ids: readonly string[];
   started: StartedBoards;
   close(): Promise<void>;
 }
@@ -27,14 +29,14 @@ export async function openBoards(
   registry: Pick<ToolRegistry, "aclFor">,
 ): Promise<OpenedBoards> {
   const resource = config.auth.resource;
-  const boardsAt = resource === undefined ? undefined : boardsResource(resource);
-  if (boardsAt === undefined) {
-    throw new Error(
-      "boards need an auth.resource with a path, so board tokens can be bound to {auth.resource}/boards",
-    );
+  if (resource === undefined) {
+    throw new Error("boards need auth.resource, so board tokens can be bound to a board's address");
   }
+  const ids = (config.boards?.hosted ?? []).map((b) => b.id);
+  // No `resource`: it is what a token of the authorization server is checked against, and it names the
+  // vault endpoint. So this verifier takes hand-minted and external tokens only.
   const verifier = buildJwtVerifier(
-    { ...config.auth, audience: boardsAt, resource: boardsAt },
+    { ...config.auth, audience: allBoardResources(resource, ids), resource: undefined },
     authRegistry,
     oauthDb,
   );
@@ -56,6 +58,7 @@ export async function openBoards(
       },
     });
     return {
+      ids,
       started,
       close: async () => {
         try {

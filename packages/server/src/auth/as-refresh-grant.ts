@@ -67,7 +67,9 @@ export async function refreshGrant(
   const asked = one("scope");
   if (asked === null) return x.fail(400, "invalid_request", "scope may be sent once");
   const askedMember =
-    typeof askedResource === "string" ? matchResource(askedResource, x.access.resource) : undefined;
+    typeof askedResource === "string"
+      ? matchResource(askedResource, x.access.resource, x.access.boards)
+      : undefined;
   if (askedResource === null || (askedResource !== undefined && askedMember === undefined)) {
     return x.fail(400, "invalid_target", "resource must be this server's resource URL");
   }
@@ -91,7 +93,7 @@ export async function refreshGrant(
   // Bound to the client it was issued to: anyone else learns nothing and changes nothing.
   if (rec.clientId !== client.clientId) return bad("refresh token issued to another client");
   // The family keeps the resource its grant was consented for; naming another one here is refused.
-  const resource = matchResource(rec.resource, x.access.resource);
+  const resource = matchResource(rec.resource, x.access.resource, x.access.boards);
   if (resource === undefined) return bad("the grant's resource is no longer served");
   if (askedMember !== undefined && askedMember !== resource) {
     return x.fail(400, "invalid_target", "resource differs from the one the token was issued for");

@@ -12,7 +12,7 @@ import type { FolderAcl } from "../acl";
 import { boardApprovalGate } from "../auth/board-approvals";
 import { type BoardKeyStore, boardKeyStore, hostKeyStore } from "../auth/board-keys";
 import { authKeysDir, BOARD_KEY_FILE_PREFIX } from "../auth/registry-markers";
-import { boardsResource } from "../auth/resource-set";
+import { boardResources } from "../auth/resource-set";
 import type { TokenVerifier } from "../auth/verifier";
 import type { Database } from "../db/types";
 import { type BoardAccess, boardEdges, type HostedBoard, personaBoardAccess } from "./access";
@@ -90,7 +90,7 @@ export async function openBoardHost(o: OpenBoardHostOptions): Promise<StartedBoa
 
 export interface StartBoardsOptions {
   config: ServerConfig;
-  /** A verifier bound to the boards resource (`buildJwtVerifier` with audience and resource R/boards). */
+  /** A verifier bound to the boards' own addresses (`allBoardResources`). */
   verifier: TokenVerifier;
   /** auth.db, where held writes and their decisions live. */
   authDb: Database;
@@ -130,13 +130,10 @@ export async function startBoards(o: StartBoardsOptions): Promise<StartedBoards>
       "boards need the Bun runtime (the board host uses bun:sqlite and Bun's WebSocket upgrade): run reliquary-tc under Bun, or remove the boards section",
     );
   }
-  if (resource === undefined || boardsResource(resource) === undefined) {
-    throw new Error(
-      `boards need an auth.resource with a path (for example https://host/mcp), so board tokens can be bound to {auth.resource}/boards`,
-    );
+  if (resource === undefined) {
+    throw new Error("boards need auth.resource, so board tokens can be bound to a board's address");
   }
   checkApprovalKinds(boards.hosted);
-  const origin = new URL(resource).origin;
   const hosted = new Map(boards.hosted.map((b) => [b.id, b]));
   const gate = boardApprovalGate(o.authDb, {
     holdKinds: (board) => hosted.get(board)?.approval ?? [],
@@ -165,7 +162,7 @@ export async function startBoards(o: StartBoardsOptions): Promise<StartedBoards>
     dir,
     policy,
     access: personaBoardAccess(o.verifier, o.config.personas, boards.hosted, o.aclFor),
-    locator: (board) => `${origin}/boards/${board}`,
+    locator: (board) => boardResources(resource, board).home,
     keys: boardKeyStore(keysDir),
     tracer: o.tracer,
     ...(o.onError ? { onError: o.onError } : {}),

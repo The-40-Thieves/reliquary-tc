@@ -41,6 +41,9 @@ export interface AsRouteDeps {
   /** The per-server secret (auth/server-secret.ts). */
   secret: string;
   personas?: PersonasConfig | undefined;
+  /** The ids of the configured coordination boards, whose addresses are resources too
+   *  (auth/resource-set.ts); empty when none is hosted. */
+  boards: readonly string[];
   now?: () => number;
   log?: (line: string) => void;
   /** The caller's address for admission limits. Default: the TCP peer; http.ts passes the trusted-proxy resolver (client-ip.ts). */

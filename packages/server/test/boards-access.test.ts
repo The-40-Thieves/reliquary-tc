@@ -1,4 +1,4 @@
-// Hosted coordination boards: the config section, the boards resource, who may use a board and the
+// Hosted coordination boards: the config section, the boards' addresses, who may use a board and the
 // edges a board grants (caravanserai design 0004, sections 2 to 4). Node-side: no board host runs
 // here; bun-smoke/boards-host.test.ts drives the real one.
 import { ServerConfigSchema } from "@the-40-thieves/reliquary-tc-shared";
@@ -7,10 +7,12 @@ import { describe, expect, it } from "vitest";
 import { FolderAcl } from "../src/acl";
 import { buildJwtVerifier } from "../src/auth/jwt-boot";
 import {
+  allBoardResources,
   allowedResources,
-  boardsResource,
+  boardResources,
   issuableResources,
   matchResource,
+  namesABoard,
 } from "../src/auth/resource-set";
 import type { TokenVerifier, VerifiedIdentity } from "../src/auth/verifier";
 import { boardEdges, boardRole, type HostedBoard, personaBoardAccess } from "../src/boards/access";
@@ -18,8 +20,9 @@ import { type BoardRoutesOptions, boardRoutes, namedBoards } from "../src/boards
 
 const SECRET = "s".repeat(48);
 const R = "https://boards.test/mcp";
-const RB = "https://boards.test/mcp/boards";
 const BOARD = "01J0000000000000000000000A";
+const HOME = `https://boards.test/boards/${BOARD}`;
+const MCP = `${HOME}/mcp`;
 const OTHER = "01J0000000000000000000000B";
 
 const board: HostedBoard = { id: BOARD, vault: "team", folder: "coord", approval: [], peers: [] };
@@ -100,16 +103,47 @@ describe("boards config", () => {
   });
 });
 
-describe("boards resource", () => {
-  it("is {auth.resource}/boards, issued by the AS but never accepted at /mcp", () => {
-    expect(boardsResource(R)).toBe(RB);
-    expect(issuableResources(R)).toContain(RB);
-    expect(allowedResources(R)).not.toContain(RB);
-    expect(matchResource(RB, R)).toBe(RB);
+describe("board addresses", () => {
+  it.each([R, "https://boards.test", "https://boards.test/a/b?x=1"])(
+    "are on the origin of auth.resource %s, whatever its path",
+    (resource) => {
+      expect(boardResources(resource, BOARD)).toEqual({ home: HOME, mcp: MCP });
+    },
+  );
+
+  it("of configured boards are issued by the AS, and are never the vault endpoint's", () => {
+    const both = [HOME, MCP];
+    expect(allBoardResources(R, [BOARD, OTHER])).toEqual([
+      ...both,
+      ...both.map((url) => url.replace(BOARD, OTHER)),
+    ]);
+    expect(issuableResources(R, [BOARD])).toEqual([...allowedResources(R), ...both]);
+    expect(issuableResources(R, [])).toEqual(allowedResources(R));
+    for (const url of both) {
+      expect(allowedResources(R)).not.toContain(url);
+      expect(matchResource(url, R, [BOARD])).toBe(url);
+      expect(matchResource(`${url}/`, R, [BOARD])).toBe(url);
+      expect(matchResource(url, R, [OTHER])).toBeUndefined();
+    }
   });
 
-  it("has no boards resource for an R without a path", () => {
-    expect(boardsResource("https://boards.test")).toBeUndefined();
+  it.each([
+    "https://boards.test/boards",
+    "https://boards.test/boards/mcp",
+    `${R}/boards`,
+    `${MCP}/mcp`,
+    `${HOME}/a2a`,
+    HOME.replace(BOARD, BOARD.toLowerCase()),
+    HOME.replace("boards.test", "elsewhere.test"),
+    HOME.replace("https:", "http:"),
+    "reliquary",
+  ])("do not include %s", (url) => {
+    expect(matchResource(url, R, [BOARD])).toBeUndefined();
+    expect(namesABoard(R, url)).toBe(false);
+  });
+
+  it("are recognised for a board that is not configured", () => {
+    for (const url of allBoardResources(R, [OTHER])) expect(namesABoard(R, url)).toBe(true);
   });
 });
 
@@ -179,7 +213,7 @@ describe("board roles and edges", () => {
 
 async function token(
   claims: Record<string, unknown>,
-  aud: string | string[] | null = RB,
+  aud: string | string[] | null = HOME,
 ): Promise<string> {
   const now = Math.floor(Date.now() / 1000);
   return new SignJWT({
@@ -204,21 +238,27 @@ describe("a board token at the vault endpoint", () => {
     }
   };
 
-  it("is refused when a shared secret binds no audience", async () => {
-    expect(await atVault(RB)).toBe("audience_mismatch");
-    expect(await atVault([RB, "https://elsewhere.test/mcp"])).toBe("audience_mismatch");
+  describe.each([
+    ["home", HOME],
+    ["MCP endpoint", MCP],
+    ["home of a board that is not configured", HOME.replace(BOARD, OTHER)],
+  ])("for a board's %s", (_what, url) => {
+    it("is refused when a shared secret binds no audience", async () => {
+      expect(await atVault(url)).toBe("audience_mismatch");
+      expect(await atVault([url, "https://elsewhere.test/mcp"])).toBe("audience_mismatch");
+    });
+
+    it("is refused when auth.audience lists that address", async () => {
+      expect(await atVault(url, { audience: [R, url] })).toBe("audience_mismatch");
+    });
+
+    it("is accepted when it names the vault endpoint as well", async () => {
+      expect(await atVault([R, url])).toBe("writer");
+      expect(await atVault(["reliquary", url], { audience: "reliquary" })).toBe("writer");
+    });
   });
 
-  it("is refused when auth.audience lists the boards URL", async () => {
-    expect(await atVault(RB, { audience: [R, RB] })).toBe("audience_mismatch");
-  });
-
-  it("is accepted when it names the vault endpoint as well", async () => {
-    expect(await atVault([R, RB])).toBe("writer");
-    expect(await atVault(["reliquary", RB], { audience: "reliquary" })).toBe("writer");
-  });
-
-  it("changes nothing for tokens that do not name the boards URL", async () => {
+  it("changes nothing for tokens that name no board", async () => {
     expect(await atVault(null)).toBe("writer");
     expect(await atVault(R)).toBe("writer");
     expect(await atVault("https://elsewhere.test/mcp")).toBe("writer");
@@ -227,7 +267,11 @@ describe("a board token at the vault endpoint", () => {
 
 describe("persona board access", () => {
   const parsed = ServerConfigSchema.parse(config());
-  const verifier = buildJwtVerifier({ ...parsed.auth, audience: RB, resource: RB });
+  const verifier = buildJwtVerifier({
+    ...parsed.auth,
+    audience: allBoardResources(R, [BOARD]),
+    resource: undefined,
+  });
   if (verifier === null) throw new Error("no verifier");
   const access = personaBoardAccess(verifier, parsed.personas, parsed.boards?.hosted ?? [], aclFor);
 
@@ -250,8 +294,9 @@ describe("persona board access", () => {
     expect(await access.caller(await token({ persona: "ghost" }))).toBeUndefined();
   });
 
-  it("refuses a token minted for the vault endpoint", async () => {
-    expect(await access.caller(await token({ persona: "writer" }, R))).toBeUndefined();
+  it("refuses a token minted for the vault endpoint, or for a board that is not configured", async () => {
+    for (const aud of [R, ...allBoardResources(R, [OTHER])])
+      expect(await access.caller(await token({ persona: "writer" }, aud))).toBeUndefined();
   });
 
   it("admits a read-only persona as a member with no edges", async () => {

@@ -10,7 +10,7 @@ import {
   verifierAudience,
 } from "./protected-resource";
 import type { AuthRegistry } from "./registry";
-import { allowedResources, boardsResource } from "./resource-set";
+import { allowedResources, namesABoard } from "./resource-set";
 import { createTokenVerifier, type TokenVerifier } from "./verifier";
 
 /** The missing-audience deprecation line, once per call. `buildJwtVerifier` emits it; so does a boot
@@ -22,24 +22,24 @@ export function warnJwksWithoutAudience(auth: ServerConfig["auth"]): void {
 }
 
 /**
- * Refuse a coordination-board token: one naming `{auth.resource}/boards` must also name an audience of
- * this endpoint. The audience check does not cover it alone, because a shared secret binds no audience
- * and an explicit `auth.audience` may list the boards URL. Every other token is left as it was, one
- * with no `aud` included.
+ * Refuse a coordination-board token: one naming a board's address, of a configured board or not, must
+ * also name an audience of this endpoint. The audience check does not cover it alone, because a shared
+ * secret binds no audience and an explicit `auth.audience` may list a board's address. Every other
+ * token is left as it was, one with no `aud` included.
  */
 function refusingBoardTokens(
   verifier: TokenVerifier,
   resource: string | undefined,
   audience: string | string[] | undefined,
 ): TokenVerifier {
-  const boards = resource === undefined ? undefined : boardsResource(resource);
-  if (resource === undefined || boards === undefined) return verifier;
-  const own = [audience ?? allowedResources(resource)].flat().filter((a) => a !== boards);
+  if (resource === undefined) return verifier;
+  const ofBoard = (a: string) => namesABoard(resource, a);
+  const own = [audience ?? allowedResources(resource)].flat().filter((a) => !ofBoard(a));
   return {
     verify: async (token) => {
       const verified = await verifier.verify(token);
       const named = [decodeJwt(token).aud ?? []].flat();
-      if (named.includes(boards) && !named.some((a) => own.includes(a))) {
+      if (named.some(ofBoard) && !named.some((a) => own.includes(a))) {
         throw new AuthRejection("audience_mismatch", { caller: verified.caller });
       }
       return verified;

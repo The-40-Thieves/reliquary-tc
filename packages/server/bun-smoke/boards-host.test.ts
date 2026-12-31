@@ -44,7 +44,7 @@ import { BOARD_KEY_FILE_PREFIX, boardKeyStore } from "../src/auth/board-keys";
 import { buildJwtVerifier } from "../src/auth/jwt-boot";
 import { ensureKeysDir } from "../src/auth/key-files";
 import { authKeysDir } from "../src/auth/registry-markers";
-import { boardsResource } from "../src/auth/resource-set";
+import { allBoardResources } from "../src/auth/resource-set";
 import type { TokenVerifier } from "../src/auth/verifier";
 import { type BoardAccess, boardEdges, personaBoardAccess } from "../src/boards/access";
 import { BOARD_MCP_PATH } from "../src/boards/routes";
@@ -84,7 +84,7 @@ async function home(
     acl: new FolderAcl({ readOnly: false, defaultScopes: [], rules: [] }),
     host: "127.0.0.1",
     port: 0,
-    boards: { fetch: boards.fetch, websocket: boards.websocket },
+    boards: { ids: [], fetch: boards.fetch, websocket: boards.websocket },
   });
   return {
     dir,
@@ -249,8 +249,8 @@ async function hosting(cacheDir: string, board: { id: string; approval?: string[
     auth: { mode: "jwt", jwtSecret: "s".repeat(48), resource },
     boards: { hosted: [{ vault: "team", folder: "coord", ...board }] },
   });
-  const audience = boardsResource(resource);
-  const verifier = buildJwtVerifier({ ...config.auth, audience, resource: audience });
+  const audience = allBoardResources(resource, [board.id]);
+  const verifier = buildJwtVerifier({ ...config.auth, audience, resource: undefined });
   if (verifier === null) throw new Error("no verifier");
   const authDb = await openDatabase(":memory:");
   provisionAuthDb(authDb);
@@ -408,13 +408,14 @@ describe("a configured board whose import is not finished", () => {
 
 const SECRET = "s".repeat(48);
 const R = "https://boards.test/mcp";
-const RB = "https://boards.test/mcp/boards";
 
 describe("persona access over /boards", () => {
   let at: Home | undefined;
   let board = "";
   /** A board of the vault "other". */
   const far = "01J0000000000000000000000C";
+  const near = "01J0000000000000000000000A";
+  const RB = allBoardResources(R, [near, far]);
   /** The subject of tokens these tests treat as issued by the authorization server. */
   const AS = "as-issued";
   const parsed = ServerConfigSchema.parse({
@@ -440,14 +441,14 @@ describe("persona access over /boards", () => {
     },
     boards: {
       hosted: [
-        { id: "01J0000000000000000000000A", vault: "team", folder: "coord" },
+        { id: near, vault: "team", folder: "coord" },
         { id: far, vault: "other", folder: "coord" },
       ],
     },
   });
   const acl = new FolderAcl({ readOnly: false, defaultScopes: [], rules: [] });
 
-  const jwt = (claims: Record<string, unknown>, aud = RB) => {
+  const jwt = (claims: Record<string, unknown>, aud: string | string[] = RB) => {
     const now = Math.floor(Date.now() / 1000);
     return new SignJWT({ aud, iat: now, exp: now + 600, sub: "someone", ...claims })
       .setProtectedHeader({ alg: "HS256", typ: "JWT" })
@@ -474,7 +475,7 @@ describe("persona access over /boards", () => {
   };
 
   beforeAll(async () => {
-    const verifier = buildJwtVerifier({ ...parsed.auth, audience: RB, resource: RB });
+    const verifier = buildJwtVerifier({ ...parsed.auth, audience: RB, resource: undefined });
     if (verifier === null) throw new Error("no verifier");
     const hosted = parsed.boards?.hosted ?? [];
     const issued: TokenVerifier = {

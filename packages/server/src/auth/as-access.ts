@@ -14,6 +14,8 @@ export interface AccessContext {
   registry: AuthRegistry;
   issuer: string;
   resource: string;
+  /** The ids of the configured boards, whose addresses are resources too. */
+  boards: readonly string[];
   accessTokenSeconds: number;
   now: () => number;
 }
@@ -27,7 +29,7 @@ export interface AccessSubject {
   /** The refresh-token family (the code's hash for the first token) its jti is recorded under. */
   familyId: string;
   grantId: string;
-  /** The `aud`: one of `issuableResources(ctx.resource)`. Defaults to `ctx.resource`. */
+  /** The `aud`: one of `issuableResources(ctx.resource, ctx.boards)`. Defaults to `ctx.resource`. */
   resource?: string;
 }
 

@@ -35,7 +35,7 @@ const defaultLog = (line: string): void => {
 export function mountRevokeRoute(app: Hono, auth: AuthConfig, deps?: AsRouteDeps): void {
   const as = enabledAs(auth);
   if (as === undefined || deps === undefined) return;
-  const { db, registry } = deps;
+  const { db, registry, boards } = deps;
   const resolveClient = clientResolverFor(deps, as);
   const clientIp = deps.clientIp ?? socketClientIp;
   const now = deps.now ?? Date.now;
@@ -64,7 +64,7 @@ export function mountRevokeRoute(app: Hono, auth: AuthConfig, deps?: AsRouteDeps
     return true;
   };
 
-  /** The jti of `token` if it is a valid access token of `clientId`'s: signed by an `as` key, for this resource, one of its profile URLs or its boards resource. */
+  /** The jti of `token` if it is a valid access token of `clientId`'s: signed by an `as` key, for this resource, one of its profile URLs or a board's address. */
   const accessJti = async (token: string, clientId: string): Promise<string | undefined> => {
     try {
       const { kid } = decodeProtectedHeader(token);
@@ -76,7 +76,7 @@ export function mountRevokeRoute(app: Hono, auth: AuthConfig, deps?: AsRouteDeps
         algorithms: [m.alg],
         typ: "at+jwt",
         issuer: as.issuer,
-        audience: issuableResources(resource),
+        audience: issuableResources(resource, boards),
         currentDate: new Date(now()),
       });
       return payload.client_id === clientId && typeof payload.jti === "string"

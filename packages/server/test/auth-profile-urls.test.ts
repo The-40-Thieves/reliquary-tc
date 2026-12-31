@@ -171,8 +171,8 @@ describe("the derived resource set (one definition)", () => {
   });
 
   it("matches exactly, never by prefix, and returns the member", () => {
-    expect(matchResource(urlOf("essentials"), RESOURCE)).toBe(urlOf("essentials"));
-    expect(matchResource(RESOURCE, RESOURCE)).toBe(RESOURCE);
+    expect(matchResource(urlOf("essentials"), RESOURCE, [])).toBe(urlOf("essentials"));
+    expect(matchResource(RESOURCE, RESOURCE, [])).toBe(RESOURCE);
     for (const bad of [
       urlOf("nope"),
       `${urlOf("essentials")}X`,
@@ -184,7 +184,7 @@ describe("the derived resource set (one definition)", () => {
       `${urlOf("essentials")}?x=1`,
       "",
     ]) {
-      expect(matchResource(bad, RESOURCE), bad).toBeUndefined();
+      expect(matchResource(bad, RESOURCE, []), bad).toBeUndefined();
     }
   });
 

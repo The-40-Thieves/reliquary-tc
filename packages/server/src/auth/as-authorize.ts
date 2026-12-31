@@ -145,6 +145,7 @@ export function mountAuthorizeRoutes(app: Hono, auth: AuthConfig, deps?: AsRoute
     const outcome = await parseAuthorizeRequest(new URL(c.req.url).searchParams, {
       resolveClient,
       resource,
+      boards: deps.boards,
       scopesSupported: auth.scopesSupported,
       source: clientIp(c),
     });

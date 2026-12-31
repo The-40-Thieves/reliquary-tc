@@ -118,7 +118,7 @@ export function boardEdges(
 
 /**
  * Board access from this server's own verifier and personas (design 0004 section 3). `verifier`
- * must be bound to the boards resource, so a token minted for the vault endpoint never verifies.
+ * must be bound to the boards' own addresses, so a token minted for the vault endpoint never verifies.
  * Every verifier failure refuses, as on `/mcp`, and as there an authorization-server token narrows
  * its persona's scopes while a hand-minted one gets all of them.
  */

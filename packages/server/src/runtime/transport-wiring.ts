@@ -391,7 +391,13 @@ export async function wireTransports(deps: TransportWiringDeps): Promise<Transpo
         // deployment that does not configure this block.
         personas: config.personas,
         ...(boards
-          ? { boards: { fetch: boards.started.fetch, websocket: boards.started.websocket } }
+          ? {
+              boards: {
+                ids: boards.ids,
+                fetch: boards.started.fetch,
+                websocket: boards.started.websocket,
+              },
+            }
           : {}),
       });
       httpConstructSeconds = (performance.now() - httpT0) / 1000;
