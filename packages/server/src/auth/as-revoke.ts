@@ -23,7 +23,7 @@ import { type AsRouteDeps, enabledAs } from "./as-metadata";
 import { loadRefresh, REFRESH_TOKEN_RE } from "./as-refresh";
 import { socketClientIp } from "./client-ip";
 import { familyRevocationTelemetry } from "./family-revocation-telemetry";
-import { issuableResources } from "./resource-set";
+import { allowedResources, namesABoard } from "./resource-set";
 import { importVerificationKey } from "./signing-keys";
 
 type AuthConfig = ServerConfig["auth"];
@@ -35,7 +35,7 @@ const defaultLog = (line: string): void => {
 export function mountRevokeRoute(app: Hono, auth: AuthConfig, deps?: AsRouteDeps): void {
   const as = enabledAs(auth);
   if (as === undefined || deps === undefined) return;
-  const { db, registry, boards } = deps;
+  const { db, registry } = deps;
   const resolveClient = clientResolverFor(deps, as);
   const clientIp = deps.clientIp ?? socketClientIp;
   const now = deps.now ?? Date.now;
@@ -64,7 +64,12 @@ export function mountRevokeRoute(app: Hono, auth: AuthConfig, deps?: AsRouteDeps
     return true;
   };
 
-  /** The jti of `token` if it is a valid access token of `clientId`'s: signed by an `as` key, for this resource, one of its profile URLs or a board's address. */
+  /** Whether `aud` is this resource, one of its profile URLs or a board's address. Not only a
+   *  configured board's: a client may give back a token of a board that is configured again later. */
+  const ours = (aud: string): boolean =>
+    allowedResources(resource).includes(aud) || namesABoard(resource, aud);
+
+  /** The jti of `token` if it is a valid access token of `clientId`'s, signed by an `as` key. */
   const accessJti = async (token: string, clientId: string): Promise<string | undefined> => {
     try {
       const { kid } = decodeProtectedHeader(token);
@@ -76,9 +81,9 @@ export function mountRevokeRoute(app: Hono, auth: AuthConfig, deps?: AsRouteDeps
         algorithms: [m.alg],
         typ: "at+jwt",
         issuer: as.issuer,
-        audience: issuableResources(resource, boards),
         currentDate: new Date(now()),
       });
+      if (![payload.aud ?? []].flat().some(ours)) return undefined;
       return payload.client_id === clientId && typeof payload.jti === "string"
         ? payload.jti
         : undefined;

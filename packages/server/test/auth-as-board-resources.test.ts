@@ -73,6 +73,13 @@ describe.each([
     expect([after.res.status, after.body.error]).toEqual([400, "invalid_grant"]);
   });
 
+  it("has its access token revoked while the board is not configured", async () => {
+    const { access } = await issue(flow, { resource });
+    const without = flow.restartWith(SECRET, []);
+    const { res } = await revokeCall(without, { token: access, client_id: CLIENT_ID });
+    expect([res.status, flow.registry.isRevoked(jtiOf(access))]).toEqual([200, true]);
+  });
+
   it("no longer refreshes once the board is not configured", async () => {
     const { refresh } = await issue(flow, { resource });
     const without = flow.restartWith(SECRET, [OTHER]);
