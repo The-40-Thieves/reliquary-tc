@@ -3,7 +3,7 @@
 // note review pages; the envelope is shown exactly, every string made visible (controls and
 // invisible characters as escapes), so the operator sees the bytes the approval covers.
 import { escapeHtml } from "./as-pages";
-import type { BoardHold } from "./board-approvals";
+import type { BoardHold, BoardHoldCount } from "./board-approvals";
 import { visibleText } from "./review-inert-text";
 import { utcTimeTag } from "./review-outcome";
 import { type DecisionPageBinding, renderDecisionPanel } from "./review-page";
@@ -25,8 +25,18 @@ export interface BoardHoldInboxItem {
   csrf: string;
 }
 
-/** Holds awaiting a decision. Opening one decides nothing. */
-export function renderBoardHoldInbox(items: readonly BoardHoldInboxItem[]): string {
+export interface BoardHoldInbox {
+  items: readonly BoardHoldInboxItem[];
+  /** Open holds per sender, over every page. */
+  senders: readonly BoardHoldCount[];
+  /** The address of the next page, when there is one. */
+  next?: string;
+  /** True on every page but the first. */
+  continued: boolean;
+}
+
+/** One page of holds awaiting a decision, oldest first. Opening one decides nothing. */
+export function renderBoardHoldInbox({ items, senders, next, continued }: BoardHoldInbox): string {
   const forms = items.map(
     ({ hold, csrf }) => `<li><form method="post" action="${BOARD_REVIEW_BASE}/present">
 <input type="hidden" name="ref" value="${escapeHtml(hold.ref)}">
@@ -34,10 +44,20 @@ export function renderBoardHoldInbox(items: readonly BoardHoldInboxItem[]): stri
 <button type="submit">Review ${summary(hold)}</button>
 </form><p>Held ${utcTimeTag(hold.heldAt)}.</p></li>`,
   );
+  const counts = senders.map(
+    ({ board, sender, held }) =>
+      `<li>${visibleText(sender)} on board ${visibleText(board)}: ${held}</li>`,
+  );
+  const links = [
+    ...(continued ? [`<li><a href="${BOARD_REVIEW_BASE}">First page</a></li>`] : []),
+    ...(next === undefined ? [] : [`<li><a href="${escapeHtml(next)}">Next page</a></li>`]),
+  ];
   return page(
     "Held board writes",
-    `<p>Board writes an agent sent that wait for a human decision. Opening one does not approve it.</p>
-${forms.length ? `<ul class="pending">${forms.join("")}</ul>` : "<p>No held board writes.</p>"}`,
+    `<p>Board writes an agent sent that wait for a human decision. Opening one does not approve it. The oldest come first.</p>
+${counts.length ? `<h2>Waiting from each sender</h2><ul>${counts.join("")}</ul>` : ""}
+${forms.length ? `<ul class="pending">${forms.join("")}</ul>` : `<p>No ${continued ? "more " : ""}held board writes.</p>`}
+${links.length ? `<nav aria-label="Pages"><ul>${links.join("")}</ul></nav>` : ""}`,
   );
 }
 

@@ -118,7 +118,7 @@ export type CliCommand =
   | AuthCommand // `auth rotate-key|list|revoke`. Parser: ./parse-auth.ts.
   | ProvenanceCommand // `provenance verify`. Parser: ./parse-provenance.ts.
   | LedgerCommand // `ledger verify`. Parser: ./parse-ledger.ts.
-  | BoardCommand // `board holds|approve|deny`. Parser: ./parse-board.ts.
+  | BoardCommand // `board holds|decisions|approve|deny`. Parser: ./parse-board.ts.
   | TelemetryCommand // THE-1125: `telemetry preview|status|reset-id`. Parser: ./parse-telemetry.ts.
   | SetupCommand // GH #995 PR A: `setup` — detect the environment once, write an explicit config.
   | { kind: "error"; message: string };

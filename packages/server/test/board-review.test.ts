@@ -1,10 +1,15 @@
 // Held board writes decided from a browser. Only an operator whose account explicitly lists
 // `admin:board` may decide, and only with a passkey; the decision lands on the same board_holds row
 // the CLI decides, so the board's identical retry commits once.
-import { describe, expect, it } from "vitest";
-import { boardApprovalGate, decideBoardHold, listBoardHolds } from "../src/auth/board-approvals";
+import { describe, expect, it, vi } from "vitest";
+import {
+  boardApprovalGate,
+  decideBoardHold,
+  listBoardDecisions,
+  listBoardHolds,
+} from "../src/auth/board-approvals";
 import { BoardReviewDecisions, mayDecideBoardHolds } from "../src/auth/board-review";
-import { provisionAuthDb } from "../src/db/provision";
+import { provisionAuthDb, provisionCacheDb } from "../src/db/provision";
 import type { Database } from "../src/db/types";
 import { openMemoryDb } from "./helpers";
 import { enrolledReviewerFixture } from "./review-fixture";
@@ -31,8 +36,10 @@ async function fixture(scopes: string | null = "admin:board") {
   provisionAuthDb(holds);
   const gate = boardApprovalGate(holds, { holdKinds: () => ["card.complete"], now: () => now });
   const { ref } = gate(envelope) as { ref: string };
-  const decisions = new BoardReviewDecisions(oauth, holds, reviewer.rp);
-  return { ...reviewer, oauth, holds, gate, ref, decisions, now };
+  const cache = openMemoryDb();
+  provisionCacheDb(cache);
+  const decisions = new BoardReviewDecisions(oauth, holds, reviewer.rp, cache);
+  return { ...reviewer, oauth, holds, cache, gate, ref, decisions, now };
 }
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
@@ -66,7 +73,7 @@ describe("mayDecideBoardHolds", () => {
 describe("BoardReviewDecisions", () => {
   it("lists a held write with its envelope, and only to an admin:board operator", async () => {
     const f = await fixture();
-    expect(f.decisions.pending(f.session, f.now)?.map((h) => [h.ref, h.envelope])).toEqual([
+    expect(f.decisions.pending(f.session, f.now)?.holds.map((h) => [h.ref, h.envelope])).toEqual([
       [f.ref, expect.stringContaining('"note":"done"')],
     ]);
     expect(f.decisions.held(f.ref, f.session, f.now)?.ref).toBe(f.ref);
@@ -94,6 +101,42 @@ describe("BoardReviewDecisions", () => {
     expect(f.gate(envelope)).toEqual({ approval: "deny" });
   });
 
+  it("records who decided, and an audit event naming the reference and the board", async () => {
+    const f = await fixture();
+    const events = () =>
+      f.cache
+        .prepare("SELECT event_type, caller, args_hash, error_code, status FROM event_log")
+        .all();
+    expect(await approve(f, await signed(f, "decline"))).toBe(false);
+    expect(events()).toEqual([]);
+    expect(await approve(f, await signed(f, "approve"))).toBe(true);
+    expect(events()).toEqual([
+      {
+        event_type: "board_hold_approved",
+        caller: f.user.sub,
+        args_hash: f.ref,
+        error_code: BOARD,
+        status: "ok",
+      },
+    ]);
+    expect(listBoardDecisions(f.holds)).toMatchObject([
+      { ref: f.ref, by: f.user.sub, how: "browser", decision: "allow", decidedAt: f.now },
+    ]);
+  });
+
+  it("keeps the decision when the audit event cannot be written", async () => {
+    const f = await fixture();
+    f.cache.exec("DROP TABLE event_log");
+    const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    try {
+      expect(await approve(f, await signed(f, "approve"))).toBe(true);
+      expect(stderr.mock.calls.join("")).toContain("audit event was not recorded");
+    } finally {
+      stderr.mockRestore();
+    }
+    expect(f.gate(envelope)).toEqual({ approval: "allow" });
+  });
+
   it("refuses a choice that does not match its ceremony", async () => {
     const f = await fixture();
     expect(await approve(f, await signed(f, "decline"))).toBe(false);
@@ -115,7 +158,7 @@ describe("BoardReviewDecisions", () => {
   it("cannot also apply a decision once the CLI has decided the hold", async () => {
     const f = await fixture();
     const assertion = await signed(f, "approve");
-    decideBoardHold(f.holds, f.ref, "deny", { by: "cli", now: () => f.now });
+    decideBoardHold(f.holds, f.ref, "deny", { by: "cli", how: "cli", now: () => f.now });
     expect(await approve(f, assertion)).toBe(false);
     const [hold] = listBoardHolds(f.holds, { all: true });
     expect([hold?.decision, hold?.decidedBy]).toEqual(["deny", "cli"]);

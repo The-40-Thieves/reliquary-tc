@@ -1,6 +1,7 @@
 // `reliquary-tc board holds|approve|deny` end to end against a real deployment directory: the
 // operator lists held board writes, decides one, and the board's next identical retry gets it.
 import { mkdirSync, writeFileSync } from "node:fs";
+import { userInfo } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { boardApprovalGate, boardEnvelopeRef } from "../src/auth/board-approvals";
@@ -69,6 +70,9 @@ async function board(cmd: BoardCmd): Promise<string> {
 const holds = (configPath: string, over: { all?: boolean; json?: boolean } = {}) =>
   board({ kind: "board", sub: "holds", all: false, configPath, ...over });
 
+const decisions = (configPath: string, over: { json?: boolean } = {}) =>
+  board({ kind: "board", sub: "decisions", configPath, ...over });
+
 describe("reliquary-tc board", () => {
   it("lists no holds, and decides nothing, before auth.db exists", async () => {
     const d = deployment();
@@ -121,5 +125,63 @@ describe("reliquary-tc board", () => {
       `denied ${ref}`,
     );
     await withGate(d.cacheDir, (gate) => expect(gate(envelope)).toEqual({ approval: "deny" }));
+  });
+
+  it("records each decision and its use, and an audit event with the reference and board", async () => {
+    const d = deployment();
+    const ref = boardEnvelopeRef(envelope);
+    expect(await decisions(d.configPath)).toBe("no decisions on held board writes\n");
+    await withGate(d.cacheDir, (gate) => gate(envelope));
+    await board({ kind: "board", sub: "approve", ref, configPath: d.configPath });
+    expect(await decisions(d.configPath)).toContain("not used");
+    await withGate(d.cacheDir, (gate) => {
+      expect(gate(envelope)).toEqual({ approval: "allow" });
+      expect(gate(envelope)).toEqual({ approval: "hold", ref });
+    });
+    await board({ kind: "board", sub: "deny", ref, configPath: d.configPath });
+
+    const who = userInfo().username;
+    const listed = await decisions(d.configPath);
+    expect(listed).toContain(`${ref}\n  board ${envelope.board}  card.complete from alice`);
+    expect(listed).toContain(`by ${who} (cli)`);
+    expect(listed).toMatch(/, used \d{4}-/);
+    expect(JSON.parse(await decisions(d.configPath, { json: true }))).toMatchObject([
+      { ref, board: envelope.board, decision: "allow", by: who, how: "cli" },
+      { ref, board: envelope.board, decision: "deny", by: who, how: "cli", usedAt: null },
+    ]);
+
+    const cache = await openDatabase(join(d.cacheDir, "cache.db"));
+    try {
+      expect(
+        cache.prepare("SELECT event_type, caller, args_hash, error_code FROM event_log").all(),
+      ).toEqual([
+        {
+          event_type: "board_hold_approved",
+          caller: who,
+          args_hash: ref,
+          error_code: envelope.board,
+        },
+        {
+          event_type: "board_hold_denied",
+          caller: who,
+          args_hash: ref,
+          error_code: envelope.board,
+        },
+      ]);
+    } finally {
+      cache.close?.();
+    }
+  });
+
+  it("shows how many writes wait from each sender", async () => {
+    const d = deployment();
+    await withGate(d.cacheDir, (gate) => {
+      gate(envelope);
+      gate({ ...envelope, message_id: "m2" });
+      gate({ ...envelope, sender: "carol" });
+    });
+    const listed = await holds(d.configPath);
+    expect(listed).toContain(`waiting: 2 from alice on board ${envelope.board}\n`);
+    expect(listed).toContain(`waiting: 1 from carol on board ${envelope.board}\n`);
   });
 });

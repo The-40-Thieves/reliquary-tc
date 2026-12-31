@@ -7,18 +7,32 @@
 // next identical retry consumes the decision: it commits when approved and is refused when denied.
 // A decision answers one retry and expires after 24 hours; after either, the envelope is held again.
 //
+// What is held is bounded: a sender has at most MAX_OPEN_HOLDS writes waiting on a board, of at most
+// MAX_HELD_BYTES each, and an undecided hold is dropped after 30 days. A write past a limit is
+// refused, not held, and the server log says why: the board answers the sender `approval_denied`, as
+// for a write a human denied. Every decision is also recorded in board_decisions, which outlives
+// the hold.
+//
 // The agent cannot decide: nothing here reachable by a board write writes a decision. The reference
 // is H(stored envelope) (caravanserai spec section 3), so an approval covers exactly the bytes the
 // human was shown, and a changed envelope is a new hold.
 import { createHash } from "node:crypto";
+import type { AuditEvent } from "../audit";
 import { inWriteTransaction } from "../db/txn";
 import type { Database } from "../db/types";
 import { canonicalJson } from "../hash";
 
-/** The approval gate's answer, in the shape the board host's policy returns. */
-export type BoardApproval = { approval: "allow" | "deny" } | { approval: "hold"; ref: string };
+/** The approval gate's answer, in the shape the board host's policy returns. `reason` is set when a
+ *  limit refused the write. It is for the caller of the gate: the board core reads only `approval`
+ *  and `ref`, so the sender does not see it. */
+export type BoardApproval =
+  | { approval: "allow" }
+  | { approval: "deny"; reason?: string }
+  | { approval: "hold"; ref: string };
 
 export type BoardDecision = "allow" | "deny";
+/** Where a decision was made: the `board` command, or the review page. */
+type DecisionRoute = "cli" | "browser";
 
 export interface BoardHold {
   ref: string;
@@ -36,14 +50,44 @@ export interface BoardHold {
   envelope: string | null;
 }
 
+/** A hold with the decision just made on it. */
+export type DecidedBoardHold = BoardHold & {
+  decision: BoardDecision;
+  decidedAt: number;
+  decidedBy: string;
+};
+
+/** One row of the record of decisions. */
+export interface BoardDecisionRecord {
+  ref: string;
+  board: string;
+  sender: string;
+  kind: string;
+  decision: BoardDecision;
+  by: string;
+  how: DecisionRoute;
+  decidedAt: number;
+  /** When a retry used the decision; null while none has. */
+  usedAt: number | null;
+}
+
 /** How long a decision waits for the retry it answers. */
 export const BOARD_DECISION_TTL_MS = 24 * 60 * 60 * 1000;
-/** Holds and decisions older than this are dropped when a new hold is recorded. */
-const RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+/** How long an undecided hold waits, and a decided one is kept. */
+export const BOARD_HOLD_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+/** Open holds one sender may have on one board. */
+export const MAX_OPEN_HOLDS = 50;
+/** The largest envelope that is held, in bytes of its RFC 8785 form. */
+export const MAX_HELD_BYTES = 64 * 1024;
 const REF = /^sha256:[0-9a-f]{64}$/;
 
 const COLUMNS = `ref, board, sender, message_id AS messageId, kind, held_at AS heldAt,
   decision, decided_at AS decidedAt, decided_by AS decidedBy, consumed_at AS consumedAt, envelope`;
+
+/** An open hold awaits a decision: undecided, or decided but expired unused, and not yet dropped. */
+const OPEN = `consumed_at IS NULL AND COALESCE(decided_at, held_at) > ?
+  AND (decision IS NULL OR decided_at <= ?)`;
+const openAt = (t: number) => [t - BOARD_HOLD_TTL_MS, t - BOARD_DECISION_TTL_MS];
 
 const refOf = (bytes: string) =>
   `sha256:${createHash("sha256").update(bytes, "utf8").digest("hex")}`;
@@ -70,21 +114,47 @@ function liveDecision(hold: BoardHold, t: number): boolean {
   );
 }
 
-function readHold(db: Database, ref: string): BoardHold | undefined {
-  return db.prepare(`SELECT ${COLUMNS} FROM board_holds WHERE ref = ?`).get(ref) as
-    | BoardHold
-    | undefined;
+/** The hold `ref` names, unless it is old enough to be dropped. */
+function readHold(db: Database, ref: string, t: number): BoardHold | undefined {
+  return db
+    .prepare(
+      `SELECT ${COLUMNS} FROM board_holds WHERE ref = ? AND COALESCE(decided_at, held_at) > ?`,
+    )
+    .get(ref, t - BOARD_HOLD_TTL_MS) as BoardHold | undefined;
+}
+
+/** Why a write cannot be held now, or undefined when it can. */
+function holdRefusal(
+  db: Database,
+  write: { board: string; sender: string; bytes: string },
+  t: number,
+): string | undefined {
+  if (Buffer.byteLength(write.bytes, "utf8") > MAX_HELD_BYTES) {
+    return `a write that waits for a decision may have at most ${MAX_HELD_BYTES} bytes`;
+  }
+  const { n } = db
+    .prepare(`SELECT COUNT(*) AS n FROM board_holds WHERE board = ? AND sender = ? AND ${OPEN}`)
+    .get(write.board, write.sender, ...openAt(t)) as { n: number };
+  return n < MAX_OPEN_HOLDS
+    ? undefined
+    : `the sender already has ${n} writes on this board waiting for a decision, and the limit is ${MAX_OPEN_HOLDS} writes`;
 }
 
 /**
  * The approval gate over `db` (auth.db). `holdKinds(board)` names the kinds that board holds for a
- * human; every other kind is allowed. Synchronous, as the board host requires.
+ * human; every other kind is allowed. `warn` takes one line for each write a limit refuses, and
+ * defaults to stderr. Synchronous, as the board host requires.
  */
 export function boardApprovalGate(
   db: Database,
-  opts: { holdKinds: (board: string) => readonly string[]; now?: () => number },
+  opts: {
+    holdKinds: (board: string) => readonly string[];
+    now?: () => number;
+    warn?: (line: string) => void;
+  },
 ): (stored: unknown) => BoardApproval {
   const now = opts.now ?? Date.now;
+  const warn = opts.warn ?? ((line: string) => void process.stderr.write(`[boards] ${line}\n`));
   return (stored) => {
     const kind = text(stored, "kind");
     const board = text(stored, "board");
@@ -93,63 +163,70 @@ export function boardApprovalGate(
     if (!opts.holdKinds(board).includes(kind)) return { approval: "allow" };
     const bytes = canonicalJson(stored);
     const ref = refOf(bytes);
-    return inWriteTransaction(db, "board_approval", (): BoardApproval => {
+    const sender = text(stored, "sender") ?? "";
+    const answer = inWriteTransaction(db, "board_approval", (): BoardApproval => {
       // Read the clock once the write lock is held: a wait for it must not stretch a decision's
       // 24 hours.
       const t = now();
-      const hold = readHold(db, ref);
+      const hold = readHold(db, ref, t);
       if (hold?.decision != null && liveDecision(hold, t)) {
         db.prepare("UPDATE board_holds SET consumed_at = ? WHERE ref = ?").run(t, ref);
+        db.prepare(
+          "UPDATE board_decisions SET used_at = ? WHERE ref = ? AND decided_at = ? AND used_at IS NULL",
+        ).run(t, ref, hold.decidedAt);
         return { approval: hold.decision };
       }
-      if (hold === undefined) {
-        // Only old decisions go: a pending hold stays until a human decides it.
-        db.prepare("DELETE FROM board_holds WHERE decision IS NOT NULL AND decided_at < ?").run(
-          t - RETENTION_MS,
-        );
-        db.prepare(
-          `INSERT INTO board_holds (ref, board, sender, message_id, kind, held_at, envelope)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        ).run(
-          ref,
-          board,
-          text(stored, "sender") ?? "",
-          text(stored, "message_id") ?? "",
-          kind,
-          t,
-          bytes,
-        );
-      } else if (hold.decision !== null) {
-        // Consumed or expired: the envelope waits for a new decision.
+      if (hold?.decision === null) {
+        if (hold.envelope === null) {
+          // Held before the envelope column existed: the same ref, so the same bytes.
+          db.prepare("UPDATE board_holds SET envelope = ? WHERE ref = ?").run(bytes, ref);
+        }
+        return { approval: "hold", ref };
+      }
+      if (hold?.consumedAt === null) {
+        // The decision expired unused, so the hold is already open and counted: no limit applies.
         db.prepare(
           `UPDATE board_holds SET held_at = ?, decision = NULL, decided_at = NULL,
-             decided_by = NULL, consumed_at = NULL, envelope = ? WHERE ref = ?`,
+             decided_by = NULL, envelope = ? WHERE ref = ?`,
         ).run(t, bytes, ref);
-      } else if (hold.envelope === null) {
-        // Held before the envelope column existed: the same ref, so the same bytes.
-        db.prepare("UPDATE board_holds SET envelope = ? WHERE ref = ?").run(bytes, ref);
+        return { approval: "hold", ref };
       }
+      // A new hold, or one whose decision was used and that waits for a new one.
+      const reason = holdRefusal(db, { board, sender, bytes }, t);
+      if (reason !== undefined) return { approval: "deny", reason };
+      db.prepare("DELETE FROM board_holds WHERE ref = ? OR COALESCE(decided_at, held_at) <= ?").run(
+        ref,
+        t - BOARD_HOLD_TTL_MS,
+      );
+      db.prepare(
+        `INSERT INTO board_holds (ref, board, sender, message_id, kind, held_at, envelope)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      ).run(ref, board, sender, text(stored, "message_id") ?? "", kind, t, bytes);
       return { approval: "hold", ref };
     });
+    if (answer.approval === "deny" && answer.reason !== undefined) {
+      warn(`refused a ${kind} write from ${sender} on board ${board}: ${answer.reason}`);
+    }
+    return answer;
   };
 }
 
 /**
- * Decide a held write. Refuses a reference that names no hold, or a hold whose decision still
- * answers the next retry. A decision that was used or expired can be replaced.
+ * Decide a held write, and record the decision. Refuses a reference that names no hold, or a hold
+ * whose decision still answers the next retry. A decision that was used or expired can be replaced.
  */
 export function decideBoardHold(
   db: Database,
   ref: string,
   decision: BoardDecision,
-  opts: { by: string; now?: () => number },
-): BoardHold {
+  opts: { by: string; how: DecisionRoute; now?: () => number },
+): DecidedBoardHold {
   if (!REF.test(ref)) throw new Error(`${JSON.stringify(ref)} is not an envelope hash`);
   const now = opts.now ?? Date.now;
   return inWriteTransaction(db, "board_approval", () => {
     // As in the gate: the clock is read once the write lock is held.
     const t = now();
-    const hold = readHold(db, ref);
+    const hold = readHold(db, ref, t);
     if (hold === undefined) throw new Error(`no held board write has reference ${ref}`);
     if (liveDecision(hold, t)) {
       throw new Error(`held board write ${ref} is already decided (${hold.decision})`);
@@ -158,27 +235,95 @@ export function decideBoardHold(
       `UPDATE board_holds SET decision = ?, decided_at = ?, decided_by = ?, consumed_at = NULL
        WHERE ref = ?`,
     ).run(decision, t, opts.by, ref);
+    db.prepare(
+      `INSERT INTO board_decisions (ref, board, sender, kind, decision, decided_by, how, decided_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(ref, hold.board, hold.sender, hold.kind, decision, opts.by, opts.how, t);
     return { ...hold, decision, decidedAt: t, decidedBy: opts.by, consumedAt: null };
   });
 }
 
+/** The audit event of a decision: the reference in `args_hash`, the board in `error_code` (the
+ *  column that carries an event's detail). */
+export function boardDecisionEvent(hold: DecidedBoardHold): AuditEvent {
+  return {
+    ts: hold.decidedAt,
+    caller: hold.decidedBy,
+    status: "ok",
+    error_code: hold.board,
+    args_hash: hold.ref,
+    event_type: hold.decision === "allow" ? "board_hold_approved" : "board_hold_denied",
+  };
+}
+
+/** False on an auth.db from before the board_holds table, which holds nothing. */
+function hasHolds(db: Database): boolean {
+  return (
+    db
+      .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'board_holds'")
+      .get() !== undefined
+  );
+}
+
 /**
- * Held writes awaiting a decision, oldest first: undecided, or decided but expired unused. With
- * `all`, every recorded hold. An auth.db from before the board_holds table holds none.
+ * Open holds, oldest first: the first `limit` of those after the hold `after`. With `all`, every
+ * recorded hold.
  */
 export function listBoardHolds(
   db: Database,
-  opts: { all?: boolean; now?: number } = {},
+  opts: {
+    all?: boolean;
+    now?: number;
+    after?: Pick<BoardHold, "heldAt" | "ref">;
+    limit?: number;
+  } = {},
 ): BoardHold[] {
-  const table = db
-    .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'board_holds'")
-    .get();
-  if (table === undefined) return [];
-  const where = opts.all
-    ? ""
-    : "WHERE decision IS NULL OR (consumed_at IS NULL AND decided_at + ? <= ?)";
-  const args = opts.all ? [] : [BOARD_DECISION_TTL_MS, opts.now ?? Date.now()];
+  if (!hasHolds(db)) return [];
+  const { after } = opts;
   return db
-    .prepare(`SELECT ${COLUMNS} FROM board_holds ${where} ORDER BY held_at, ref`)
-    .all(...args) as BoardHold[];
+    .prepare(
+      `SELECT ${COLUMNS} FROM board_holds WHERE ${opts.all ? "TRUE" : OPEN}
+       AND (held_at, ref) > (?, ?) ORDER BY held_at, ref LIMIT ?`,
+    )
+    .all(
+      ...(opts.all ? [] : openAt(opts.now ?? Date.now())),
+      after?.heldAt ?? -1,
+      after?.ref ?? "",
+      opts.limit ?? -1,
+    ) as BoardHold[];
+}
+
+/** The open hold `ref` names, if there is one. */
+export function openBoardHold(db: Database, ref: string, now: number): BoardHold | undefined {
+  return db
+    .prepare(`SELECT ${COLUMNS} FROM board_holds WHERE ref = ? AND ${OPEN}`)
+    .get(ref, ...openAt(now)) as BoardHold | undefined;
+}
+
+/** How many open holds a sender has on a board. */
+export interface BoardHoldCount {
+  board: string;
+  sender: string;
+  held: number;
+}
+
+/** Open holds per board and sender, the one waiting longest first. */
+export function countBoardHolds(db: Database, now: number): BoardHoldCount[] {
+  if (!hasHolds(db)) return [];
+  return db
+    .prepare(
+      `SELECT board, sender, COUNT(*) AS held FROM board_holds WHERE ${OPEN}
+       GROUP BY board, sender ORDER BY MIN(held_at), board, sender`,
+    )
+    .all(...openAt(now)) as BoardHoldCount[];
+}
+
+/** Every recorded decision, oldest first. */
+export function listBoardDecisions(db: Database): BoardDecisionRecord[] {
+  return db
+    .prepare(
+      `SELECT ref, board, sender, kind, decision, decided_by AS "by", how,
+         decided_at AS decidedAt, used_at AS usedAt FROM board_decisions ORDER BY id`,
+    )
+    .all() as BoardDecisionRecord[];
 }
