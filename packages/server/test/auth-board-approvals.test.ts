@@ -236,6 +236,31 @@ describe("decideBoardHold", () => {
     expect([decided.decision, decided.decidedAt]).toEqual(["deny", T0 + DAY + 1000]);
   });
 
+  it("drops expired holds also when the decision is refused or cannot be written", () => {
+    const f = fixture();
+    const recorded = () => listBoardHolds(f.db, { all: true }).map((h) => h.ref);
+    const decide = (ref: string) => () =>
+      decideBoardHold(f.db, ref, "allow", { by: "cli", how: "cli", now: () => f.clock.t });
+    const hold = (message_id: string) => (f.gate(envelope({ message_id })) as { ref: string }).ref;
+
+    const old = hold("old");
+    f.clock.t += 30 * DAY;
+    expect(recorded()).toEqual([old]);
+    expect(decide(old)).toThrow(/no held board write/);
+    expect(recorded()).toEqual([]);
+
+    hold("older");
+    f.clock.t += DAY;
+    const kept = hold("kept");
+    f.clock.t += 29 * DAY;
+    f.db.exec(`CREATE TRIGGER no_record BEFORE INSERT ON board_decisions
+      BEGIN SELECT RAISE(ABORT, 'the record cannot be written'); END`);
+    expect(decide(kept)).toThrow(/cannot be written/);
+    // The clean-up stays; the decision without its record does not.
+    expect(recorded()).toEqual([kept]);
+    expect(openBoardHold(f.db, kept, f.clock.t)?.decision).toBeNull();
+  });
+
   it("refuses a malformed reference", () => {
     const f = fixture();
     expect(() =>

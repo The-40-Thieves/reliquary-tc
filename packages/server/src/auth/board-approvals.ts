@@ -120,11 +120,15 @@ export function liveDecision(hold: BoardHold, t: number): boolean {
   );
 }
 
-/** The hold `ref` names. Deletes every expired hold first, so it never returns one. */
-function currentHold(db: Database, ref: string, t: number): BoardHold | undefined {
+function dropExpiredHolds(db: Database, t: number): void {
   db.prepare("DELETE FROM board_holds WHERE COALESCE(decided_at, held_at) <= ?").run(
     t - BOARD_HOLD_TTL_MS,
   );
+}
+
+/** The hold `ref` names. Deletes every expired hold first, so it never returns one. */
+function currentHold(db: Database, ref: string, t: number): BoardHold | undefined {
+  dropExpiredHolds(db, t);
   return db.prepare(`SELECT ${COLUMNS} FROM board_holds WHERE ref = ?`).get(ref) as
     | BoardHold
     | undefined;
@@ -245,6 +249,8 @@ export function decideBoardHold(
 ): DecidedBoardHold {
   if (!REF.test(ref)) throw new Error(`${JSON.stringify(ref)} is not an envelope hash`);
   const now = opts.now ?? Date.now;
+  // In a transaction of its own, so that a decision that is refused or fails does not undo it.
+  inWriteTransaction(db, "board_approval", () => dropExpiredHolds(db, now()));
   return inWriteTransaction(db, "board_approval", () => {
     // As in the gate: the clock is read once the write lock is held.
     const t = now();
