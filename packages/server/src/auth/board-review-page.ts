@@ -1,9 +1,15 @@
-// Pages for held coordination board writes: the list of holds awaiting a decision, and one hold
-// with its envelope and the passkey decision controls. Same stylesheet, script and headers as the
-// note review pages; the envelope is shown exactly, every string made visible (controls and
+// Pages for held coordination board writes: the list of waiting holds, decided ones included, and one
+// hold with its envelope and the passkey decision controls. Same stylesheet, script and headers as
+// the note review pages; the envelope is shown exactly, every string made visible (controls and
 // invisible characters as escapes), so the operator sees the bytes the approval covers.
 import { escapeHtml } from "./as-pages";
-import { type BoardHold, type BoardHoldCount, MAX_HELD_BYTES } from "./board-approvals";
+import {
+  BOARD_DECISION_TTL_MS,
+  type BoardHold,
+  type BoardHoldCount,
+  MAX_HELD_BYTES,
+  MAX_OPEN_HOLDS,
+} from "./board-approvals";
 import { visibleText } from "./review-inert-text";
 import { utcTimeTag } from "./review-outcome";
 import { type DecisionPageBinding, renderDecisionPanel } from "./review-page";
@@ -22,12 +28,14 @@ const summary = (hold: BoardHold) =>
 
 export interface BoardHoldInboxItem {
   hold: BoardHold;
-  csrf: string;
+  /** The token that opens the hold. Absent on a decided one that waits for its retry: there is
+   *  nothing left to decide. */
+  csrf?: string;
 }
 
 export interface BoardHoldInbox {
   items: readonly BoardHoldInboxItem[];
-  /** Open holds per sender, over every page. */
+  /** Waiting holds per sender, over every page. */
   senders: readonly BoardHoldCount[];
   /** The address of the next page, when there is one. */
   next?: string;
@@ -35,18 +43,26 @@ export interface BoardHoldInbox {
   continued: boolean;
 }
 
-/** One page of holds awaiting a decision, oldest first. Opening one decides nothing. */
-export function renderBoardHoldInbox({ items, senders, next, continued }: BoardHoldInbox): string {
-  const forms = items.map(
-    ({ hold, csrf }) => `<li><form method="post" action="${BOARD_REVIEW_BASE}/present">
+function inboxItem({ hold, csrf }: BoardHoldInboxItem): string {
+  const held = `Held ${utcTimeTag(hold.heldAt)}.`;
+  if (csrf === undefined) {
+    const at = hold.decidedAt ?? 0;
+    return `<li><p>${summary(hold)}</p>
+<p>${held} ${hold.decision === "allow" ? "Approved" : "Declined"} ${utcTimeTag(at)}. Waits until ${utcTimeTag(at + BOARD_DECISION_TTL_MS)} for the sender to send it again.</p></li>`;
+  }
+  return `<li><form method="post" action="${BOARD_REVIEW_BASE}/present">
 <input type="hidden" name="ref" value="${escapeHtml(hold.ref)}">
 <input type="hidden" name="csrf" value="${escapeHtml(csrf)}">
 <button type="submit">Review ${summary(hold)}</button>
-</form><p>Held ${utcTimeTag(hold.heldAt)}.</p></li>`,
-  );
+</form><p>${held}</p></li>`;
+}
+
+/** One page of waiting holds, oldest first. Opening one decides nothing. */
+export function renderBoardHoldInbox({ items, senders, next, continued }: BoardHoldInbox): string {
+  const forms = items.map(inboxItem);
   const counts = senders.map(
-    ({ board, sender, held }) =>
-      `<li>${visibleText(sender)} on board ${visibleText(board)}: ${held}</li>`,
+    ({ board, sender, held, decided }) =>
+      `<li>${visibleText(sender)} on board ${visibleText(board)}: ${held}${decided > 0 ? `, ${decided} of them decided` : ""}</li>`,
   );
   const links = [
     ...(continued ? [`<li><a href="${BOARD_REVIEW_BASE}">First page</a></li>`] : []),
@@ -54,8 +70,8 @@ export function renderBoardHoldInbox({ items, senders, next, continued }: BoardH
   ];
   return page(
     "Held board writes",
-    `<p>Board writes an agent sent that wait for a human decision. Opening one does not approve it. The oldest come first.</p>
-${counts.length ? `<h2>Waiting from each sender</h2><ul>${counts.join("")}</ul>` : ""}
+    `<p>Board writes an agent sent that wait for a human decision, or for the agent to send them again after one. Opening one does not approve it. The oldest come first.</p>
+${counts.length ? `<h2>Waiting from each sender</h2><p>A sender can have ${MAX_OPEN_HOLDS} writes waiting on a board. A decided write counts until the sender sends it again.</p><ul>${counts.join("")}</ul>` : ""}
 ${forms.length ? `<ul class="pending">${forms.join("")}</ul>` : `<p>No ${continued ? "more " : ""}held board writes.</p>`}
 ${links.length ? `<nav aria-label="Pages"><ul>${links.join("")}</ul></nav>` : ""}`,
   );

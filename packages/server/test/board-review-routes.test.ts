@@ -3,7 +3,7 @@
 // commits once. Anything without that operator's session (an agent's bearer token included) gets
 // 404 and decides nothing.
 import { afterEach, describe, expect, it } from "vitest";
-import { boardApprovalGate, listBoardHolds } from "../src/auth/board-approvals";
+import { boardApprovalGate, decideBoardHold, listBoardHolds } from "../src/auth/board-approvals";
 import { PendingReviewStore } from "../src/auth/review-pending";
 import { provisionAuthDb, provisionCacheDb } from "../src/db/provision";
 import { openMemoryDb } from "./helpers";
@@ -55,14 +55,17 @@ type Fixture = Awaited<ReturnType<typeof composition>>;
 const inbox = (f: Fixture, headers: Record<string, string> = f.browser) =>
   f.app.request(`${f.rp.origin}/oauth/review/board`, { headers });
 
-async function present(f: Fixture): Promise<string> {
-  const list = await (await inbox(f)).text();
-  const csrf = /name="csrf" value="([A-Za-z0-9_-]{43})"/.exec(list)?.[1] ?? "";
-  const page = await f.app.request(`${f.rp.origin}/oauth/review/board/present`, {
+const postPresent = (f: Fixture, csrf: string) =>
+  f.app.request(`${f.rp.origin}/oauth/review/board/present`, {
     method: "POST",
     headers: { ...f.browser, "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({ ref: f.ref, csrf }),
   });
+
+async function present(f: Fixture): Promise<string> {
+  const list = await (await inbox(f)).text();
+  const csrf = /name="csrf" value="([A-Za-z0-9_-]{43})"/.exec(list)?.[1] ?? "";
+  const page = await postPresent(f, csrf);
   expect(page.status).toBe(200);
   return page.text();
 }
@@ -150,6 +153,28 @@ describe("/oauth/review/board", () => {
     );
 
     expect((await get("/oauth/review/board?after=nonsense")).status).toBe(404);
+  });
+
+  it("shows a decided write until its retry, with no way to open or decide it", async () => {
+    const f = await composition();
+    const list = async () => (await inbox(f)).text();
+    // Opened before the decision, so its tokens are good ones.
+    const opened = await present(f);
+    const csrf = /name="csrf" value="([^"]+)"/.exec(await list())?.[1] ?? "";
+    const { ref: other } = f.gate({ ...envelope, message_id: "m2" }) as { ref: string };
+    decideBoardHold(f.holds, f.ref, "allow", { by: "root", how: "cli" });
+
+    const html = await list();
+    expect(html).toContain(`<p>card.complete from alice on board ${envelope.board}</p>`);
+    expect(html).toMatch(/Approved <time [^>]+>[^<]+<\/time>\. Waits until <time /);
+    expect(html).toContain(`<li>alice on board ${envelope.board}: 2, 1 of them decided</li>`);
+    // The only form is the undecided write's.
+    expect([...html.matchAll(/name="ref" value="([^"]+)"/g)].map((m) => m[1])).toEqual([other]);
+    expect((await postPresent(f, csrf)).status).toBe(404);
+    expect((await decide(f, opened, "decline")("options", {})).status).toBe(404);
+
+    expect(f.gate(envelope)).toEqual({ approval: "allow" });
+    expect(await list()).toContain(`<li>alice on board ${envelope.board}: 1</li>`);
   });
 
   it("walks a list of more than eight pages within a minute", async () => {

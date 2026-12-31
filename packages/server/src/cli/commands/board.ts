@@ -1,6 +1,7 @@
-// `reliquary-tc board holds [path] [--all] [--json]` lists coordination board writes held for a
-// human decision. `reliquary-tc board approve|deny <ref> [--config <path>]` decides one: the
-// sender's next identical retry commits (approve) or is refused (deny), once, within 24 hours.
+// `reliquary-tc board holds [path] [--all] [--json]` lists the held coordination board writes that
+// wait for a human decision, or for the retry that uses one. `reliquary-tc board approve|deny <ref>
+// [--config <path>]` decides one: the sender's next identical retry commits (approve) or is refused
+// (deny), once, within 24 hours.
 // `reliquary-tc board decisions [path] [--json]` lists every decision made, by whom and when used.
 //
 // Same boundary as `auth`: filesystem access to the cache directory is the credential, so the
@@ -15,12 +16,14 @@ import {
   BOARD_DECISION_TTL_MS,
   BOARD_HOLD_TTL_MS,
   type BoardHold,
+  type BoardHoldCount,
   boardDecisionEvent,
   countBoardHolds,
   type DecidedBoardHold,
   decideBoardHold,
   listBoardDecisions,
   listBoardHolds,
+  liveDecision,
 } from "../../auth/board-approvals";
 import { authDbPath } from "../../auth/registry";
 import { openConfiguredDatabase } from "../../db/open";
@@ -46,10 +49,24 @@ function systemAccount(): string {
 }
 
 function stateOf(h: BoardHold, now: number): string {
-  if (h.decision === null) return h.heldAt + BOARD_HOLD_TTL_MS <= now ? "expired" : "pending";
   const decided = `${h.decision === "allow" ? "approved" : "denied"} ${iso(h.decidedAt)}`;
   if (h.consumedAt !== null) return `${decided}, used ${iso(h.consumedAt)}`;
-  return (h.decidedAt ?? 0) + BOARD_DECISION_TTL_MS <= now ? `${decided}, expired unused` : decided;
+  if (liveDecision(h, now))
+    return `${decided}, waits for a retry until ${iso((h.decidedAt ?? 0) + BOARD_DECISION_TTL_MS)}`;
+  if ((h.decidedAt ?? h.heldAt) + BOARD_HOLD_TTL_MS <= now) return "expired";
+  return h.decision === null ? "pending" : `pending again: ${decided}, expired unused`;
+}
+
+function printHolds(holds: BoardHold[], counts: BoardHoldCount[], now: number): void {
+  for (const h of holds) {
+    process.stdout.write(
+      `${h.ref}\n  board ${h.board}  ${h.kind} from ${h.sender} (${h.messageId})  held ${iso(h.heldAt)}  ${stateOf(h, now)}\n`,
+    );
+  }
+  for (const { board, sender, held, decided } of counts) {
+    const some = decided > 0 ? `, ${decided} of them decided` : "";
+    process.stdout.write(`waiting: ${held} from ${sender} on board ${board}${some}\n`);
+  }
 }
 
 export async function run_board(cmd: Cmd<"board">): Promise<void> {
@@ -70,14 +87,7 @@ export async function run_board(cmd: Cmd<"board">): Promise<void> {
       } else if (holds.length === 0) {
         process.stdout.write("no held board writes\n");
       } else {
-        for (const h of holds) {
-          process.stdout.write(
-            `${h.ref}\n  board ${h.board}  ${h.kind} from ${h.sender} (${h.messageId})  held ${iso(h.heldAt)}  ${stateOf(h, now)}\n`,
-          );
-        }
-        for (const { board, sender, held } of countBoardHolds(db, now)) {
-          process.stdout.write(`waiting: ${held} from ${sender} on board ${board}\n`);
-        }
+        printHolds(holds, countBoardHolds(db, now), now);
       }
     } finally {
       db.close?.();

@@ -209,13 +209,15 @@ describe("decideBoardHold", () => {
     ).toThrow(/already decided/);
   });
 
-  it("decides again once a decision expired unused, and lists it as pending", () => {
+  it("decides again once a decision expired unused, and lists it all the time", () => {
     const f = fixture();
     const { ref } = f.gate(envelope()) as { ref: string };
     decideBoardHold(f.db, ref, "allow", { by: "cli", how: "cli", now: () => T0 });
     const later = T0 + DAY + 1;
     expect(listBoardHolds(f.db, { now: later }).map((h) => h.ref)).toEqual([ref]);
-    expect(listBoardHolds(f.db, { now: T0 + 1 })).toEqual([]);
+    expect(listBoardHolds(f.db, { now: T0 + 1 }).map((h) => h.decision)).toEqual(["allow"]);
+    expect(openBoardHold(f.db, ref, T0 + 1)).toBeUndefined();
+    expect(openBoardHold(f.db, ref, later)?.ref).toBe(ref);
     decideBoardHold(f.db, ref, "deny", { by: "cli", how: "cli", now: () => later });
     f.clock.t = later + 1;
     expect(f.gate(envelope())).toEqual({ approval: "deny" });
@@ -278,10 +280,36 @@ describe("limits on held writes", () => {
     const other = "01JF0000000000000000000009";
     expect(f.gate(envelope({ board: other }))).toMatchObject({ approval: "hold" });
     expect(countBoardHolds(f.db, f.clock.t)).toEqual([
-      { board: BOARD, sender: "alice", held: MAX_OPEN_HOLDS },
-      { board: BOARD, sender: "carol", held: 1 },
-      { board: other, sender: "alice", held: 1 },
+      { board: BOARD, sender: "alice", held: MAX_OPEN_HOLDS, decided: 0 },
+      { board: BOARD, sender: "carol", held: 1, decided: 0 },
+      { board: other, sender: "alice", held: 1, decided: 0 },
     ]);
+  });
+
+  it("lists and counts every hold that fills the limit, decided ones until their retry", () => {
+    const f = fixture();
+    const refs = fill(f, MAX_OPEN_HOLDS);
+    const [first, second] = refs as [string, string];
+    const at = f.clock.t;
+    decideBoardHold(f.db, first, "allow", { by: "cli", how: "cli", now: () => at });
+    decideBoardHold(f.db, second, "deny", { by: "cli", how: "cli", now: () => at });
+    const shown = (now: number) => [
+      listBoardHolds(f.db, { now }).map((h) => h.ref),
+      countBoardHolds(f.db, now),
+    ];
+    const alice = { board: BOARD, sender: "alice" };
+    // The gate refuses a further write because of exactly these.
+    expect(f.gate(envelope({ message_id: "over" }))).toMatchObject({ approval: "deny" });
+    expect(shown(at)).toEqual([refs, [{ ...alice, held: MAX_OPEN_HOLDS, decided: 2 }]]);
+    // An expired decision leaves the hold in its place, to be decided again.
+    expect(shown(at + DAY)).toEqual([refs, [{ ...alice, held: MAX_OPEN_HOLDS, decided: 0 }]]);
+    // A retry that uses the decision makes room, and takes the hold off the list.
+    expect(f.gate(envelope({ message_id: "fill-0" }))).toEqual({ approval: "allow" });
+    expect(shown(at)).toEqual([
+      refs.slice(1),
+      [{ ...alice, held: MAX_OPEN_HOLDS - 1, decided: 1 }],
+    ]);
+    expect(f.gate(envelope({ message_id: "over" }))).toMatchObject({ approval: "hold" });
   });
 
   it("applies the limit to a write that would be held again after its decision was used", () => {
@@ -561,7 +589,7 @@ describe("upgrading an auth.db that already has holds", () => {
       listBoardHolds(db, { now })
         .map((h) => h.ref)
         .sort(),
-    ).toEqual([...open].sort());
+    ).toEqual([live, ...open].sort());
     expect(() =>
       decideBoardHold(db, old, "allow", { by: "cli", how: "cli", now: () => now }),
     ).toThrow(/no held board write/);

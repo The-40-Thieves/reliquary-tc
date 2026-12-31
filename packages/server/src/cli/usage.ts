@@ -332,11 +332,11 @@ Usage:
                                           anchored head, so a chain rewritten, truncated or forked
                                           after an anchor fails. Read-only. Exits 1 on any failure.
   reliquary-tc board holds [path] [--all] [--json]
-                                          List coordination board writes held for a human decision
-                                          (--all: decided and used ones too). Each line starts with
-                                          the reference to approve or deny. A sender may have 50
-                                          writes waiting on a board, for a decision or for the retry
-                                          that uses it; one undecided for 30 days is dropped.
+                                          List held coordination board writes that wait for a human
+                                          decision, or for the retry that uses it (--all: used ones
+                                          too). Each line starts with the reference to approve or
+                                          deny. A sender may have 50 writes waiting on a board;
+                                          one undecided for 30 days is dropped.
   reliquary-tc board decisions [path] [--json]
                                           List every decision on held board writes, oldest first: who
                                           made it, when, from the command or the review page, and

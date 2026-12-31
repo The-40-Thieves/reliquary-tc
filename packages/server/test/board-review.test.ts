@@ -73,12 +73,12 @@ describe("mayDecideBoardHolds", () => {
 describe("BoardReviewDecisions", () => {
   it("lists a held write with its envelope, and only to an admin:board operator", async () => {
     const f = await fixture();
-    expect(f.decisions.pending(f.session, f.now)?.holds.map((h) => [h.ref, h.envelope])).toEqual([
+    expect(f.decisions.waiting(f.session, f.now)?.holds.map((h) => [h.ref, h.envelope])).toEqual([
       [f.ref, expect.stringContaining('"note":"done"')],
     ]);
     expect(f.decisions.held(f.ref, f.session, f.now)?.ref).toBe(f.ref);
     setScopes(f.oauth, f.user.sub, null);
-    expect(f.decisions.pending(f.session, f.now)).toBeUndefined();
+    expect(f.decisions.waiting(f.session, f.now)).toBeUndefined();
     expect(f.decisions.held(f.ref, f.session, f.now)).toBeUndefined();
   });
 
@@ -162,6 +162,15 @@ describe("BoardReviewDecisions", () => {
     expect(await approve(f, assertion)).toBe(false);
     const [hold] = listBoardHolds(f.holds, { all: true });
     expect([hold?.decision, hold?.decidedBy]).toEqual(["deny", "cli"]);
+    // It stays in the list until its retry, and cannot be opened or decided.
+    expect(f.decisions.waiting(f.session, f.now)).toMatchObject({
+      holds: [{ ref: f.ref, decision: "deny" }],
+      senders: [{ sender: "alice", held: 1, decided: 1 }],
+    });
+    expect(f.decisions.held(f.ref, f.session, f.now)).toBeUndefined();
+    expect(
+      await f.decisions.beginVerification(f.ref, f.session, "approve", f.rp, () => f.now),
+    ).toBeUndefined();
   });
 
   it("offers no ceremony for a reference that names no pending hold", async () => {

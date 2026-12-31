@@ -89,10 +89,11 @@ const REF = /^sha256:[0-9a-f]{64}$/;
 const COLUMNS = `ref, board, sender, message_id AS messageId, kind, held_at AS heldAt,
   decision, decided_at AS decidedAt, decided_by AS decidedBy, consumed_at AS consumedAt, envelope`;
 
-/** An open hold awaits a decision: undecided, or decided but expired unused, and not yet dropped. */
-const OPEN = `consumed_at IS NULL AND COALESCE(decided_at, held_at) > ?
-  AND (decision IS NULL OR decided_at <= ?)`;
-const openAt = (t: number) => [t - BOARD_HOLD_TTL_MS, t - BOARD_DECISION_TTL_MS];
+/** A waiting hold counts toward its sender's limit: it waits for a decision, or for the retry that
+ *  uses one, and is not yet dropped. */
+const WAITING = "consumed_at IS NULL AND COALESCE(decided_at, held_at) > ?";
+/** An open hold is a waiting one that can be decided: undecided, or its decision expired unused. */
+const OPEN = `${WAITING} AND (decision IS NULL OR decided_at <= ?)`;
 
 const refOf = (bytes: string) =>
   `sha256:${createHash("sha256").update(bytes, "utf8").digest("hex")}`;
@@ -111,7 +112,7 @@ function text(stored: unknown, key: string): string | undefined {
 }
 
 /** A decision that still answers the next retry: made, not yet used, and under 24 hours old. */
-function liveDecision(hold: BoardHold, t: number): boolean {
+export function liveDecision(hold: BoardHold, t: number): boolean {
   return (
     hold.decision !== null &&
     hold.consumedAt === null &&
@@ -287,8 +288,9 @@ function hasHolds(db: Database): boolean {
 }
 
 /**
- * Open holds, oldest first: the first `limit` of those after the hold `after`. With `all`, every
- * recorded hold.
+ * Waiting holds, oldest first: the first `limit` of those after the hold `after`. `liveDecision`
+ * tells those that wait for a retry from those that wait for a decision. With `all`, every recorded
+ * hold.
  */
 export function listBoardHolds(
   db: Database,
@@ -303,11 +305,11 @@ export function listBoardHolds(
   const { after } = opts;
   return db
     .prepare(
-      `SELECT ${COLUMNS} FROM board_holds WHERE ${opts.all ? "TRUE" : OPEN}
+      `SELECT ${COLUMNS} FROM board_holds WHERE ${opts.all ? "TRUE" : WAITING}
        AND (held_at, ref) > (?, ?) ORDER BY held_at, ref LIMIT ?`,
     )
     .all(
-      ...(opts.all ? [] : openAt(opts.now ?? Date.now())),
+      ...(opts.all ? [] : [(opts.now ?? Date.now()) - BOARD_HOLD_TTL_MS]),
       after?.heldAt ?? -1,
       after?.ref ?? "",
       opts.limit ?? -1,
@@ -318,25 +320,30 @@ export function listBoardHolds(
 export function openBoardHold(db: Database, ref: string, now: number): BoardHold | undefined {
   return db
     .prepare(`SELECT ${COLUMNS} FROM board_holds WHERE ref = ? AND ${OPEN}`)
-    .get(ref, ...openAt(now)) as BoardHold | undefined;
+    .get(ref, now - BOARD_HOLD_TTL_MS, now - BOARD_DECISION_TTL_MS) as BoardHold | undefined;
 }
 
-/** How many open holds a sender has on a board. */
+/** How many waiting holds a sender has on a board. */
 export interface BoardHoldCount {
   board: string;
   sender: string;
+  /** All of them: what MAX_OPEN_HOLDS limits. */
   held: number;
+  /** Those of them that are decided and wait for the sender's retry. */
+  decided: number;
 }
 
-/** Open holds per board and sender, the one waiting longest first. */
+/** Waiting holds per board and sender, the one waiting longest first. */
 export function countBoardHolds(db: Database, now: number): BoardHoldCount[] {
   if (!hasHolds(db)) return [];
   return db
     .prepare(
-      `SELECT board, sender, COUNT(*) AS held FROM board_holds WHERE ${OPEN}
+      `SELECT board, sender, COUNT(*) AS held,
+         COUNT(CASE WHEN decided_at > ? THEN 1 END) AS decided
+       FROM board_holds WHERE ${WAITING}
        GROUP BY board, sender ORDER BY MIN(held_at), board, sender`,
     )
-    .all(...openAt(now)) as BoardHoldCount[];
+    .all(now - BOARD_DECISION_TTL_MS, now - BOARD_HOLD_TTL_MS) as BoardHoldCount[];
 }
 
 /** Every recorded decision, oldest first. */
