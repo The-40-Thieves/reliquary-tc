@@ -440,6 +440,57 @@ describe("token mint --persona, from the command line to the verifier", () => {
     expect(existsSync(authDb)).toBe(false);
   });
 
+  it.each([
+    `${HOME}/`,
+    `${MCP}/`,
+    HOME.toLowerCase(),
+    HOME.replace("/01J", "/%301J"),
+    HOME.replace("https:", "http:"),
+    HOME.replace("https://", ""),
+    HOME.replace(".test/", ".test:8443/"),
+    encodeURIComponent(HOME),
+    `${HOME}/a2a`,
+    `${HOME}/partyline/wake/codex@cave`,
+    `${R}/boards/${BOARD}`,
+    `${HOME},${MCP}`,
+  ])("refuses a persona token for %s, which is almost a board's address", async (aud) => {
+    const { configPath, authDb } = deploy();
+    const asked = mint(configPath, "--persona", "writer", "--aud", aud);
+    await expect(asked).rejects.toThrow(/not an address.*exactly/);
+    expect(existsSync(authDb)).toBe(false);
+    // Only a persona token could be meant for a board.
+    expect(decodeJwt((await mint(configPath, "--aud", aud)).out).aud).toBe(aud);
+  });
+
+  it("mints a persona token for an audience that is no board's, whatever its path", async () => {
+    const { configPath } = deploy();
+    const elsewhere = "https://elsewhere.test/boards/x";
+    const token = await mint(configPath, "--persona", "writer", "--aud", elsewhere);
+    expect(decodeJwt(token.out).aud).toBe(elsewhere);
+
+    // The vault endpoint itself may sit under such a path.
+    const resource = "https://boards.test/boards/mcp";
+    const own = deploy({ auth: { ...auth, resource } });
+    expect(decodeJwt((await mint(own.configPath, "--persona", "writer")).out).aud).toBe(resource);
+  });
+
+  it("checks a board's address that a persona token takes from auth.audience", async () => {
+    const one = deploy({ auth: { ...auth, audience: HOME } });
+    await expect(mint(one.configPath, "--persona", "noAgent")).rejects.toThrow(/no role on/);
+    const { out: token } = await mint(one.configPath, "--persona", "writer");
+    expect(decodeJwt(token)).toMatchObject({ aud: HOME, persona: "writer" });
+
+    const { configPath, authDb } = deploy({ auth: { ...auth, audience: [R, HOME] } });
+    await expect(mint(configPath, "--persona", "writer")).rejects.toThrow(/auth\.audience.*--aud/);
+    expect(existsSync(authDb)).toBe(false);
+    for (const aud of [R, HOME]) {
+      const { out: chosen } = await mint(configPath, "--persona", "writer", "--aud", aud);
+      expect(decodeJwt(chosen).aud).toBe(aud);
+    }
+    // Without a persona the configured value is taken whole, as before.
+    expect(decodeJwt((await mint(configPath)).out).aud).toEqual([R, HOME]);
+  });
+
   it("refuses a persona where the config has none", async () => {
     const { configPath } = deploy({ personas: undefined, boards: undefined });
     await expect(mint(configPath, "--persona", "writer")).rejects.toThrow(/no personas/);

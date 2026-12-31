@@ -86,6 +86,22 @@ export function namesABoard(resource: string, audience: string): boolean {
   }
 }
 
+const unescaped = (text: string): string =>
+  text.replace(/%[0-9a-f]{2}/gi, (hex) => String.fromCharCode(Number.parseInt(hex.slice(1), 16)));
+
+/** True when a person who wrote `audience` probably meant a board of this server: the host of
+ *  `resource` and a path with `/boards/` in it, whatever the scheme, port, case or escapes. For
+ *  advice on input only. What a token is good for is decided by `namesABoard`. */
+export function resemblesABoard(resource: string, audience: string): boolean {
+  const text = unescaped(audience);
+  try {
+    const u = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `https://${text}`);
+    return u.hostname === new URL(resource).hostname && /\/boards\//i.test(u.pathname);
+  } catch {
+    return false;
+  }
+}
+
 /** Every resource the authorization server issues tokens for: the vault endpoint's names
  *  (`allowedResources`) and the addresses of the configured boards (`boards`, their ids). */
 export function issuableResources(resource: string, boards: readonly string[]): string[] {

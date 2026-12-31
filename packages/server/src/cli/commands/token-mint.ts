@@ -27,7 +27,12 @@ import { personaMayUse, resolvePersona } from "../../auth/persona";
 import { type AuthRegistry, summarizeScopes } from "../../auth/registry";
 import { openAuthRegistry } from "../../auth/registry-open";
 import { isReservedPrincipal } from "../../auth/reserved-principals";
-import { boardResources, namesABoard } from "../../auth/resource-set";
+import {
+  allowedResources,
+  boardResources,
+  namesABoard,
+  resemblesABoard,
+} from "../../auth/resource-set";
 import { importSigningKey, isAsymmetricAlg } from "../../auth/signing-keys";
 import { applyEnvOverlays } from "../../config/load";
 import { CliError } from "../args";
@@ -40,7 +45,7 @@ export type TokenMintCmd = Cmd<"token-mint">;
 interface AuthShape {
   mode?: string;
   jwtSecret?: string;
-  audience?: string;
+  audience?: string | string[];
   resource?: string;
   tokenTtlSeconds?: number;
 }
@@ -161,7 +166,8 @@ export function planMint(auth: AuthShape, cmd: TokenMintCmd, now: number): MintP
   if (aud) claims.aud = aud;
   // Vault binding is what makes a token single-vault: the dispatcher compares any `vault` argument
   // against this claim (THE-267). Omitted means unbound, which on a multi-vault server is the
-  // permissive case — so it is never defaulted.
+  // permissive case — so it is never defaulted. With a persona, omitted means the persona's first
+  // vault at /mcp and any of its vaults at boards.
   if (cmd.vault) claims.vault = cmd.vault;
   if (cmd.persona !== undefined) claims.persona = cmd.persona;
   return { claims, ttlSeconds };
@@ -180,16 +186,33 @@ function personaRefusal(cfg: ServerConfig, persona: string, vault: string | unde
 }
 
 /**
- * Refuse a persona, or a board's address as --aud, that this server would refuse on first use. The
- * rules are the server's own, asked of its config. An --aud that names no board is not checked.
+ * Refuse a persona, or a board's address as the audience, that this server would refuse on first
+ * use. The rules are the server's own, asked of its config. `minted` is the `aud` claim: a persona
+ * token is checked for it also when it comes from the config, any other token only for --aud. An
+ * audience that names no board is not checked.
  */
-async function checkPersona(cfg: ServerConfig, cmd: TokenMintCmd): Promise<void> {
-  const { persona, vault, aud } = cmd;
+async function checkPersona(
+  cfg: ServerConfig,
+  cmd: TokenMintCmd,
+  minted: string | string[] | undefined,
+): Promise<void> {
+  const { persona, vault } = cmd;
   if (persona !== undefined && !resolvePersona(persona, vault, cfg.personas).ok)
     throw new CliError(personaRefusal(cfg, persona, vault));
   const resource = cfg.auth.resource;
-  if (resource !== undefined && aud !== undefined && namesABoard(resource, aud))
-    await checkBoardUse(cfg, { ...cmd, aud }, resource);
+  const aud = persona === undefined ? cmd.aud : minted;
+  if (resource === undefined || aud === undefined) return;
+  if (Array.isArray(aud)) {
+    if (!aud.some((a) => namesABoard(resource, a))) return;
+    throw new CliError(
+      "auth.audience lists a board's address, and a persona token is for one board or for the vault " +
+        "endpoint. Choose the audience with --aud",
+    );
+  }
+  // An address that is almost a board's is a mistake, unless it is the vault endpoint's own.
+  const own = [cfg.auth.audience ?? allowedResources(resource)].flat();
+  const almost = persona !== undefined && !own.includes(aud) && resemblesABoard(resource, aud);
+  if (almost || namesABoard(resource, aud)) await checkBoardUse(cfg, { ...cmd, aud }, resource);
 }
 
 /** Refuse a token for the board address `cmd.aud` that the board would not take. */
@@ -204,7 +227,7 @@ async function checkBoardUse(
   if (board === undefined) {
     const { home, mcp } = boardResources(resource, "<id>");
     throw new CliError(
-      `--aud ${aud} is not an address of a board in boards.hosted. Those are exactly ${home} and ${mcp}`,
+      `the audience ${aud} is not an address of a board in boards.hosted. Those are exactly ${home} and ${mcp}`,
     );
   }
   if (persona === undefined)
@@ -279,7 +302,7 @@ export async function run_token_mint(cmd: TokenMintCmd): Promise<void> {
   // fails if the record cannot be written: a token that cannot be found by jti cannot be revoked.
   // The record holds the jti and the signing kid, never the token string.
   const cfg = resolveOrUsageExit(configPath);
-  await checkPersona(cfg, cmd);
+  await checkPersona(cfg, cmd, claims.aud as string | string[] | undefined);
   // The minted token's config secret is the one read from the raw auth block (env overlay applied).
   const { registry, close } = await openAuthRegistry({
     ...cfg,

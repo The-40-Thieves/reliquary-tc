@@ -229,7 +229,7 @@ export function parseCliArgs(argv: string[]): CliCommand {
         ...(flagValue(args, "--sub") !== undefined ? { sub: flagValue(args, "--sub") } : {}),
         ...(flagValue(args, "--aud") !== undefined ? { aud: flagValue(args, "--aud") } : {}),
         ...(flagValue(args, "--vault") !== undefined ? { vault: flagValue(args, "--vault") } : {}),
-        // Beside a persona `--scopes=x` counts too, so that `planMint` refuses either form.
+        // `planMint` refuses --scopes beside a persona, in either form.
         ...(persona !== undefined ? { persona, scopes: flagValue(args, "--scopes") } : {}),
         // `--scopes ""` is meaningful (mint with none), so presence is tested, not truthiness.
         ...(args.includes("--scopes") ? { scopes: args[args.indexOf("--scopes") + 1] ?? "" } : {}),
