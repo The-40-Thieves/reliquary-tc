@@ -11,7 +11,7 @@ import type { CallerContext } from "../src/mcp/registry";
 import { canReadResourceUri } from "../src/mcp/resources";
 import { registerM3Tools } from "../src/tools/m3";
 import { buildBulkTools } from "../src/tools/m6/bulk-tools";
-import { callerCanReadVaultPath } from "../src/vault/acl-path";
+import { callerCanReadVaultPath, enforcePathAcl } from "../src/vault/acl-path";
 import { makeTestVault, type TestVault, type TestVaultOptions } from "./m1-helpers";
 
 const BOOKMARKS = ".obsidian/bookmarks.json";
@@ -184,6 +184,40 @@ describe("the place of a ledger that is not there yet", () => {
     const write = { path, content: "x", mode: "create" };
     expect(outcome(await confirmed("write_note", write))).toBe("ALLOWED");
     expect(outcome(await confirmed("delete_note", { path }))).toBe("ALLOWED");
+  });
+});
+
+describe("the ledger rule and the rest of the path check", () => {
+  const details = expect.objectContaining({ reason: "ledger_file" });
+  const RESERVED = { code: "acl_denied", details };
+
+  it("holds for a caller without an ACL, which can still read the ledger", async () => {
+    v = open();
+    const bare = { acl: undefined };
+    const write = { path: LEDGER_PATH, content: "{}", mode: "overwrite" };
+    expect(await confirmed("write_note", write, bare)).toMatchObject({ error: RESERVED });
+    expect(v.read(LEDGER_PATH)).toBe(FILES[LEDGER_PATH]);
+    expect(outcome(await confirmed("read_note", { path: LEDGER_PATH }, bare))).toBe("ALLOWED");
+  });
+
+  it("judges the name as written, also when the folder is a link", () => {
+    v = open({
+      files: { "notes/a.md": "# A\n" },
+      setup: (root) => symlinkSync(join(root, "notes"), join(root, ".reliquary"), "junction"),
+    });
+    const check = (path: string) => () => enforcePathAcl(v.acl, "write", path, v.root, ["*"]);
+    expect(check(LEDGER_PATH)).toThrow(expect.objectContaining(RESERVED));
+    expect(check("notes/ledger.jsonl")).not.toThrow();
+  });
+
+  it("names its own reason, whatever the whitelists say", async () => {
+    for (const writePaths of [["**"], ["notes/**"]]) {
+      v = open({ acl: { writePaths } });
+      const r = await confirmed("append_note", { path: LEDGER_PATH, content: "x" });
+      expect(r).toMatchObject({ error: RESERVED });
+      if (!r.ok) expect(r.error.message).not.toContain("whitelist");
+      v.cleanup();
+    }
   });
 });
 

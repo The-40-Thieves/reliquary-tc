@@ -4,6 +4,7 @@
 import { linkSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { LEDGER_PATH } from "../src/ledger/line";
 import { buildAdminTools } from "../src/tools/m6/admin-tools";
 import { enforcePathAcl } from "../src/vault/acl-path";
 import { type M6Vault, makeM6Vault } from "./m6-helpers";
@@ -77,6 +78,21 @@ describe("inspect_acl parity with enforcement", () => {
       });
     },
   );
+
+  it.each(["write", "delete"] as const)("names the ledger as the reason of a %s", async (op) => {
+    const ask = { vault: "test", path: LEDGER_PATH, op, scopes: ["*"] };
+    v = makeM6Vault({ acl: { writePaths: ["**"], deletePaths: ["**"] }, register });
+    const reserved = { allowed: false, denied_by: "ledger_file", kill_switch: false };
+    expect(data(await v.call("inspect_acl", ask))).toMatchObject(reserved);
+    expect(data(await v.call("inspect_acl", { ...ask, op: "read" }))).toMatchObject({
+      allowed: true,
+    });
+    // A read-only vault refuses every change before it looks at the path: the kill switch wins.
+    v.cleanup();
+    v = makeM6Vault({ acl: { readOnly: true }, register });
+    const readOnly = { allowed: false, denied_by: "read_only", kill_switch: true };
+    expect(data(await v.call("inspect_acl", ask))).toMatchObject(readOnly);
+  });
 
   it("rejects a new invalid write name like enforcement", async () => {
     v = makeM6Vault({ register });
