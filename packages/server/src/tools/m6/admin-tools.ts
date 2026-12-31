@@ -161,6 +161,7 @@ const InspectAclOutput = z.object({
       "write_paths",
       "delete_paths",
       "schema_file",
+      "ledger_file",
       "scope",
       "path_scope",
       "hard_link",
@@ -424,16 +425,10 @@ export function buildAdminTools(deps: M6Deps): ToolDefinition[] {
           );
           matchedRule = decision.matchedGlob;
           if (!decision.allowed) {
-            const killSwitch = decision.deniedBy === "read_only";
-            const schemaFile = decision.deniedBy === "schema_file";
             return {
               allowed: false,
-              denied_by: killSwitch
-                ? "read_only"
-                : schemaFile
-                  ? "schema_file"
-                  : `${input.op}_paths`,
-              kill_switch: killSwitch,
+              denied_by: decision.deniedBy,
+              kill_switch: decision.deniedBy === "read_only",
               matched_rule: matchedRule,
               effective_scopes,
             };
