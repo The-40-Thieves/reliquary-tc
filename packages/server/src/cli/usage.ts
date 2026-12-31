@@ -305,11 +305,15 @@ Usage:
                                           Needs the cache.db migration this command applies on open
                                           (back up cache.db first). CLI-only: an agent-callable
                                           trigger would be unattended egress.
-  reliquary-tc token mint [path] --sub <id> [--aud <uri>] [--vault <id>] [--scopes a,b] [--ttl <sec>] [--kid <kid>] [--json]
+  reliquary-tc token mint [path] --sub <id> [--aud <uri>] [--vault <id>] [--persona <name> | --scopes a,b] [--ttl <sec>] [--kid <kid>] [--json]
                                           Mint a bearer token signed with the registry's active key
                                           (HS256, ES256 or EdDSA). --kid pins the mint to that key
                                           and refuses a retiring, retired or unknown one. Refuses to mint without an aud when the config binds one,
-                                          or a --ttl above auth.tokenTtlSeconds. Records
+                                          or a --ttl above auth.tokenTtlSeconds. --persona names a
+                                          persona of the config: the token always has all of its
+                                          current scopes, so --scopes is refused beside it. A
+                                          hosted board takes only persona tokens: with --aud set to
+                                          a board's address the persona must have a role there. Records
                                           the token's jti and signing kid in <cacheDir>/auth.db (not
                                           regenerable: back it up) so it can be revoked with
                                           'auth revoke'.

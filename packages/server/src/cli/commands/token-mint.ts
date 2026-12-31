@@ -21,10 +21,13 @@
 //     misunderstanding took the MCP plane down for five days.
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
+import type { ServerConfig } from "@the-40-thieves/reliquary-tc-shared";
 import { SignJWT } from "jose";
+import { personaMayUse, resolvePersona } from "../../auth/persona";
 import { type AuthRegistry, summarizeScopes } from "../../auth/registry";
 import { openAuthRegistry } from "../../auth/registry-open";
 import { isReservedPrincipal } from "../../auth/reserved-principals";
+import { boardResources, namesABoard } from "../../auth/resource-set";
 import { importSigningKey, isAsymmetricAlg } from "../../auth/signing-keys";
 import { applyEnvOverlays } from "../../config/load";
 import { CliError } from "../args";
@@ -86,6 +89,28 @@ export interface MintPlan {
 }
 
 /**
+ * The `scopes` claim. An explicit empty --scopes means "no scopes", never "everything": only an
+ * ABSENT flag means that. A remote /metrics scraper needs `--scopes admin:metrics` and no `--vault`.
+ *
+ * A persona token carries none: the persona's current scopes replace the claim wherever the persona
+ * resolves (auth/persona.ts), and nothing that reads the claim itself may take it for a wider grant.
+ */
+function scopesClaim(cmd: TokenMintCmd): string[] {
+  if (cmd.persona !== undefined) {
+    if (cmd.scopes === undefined) return [];
+    throw new CliError(
+      "--scopes cannot be used with --persona: a persona token always has all scopes of its persona. " +
+        "Use a persona with fewer scopes instead",
+    );
+  }
+  if (cmd.scopes === undefined) return ["*"];
+  return cmd.scopes
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+/**
  * Decide what to mint, or refuse. Pure, so every refusal is testable without a filesystem, a clock
  * or a signing key.
  *
@@ -129,15 +154,7 @@ export function planMint(auth: AuthShape, cmd: TokenMintCmd, now: number): MintP
 
   const claims: Record<string, unknown> = {
     sub: cmd.sub,
-    // An explicit empty --scopes means "no scopes", never "everything": only an ABSENT flag means
-    // that. A remote /metrics scraper needs `--scopes admin:metrics` and no `--vault`.
-    scopes:
-      cmd.scopes === undefined
-        ? ["*"]
-        : cmd.scopes
-            .split(",")
-            .map((s) => s.trim())
-            .filter(Boolean),
+    scopes: scopesClaim(cmd),
     iat: now,
     exp: now + ttlSeconds,
   };
@@ -146,7 +163,79 @@ export function planMint(auth: AuthShape, cmd: TokenMintCmd, now: number): MintP
   // against this claim (THE-267). Omitted means unbound, which on a multi-vault server is the
   // permissive case — so it is never defaulted.
   if (cmd.vault) claims.vault = cmd.vault;
+  if (cmd.persona !== undefined) claims.persona = cmd.persona;
   return { claims, ttlSeconds };
+}
+
+const quoted = (names: readonly string[]): string => names.map((n) => `"${n}"`).join(", ");
+
+/** Why the config gives `persona` no grant, for the operator. */
+function personaRefusal(cfg: ServerConfig, persona: string, vault: string | undefined): string {
+  const personas = cfg.personas ?? {};
+  if (Object.hasOwn(personas, persona))
+    return `--vault ${vault} is not a vault of persona "${persona}", which has ${quoted(personas[persona]?.vaults ?? [])}`;
+  const names = Object.keys(personas);
+  if (names.length === 0) return `--persona ${persona}: the config has no personas`;
+  return `--persona "${persona}" is not in the config's personas section, which has ${quoted(names)}`;
+}
+
+/**
+ * Refuse a persona, or a board's address as --aud, that this server would refuse on first use. The
+ * rules are the server's own, asked of its config. An --aud that names no board is not checked.
+ */
+async function checkPersona(cfg: ServerConfig, cmd: TokenMintCmd): Promise<void> {
+  const { persona, vault, aud } = cmd;
+  if (persona !== undefined && !resolvePersona(persona, vault, cfg.personas).ok)
+    throw new CliError(personaRefusal(cfg, persona, vault));
+  const resource = cfg.auth.resource;
+  if (resource !== undefined && aud !== undefined && namesABoard(resource, aud))
+    await checkBoardUse(cfg, { ...cmd, aud }, resource);
+}
+
+/** Refuse a token for the board address `cmd.aud` that the board would not take. */
+async function checkBoardUse(
+  cfg: ServerConfig,
+  cmd: TokenMintCmd & { aud: string },
+  resource: string,
+): Promise<void> {
+  const { aud, persona, vault } = cmd;
+  const hosted = cfg.boards?.hosted ?? [];
+  const board = hosted.find(({ id }) => Object.values(boardResources(resource, id)).includes(aud));
+  if (board === undefined) {
+    const { home, mcp } = boardResources(resource, "<id>");
+    throw new CliError(
+      `--aud ${aud} is not an address of a board in boards.hosted. Those are exactly ${home} and ${mcp}`,
+    );
+  }
+  if (persona === undefined)
+    throw new CliError(
+      `a token for the board ${board.id} needs --persona: a board takes only tokens that name one`,
+    );
+  if (cfg.auth.issuer !== undefined)
+    throw new CliError(
+      "auth.issuer is set, so the board takes only tokens that name that issuer, and token mint " +
+        "writes no iss claim. Get the token from the issuer",
+    );
+  if (vault !== undefined && vault !== board.vault)
+    throw new CliError(
+      `--vault ${vault} would bind the token to another vault than the board's, "${board.vault}"`,
+    );
+  // Loaded here only: no other mint needs the board rules or a vault's ACL.
+  const { boardSignIn } = await import("../../boards/access");
+  const { buildAcls } = await import("../../runtime/acl-build");
+  const { acl, aclByVault } = buildAcls(cfg.acl, cfg.vaults);
+  const { personasAt } = boardSignIn(
+    resource,
+    cfg.personas,
+    hosted,
+    (id) => aclByVault.get(id) ?? acl,
+  );
+  const scopes = cfg.personas?.[persona]?.scopes ?? [];
+  if (!personaMayUse(personasAt, aud, { persona, vault: vault ?? null }, scopes))
+    throw new CliError(
+      `persona "${persona}" has no role on the board ${board.id}. It needs an agent, the vault ` +
+        `"${board.vault}", and scopes and a folder ACL that let it read "${board.folder}"`,
+    );
 }
 
 /**
@@ -190,6 +279,7 @@ export async function run_token_mint(cmd: TokenMintCmd): Promise<void> {
   // fails if the record cannot be written: a token that cannot be found by jti cannot be revoked.
   // The record holds the jti and the signing kid, never the token string.
   const cfg = resolveOrUsageExit(configPath);
+  await checkPersona(cfg, cmd);
   // The minted token's config secret is the one read from the raw auth block (env overlay applied).
   const { registry, close } = await openAuthRegistry({
     ...cfg,
@@ -220,9 +310,13 @@ export async function run_token_mint(cmd: TokenMintCmd): Promise<void> {
   }
   // Bare token on stdout so it composes: `RELIQUARY_TC_TOKEN=$(reliquary-tc token mint …)`.
   // Everything human-facing goes to stderr, which is why that redirect stays clean.
+  // The empty `scopes` of a persona token would read as "may do nothing": name what applies instead.
+  const grant =
+    claims.persona === undefined
+      ? `vault=${claims.vault ?? "(unbound)"} scopes=${JSON.stringify(claims.scopes)}`
+      : `vault=${claims.vault ?? "(the persona's)"} persona=${claims.persona} scopes=(all of the persona's)`;
   process.stderr.write(
-    `minted jti=${claims.jti} sub=${claims.sub} aud=${claims.aud ?? "(none)"} vault=${claims.vault ?? "(unbound)"} ` +
-      `scopes=${JSON.stringify(claims.scopes)} ttl=${ttlSeconds}s\n`,
+    `minted jti=${claims.jti} sub=${claims.sub} aud=${claims.aud ?? "(none)"} ${grant} ttl=${ttlSeconds}s\n`,
   );
   process.stdout.write(`${token}\n`);
 }

@@ -27,6 +27,8 @@ export type CliCommand =
       sub?: string;
       aud?: string;
       vault?: string;
+      /** The persona of the config the token speaks as. */
+      persona?: string;
       scopes?: string;
       ttl?: number;
       /** Pin minting to this ACTIVE signing key (see `auth list --keys`). */
@@ -193,7 +195,16 @@ export function parseCliArgs(argv: string[]): CliCommand {
       const sub = rest[0];
       if (sub !== "mint") throw new CliError(`unknown token subcommand: ${sub ?? "(none)"}`);
       const args = rest.slice(1);
-      const valueFlags = ["--sub", "--aud", "--vault", "--scopes", "--ttl", "--kid", "--config"];
+      const valueFlags = [
+        "--sub",
+        "--aud",
+        "--vault",
+        "--persona",
+        "--scopes",
+        "--ttl",
+        "--kid",
+        "--config",
+      ];
       const scan = args.filter((a, i) => {
         if (a === "--json" || valueFlags.includes(a)) return false;
         const prev = args[i - 1];
@@ -209,6 +220,8 @@ export function parseCliArgs(argv: string[]): CliCommand {
       if (flagValue(args, "--sub") === undefined) {
         throw new CliError("token mint requires --sub (the caller identity)");
       }
+      const persona = flagValue(args, "--persona");
+      if (persona === "") throw new CliError("--persona requires a value");
       const configPath = flagValue(args, "--config") ?? positional(scan);
       return {
         kind: "token-mint",
@@ -216,6 +229,8 @@ export function parseCliArgs(argv: string[]): CliCommand {
         ...(flagValue(args, "--sub") !== undefined ? { sub: flagValue(args, "--sub") } : {}),
         ...(flagValue(args, "--aud") !== undefined ? { aud: flagValue(args, "--aud") } : {}),
         ...(flagValue(args, "--vault") !== undefined ? { vault: flagValue(args, "--vault") } : {}),
+        // Beside a persona `--scopes=x` counts too, so that `planMint` refuses either form.
+        ...(persona !== undefined ? { persona, scopes: flagValue(args, "--scopes") } : {}),
         // `--scopes ""` is meaningful (mint with none), so presence is tested, not truthiness.
         ...(args.includes("--scopes") ? { scopes: args[args.indexOf("--scopes") + 1] ?? "" } : {}),
         ...(ttl !== undefined ? { ttl } : {}),
