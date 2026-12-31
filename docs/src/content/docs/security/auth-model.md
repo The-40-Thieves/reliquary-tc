@@ -1059,7 +1059,11 @@ The client then sends `Authorization: Bearer <token>`. `token mint` binds `aud` 
 `jti` so it can be revoked (see [Revoking tokens](#revoking-tokens-and-rotating-the-signing-key)), and refuses under
 `auth.mode: oidc` (mint a token at your IdP instead). Give each client its own `--sub`, scopes and `--vault`.
 A static bearer is never tied to a profile: use the client's URL (`/mcp` or `/mcp/<profile>`) as usual.
-It names no persona, so it does not work at a [hosted board](/deployment/boards/#which-token-works-where).
+
+To mint for a [persona](/deployment/boards/#who-may-do-what) of the config, use `--persona <name>` in place of
+`--scopes`. The token then has all current scopes of that persona, at `/mcp` in the persona's first vault unless
+`--vault` names another of its vaults. A [hosted board](/deployment/boards/#background-programs) takes only persona
+tokens, minted with `--aud` set to the board's address.
 
 | Client | Where the token goes |
 | --- | --- |

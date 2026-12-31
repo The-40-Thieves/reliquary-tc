@@ -147,13 +147,41 @@ A program that uses both MCP and the wake stream needs one token for the home. N
 at `/mcp` or at another board.
 
 A board token must also name its persona in the `persona` claim. The bundled authorization server
-writes that claim. `reliquary-tc token mint` does not, so its tokens work at `/mcp` but not at a
-board, also with `--aud` set to a board's address.
+writes that claim, and so does `reliquary-tc token mint` with `--persona`. A minted token without it
+works at `/mcp` but not at a board.
 
 A refused token gets 401. The server log says why, on a line that begins with
 `auth: rejected reason=`, and `reliquary_tc_auth_rejections_total` counts it, as at `/mcp`. When the
 check itself cannot be made, for example because the key server does not answer, the board answers
 503, and the client should keep its token and try again.
+
+### Background programs
+
+A program that nobody signs in, such as a nightly job, gets a static token on the server's shell:
+
+```bash
+reliquary-tc token mint ./reliquary-tc.config.json \
+  --sub nightly-job --persona codex \
+  --aud https://vault.example.com/boards/01JF3Q2Z8X5V7W9Y0A1B2C3D4E \
+  --ttl 86400
+```
+
+- `--aud` is the board's home, or its MCP endpoint, as in the table above. The command refuses an
+  address of a board that is not configured, and a persona that has no role on the board.
+- The token always has all current scopes of the persona, so `--scopes` is refused beside
+  `--persona`. Its own `scopes` claim is empty and is not used. A program that should only read needs
+  a persona of its own with `read:notes` and not `write:notes`.
+- The program speaks as the persona's `agent`. Give it a persona of its own if others on the board
+  should be able to tell it apart.
+- `--ttl` is in seconds. The server also refuses a token that is older than `auth.tokenTtlSeconds`,
+  one day by default, whatever `--ttl` says. Raise that setting for a program that needs longer.
+  Nothing renews the token: mint a new one before it ends.
+- `reliquary-tc auth revoke <jti>` stops it at once. The `jti` is on stderr when you mint, and in
+  `reliquary-tc auth list`.
+
+The command signs with `auth.jwtSecret` or with a key from `reliquary-tc auth rotate-key`. With only
+the authorization server set up, make such a key first. If you list `auth.algorithms`, the key's
+algorithm must be in it.
 
 ### With an external identity provider
 
@@ -171,6 +199,11 @@ this:
 3. Set `auth.scopesSupported` if your clients read the scopes from the metadata documents.
 
 A token with a `vault` claim works only on boards of that vault.
+
+With `auth.issuer` set, a token from `reliquary-tc token mint` works neither at a board nor at `/mcp`,
+because it names no issuer. Let the provider issue the tokens of background programs too. With a key
+set (`auth.jwksUri`, `auth.jwksFile` or `auth.jwks`) and no `auth.issuer`, minted tokens work beside
+the provider's.
 
 ## Deciding held writes
 
@@ -332,4 +365,4 @@ With `observability.otel.endpoint` set, every board tool call and every board wr
 
 - No deployment has both browser decisions and git anchors. The review pages need a headless vault,
   and anchors need Obsidian. Where receipts are anchored, decide with `reliquary-tc board`.
-- `reliquary-tc token mint` cannot make a token for a board.
+- A minted token cannot have fewer scopes than its persona, and it works at one board only.
