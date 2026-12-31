@@ -54,6 +54,8 @@ const parse = (auth: Record<string, unknown>) =>
     auth: { mode: "jwt", ...auth },
   }).auth;
 
+const jtiOf = (jwt: string) => JSON.parse(atob(jwt.split(".")[1] ?? "")).jti as string;
+
 describe("a token the authorization server issued", () => {
   afterEach(cleanupFlows);
 
@@ -87,8 +89,7 @@ describe("a token the authorization server issued", () => {
     const { app, flow, access, metrics } = await setUp();
     const bearer = await access(boardResources(RESOURCE, BOARD).home);
     expect(await atBoard(app.fetch, bearer)).toEqual(yes);
-    const jti = JSON.parse(atob(bearer.split(".")[1] ?? "")).jti as string;
-    flow.registry.revoke(jti, "test");
+    flow.registry.revoke(jtiOf(bearer), "test");
     const written = vi.spyOn(process.stderr, "write").mockReturnValue(true);
     expect(await atBoard(app.fetch, bearer)).toEqual(no);
     const lines = written.mock.calls.map(([line]) => String(line));
@@ -101,6 +102,35 @@ describe("a token the authorization server issued", () => {
       'reliquary_tc_auth_rejections_total{reason="token_revoked"} 2',
     );
   });
+
+  it.each(["mcp", "a2a"])(
+    "is refused at %s, once, when it is revoked before the body is there",
+    async (endpoint) => {
+      const { app, flow, access, metrics } = await setUp();
+      const bearer = await access(boardResources(RESOURCE, BOARD).home);
+      const { headers } = rpc("/", bearer, {});
+      const body = new ReadableStream(
+        {
+          pull(to) {
+            flow.registry.revoke(jtiOf(bearer), "test");
+            to.enqueue(new TextEncoder().encode(JSON.stringify(call("ready", { board: BOARD }))));
+            to.close();
+          },
+        },
+        { highWaterMark: 0 },
+      );
+      const init = { method: "POST", headers, body, duplex: "half" } as RequestInit;
+      const written = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+      const res = await app.request(`http://localhost/boards/${BOARD}/${endpoint}`, init);
+      const lines = written.mock.calls.map(([line]) => String(line));
+      written.mockRestore();
+      expect(res.status).toBe(401);
+      expect(lines).toEqual([expect.stringMatching(/^auth: rejected reason=token_revoked/)]);
+      expect(await metrics.metrics()).toContain(
+        'reliquary_tc_auth_rejections_total{reason="token_revoked"} 1',
+      );
+    },
+  );
 });
 
 describe.each([R, "https://boards.test"])("a hand-minted token, auth.resource %s", (resource) => {

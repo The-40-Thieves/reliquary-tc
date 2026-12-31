@@ -80,8 +80,8 @@ function bodiless(req: Request): Request {
 
 /**
  * Checks the token of a POST before its body is read, and reads the body only when the token is good.
- * The board package checks the token too: `authenticate` gives it the first answer, and asks anew
- * after that.
+ * A good answer is not kept: the token can expire or be revoked while the body arrives, so the board
+ * package asks anew once it is there. Any other answer is the one the board package gets.
  */
 async function admit<T>(
   req: Request,
@@ -91,17 +91,11 @@ async function admit<T>(
   const token = req.method === "POST" ? bearer(req.headers.get("authorization") ?? "") : null;
   if (token === null) return { req: bodiless(req), authenticate: check };
   const first = check(token);
-  let given = false;
-  const authenticate = (again: string) => {
-    if (given) return check(again);
-    given = true;
-    return first;
-  };
   // A check that fails is the board package's to answer.
   const good = await first.then(Boolean, () => false);
-  if (!good) return { req: bodiless(req), authenticate };
+  if (!good) return { req: bodiless(req), authenticate: () => first };
   const read = await readBody(req);
-  return read instanceof Response ? read : { req: read, authenticate };
+  return read instanceof Response ? read : { req: read, authenticate: check };
 }
 
 /** The `/boards/*` fetch handler. Resolves to null once a wake request is upgraded. */
@@ -120,7 +114,8 @@ export function boardRoutes(o: BoardRoutesOptions): BoardsFetch {
     return admitted instanceof Response ? admitted : a2aWith(admitted.authenticate)(admitted.req);
   };
   const mcp = async (request: Request, board: string, readBody: ReadBody) => {
-    // Of this one request. The core checks the token again after an inbox call that waited.
+    // Of this one request, by its latest check. The core checks the token again after an inbox call
+    // that waited.
     let who: BoardCaller | undefined;
     const admitted = await admit(request, readBody, async (token) => {
       const caller = await standingMemberAt(o.access, token, board, "mcp");

@@ -15,11 +15,12 @@ const access = {
   member: () => true,
   mayWrite: () => true,
 };
+const ready = vi.fn(() => Promise.resolve({ ok: {} }));
 const { app } = appWith({ mode: "none" } as never, {
   ids: [BOARD],
   scopes: () => [],
   personasAt: () => undefined,
-  fetch: routesOver(fakeHost(), access),
+  fetch: routesOver(fakeHost({ ready }), access),
 });
 
 const PATHS = ["mcp", "a2a", "mcp?token=t"].map((path) => `/boards/${BOARD}/${path}`);
@@ -77,10 +78,32 @@ describe("a request body at /boards", () => {
     expect(read()).toBe(0);
   });
 
-  it.each([MCP, A2A])("is read at %s after one check of a good token", async (path) => {
+  it.each([MCP, A2A])("is read at %s between two checks of a good token", async (path) => {
     caller.mockClear();
-    expect((await post(path, "t", padded(512 * KIB + 1))).status).toBe(200);
-    expect(caller).toHaveBeenCalledTimes(1);
+    const checked: number[] = [];
+    const body = new ReadableStream({
+      pull(to) {
+        checked.push(caller.mock.calls.length);
+        to.enqueue(new TextEncoder().encode(padded(512 * KIB + 1)));
+        to.close();
+      },
+    });
+    expect((await post(path, "t", body)).status).toBe(200);
+    expect(checked).toEqual([1]);
+    expect(caller).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([MCP, A2A])("at %s does not outlast the token it came with", async (path) => {
+    for (const [now, status] of [
+      [() => Promise.resolve(undefined), 401],
+      [() => Promise.reject(new Error("no keys")), 503],
+    ] as const) {
+      ready.mockClear();
+      caller.mockClear().mockResolvedValueOnce(GOOD).mockImplementationOnce(now);
+      expect((await post(path, "t", padded(KIB))).status).toBe(status);
+      expect(caller).toHaveBeenCalledTimes(2);
+      expect(ready).not.toHaveBeenCalled();
+    }
   });
 
   it.each([MCP, A2A])("is read up to 4 MiB at %s", async (path) => {
