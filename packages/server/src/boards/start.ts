@@ -17,6 +17,7 @@ import type { TokenVerifier } from "../auth/verifier";
 import type { Database } from "../db/types";
 import { type BoardAccess, boardEdges, type HostedBoard, personaBoardAccess } from "./access";
 import type { Host } from "./board-package.js";
+import { boardsDir } from "./paths";
 import { boardRoutes } from "./routes";
 
 /** True under the Bun runtime, the only one the board host runs on. */
@@ -145,7 +146,7 @@ export async function startBoards(o: StartBoardsOptions): Promise<StartedBoards>
     // where a human decides held writes (the standalone gate can only deny listed kinds outright).
     return { ...standalonePolicy({ edges, peers: spec?.peers ?? [] }), approve: gate };
   };
-  const dir = boards.dir ?? join(o.config.cacheDir, "boards");
+  const dir = boardsDir(o.config);
   const keysDir = authKeysDir(o.config.cacheDir);
   /** The files of an import of `id` that is not finished; none when there is no such import. The
    *  board package keeps `.import` from prepareImport() until the import commits, and `.importing`

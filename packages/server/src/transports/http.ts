@@ -46,7 +46,7 @@ import type { VaultRegistry } from "../vault/registry";
 import { autoOpenSession } from "../workspace/auto-open";
 import { activeSessionFor, DEFAULT_TRACE_FOLDER } from "../workspace/sessions";
 import { anonymousGate, isAnonymousCandidate, mixedModeScopes } from "./anonymous-discovery";
-import { readBoundedBody } from "./bounded-body";
+import { mountBoards } from "./boards-mount";
 import { corsMiddleware, corsOriginSet, type HttpAuthExtra } from "./cors";
 import { mountHealthz } from "./healthz";
 import { isHostAllowed, isOriginAllowed } from "./host-guard";
@@ -456,27 +456,11 @@ export function createHttpApp(opts: HttpAppOptions): HttpApp {
   // alone (never the request's Host), and absent while the AS is off or has no issuing routes yet.
   mountAsMetadata(app, opts.auth);
 
-  // Coordination boards (caravanserai design 0004 section 2): MCP, A2A, the Agent Card, the home
-  // record and the wake stream under /boards, never sharing /mcp. The board package checks tokens
-  // itself (bound to the boards' own addresses); this edge adds the Host guard and the body cap /mcp has.
   if (opts.boards !== undefined) {
-    const boards = opts.boards;
-    app.all("/boards/*", async (c) => {
-      if (
-        opts.enableDnsRebindingProtection !== false &&
-        !isHostAllowed(c.req.header("host") ?? "", opts.allowedHosts)
-      ) {
-        return c.json({ error: "host_not_allowed", message: "host not allowed" }, 403);
-      }
-      let req = c.req.raw;
-      if (req.method === "POST") {
-        const body = await readBoundedBody(req, AUTHENTICATED_BODY_BOUNDS);
-        if (!body.ok)
-          return c.json({ error: "bad_request", message: "request body refused" }, body.status);
-        req = new Request(req.url, { method: "POST", headers: req.headers, body: body.bytes });
-      }
-      // Null: the wake stream upgraded the socket, and Bun ignores what is returned after that.
-      return (await boards.fetch(req, c.env)) ?? new Response(null);
+    mountBoards(app, {
+      fetch: opts.boards.fetch,
+      enableDnsRebindingProtection: opts.enableDnsRebindingProtection,
+      allowedHosts: opts.allowedHosts,
     });
   }
   // One client-address rule for every per-source limit the AS mounts below.
