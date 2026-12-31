@@ -1,5 +1,5 @@
-// Which browser pages may call a hosted board: the Origin rule and the CORS answers of `/mcp`, at the
-// board paths that take a token. bun-smoke/boards-host.test.ts has the real wake stream.
+// Which browser pages may call a hosted board, and by which host name: the Origin and Host rules and
+// the CORS answers of `/mcp`, at the board paths that take a token. bun-smoke/boards-host.test.ts has the real wake stream.
 import { ServerConfigSchema } from "@the-40-thieves/reliquary-tc-shared";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { appWith, BOARD, call, fakeHost, MCP, R, routesOver, SECRET } from "./boards-harness";
@@ -114,6 +114,16 @@ describe("a request to a board from a page", () => {
         }
       }
     });
+  });
+
+  it.each(PATHS)("is refused at %s when it is for another host", async (_name, path, method) => {
+    for (const host of ["elsewhere.test", "boards.test.elsewhere.test"]) {
+      const res = await ask(path, null, { method, headers: { host } });
+      expect(res.status).toBe(403);
+      expect(await res.json()).toMatchObject({ error: "host_not_allowed" });
+    }
+    expect(caller).not.toHaveBeenCalled();
+    expect(wake).not.toHaveBeenCalled();
   });
 
   it.each(ORIGINS)("is let through as at /mcp, with %s", async (_name, origin, allowed) => {
