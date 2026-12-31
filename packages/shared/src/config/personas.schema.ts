@@ -46,7 +46,7 @@ export const PersonaConfigSchema = z.object({
         .array(z.string().regex(AGENT_ID))
         .min(1)
         .describe(
-          "The only agents this persona may message on a board. Card writes are unaffected.",
+          "The only agents this persona may message on a board, or name on a card (as owner, reviewer or the target of a handoff). Other card writes are unaffected.",
         ),
     })
     .strict()
