@@ -72,6 +72,10 @@ export interface Database {
  */
 export interface OpenOptions {
   readonly?: boolean;
+  /** With `readonly`: when the native read-only open fails, throw instead of falling back to a
+   *  writable descriptor. For a file another program owns, where a failed read is better than a
+   *  changed file. */
+  noWritableFallback?: boolean;
   /** Owner-only (0600) database and WAL/SHM sidecars, for a file that holds credentials or
    *  revocations (`auth.db`, `oauth.db`). Honoured by `openConfiguredDatabase`; ignored when
    *  `readonly`, which never changes a file. POSIX only: Windows has no owner-only mode, so nothing is
